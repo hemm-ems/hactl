@@ -23,14 +23,18 @@ type EntityRegistryEntry struct {
 	// ConfigEntryID names the config entry that owns this entity — empty for
 	// YAML-configured platforms. Carried by config/entity_registry/list;
 	// TestOracleEntityRegistryListCarriesIdentityFields is the wire proof.
-	ConfigEntryID string   `json:"config_entry_id"`
-	AreaID        string   `json:"area_id"`
-	DisabledBy    string   `json:"disabled_by"`
-	HiddenBy      string   `json:"hidden_by"`
-	OrigName      string   `json:"original_name"`
-	UniqueID      string   `json:"unique_id"`
-	Labels        []string `json:"labels"`
-	Aliases       []string `json:"aliases"`
+	ConfigEntryID string `json:"config_entry_id"`
+	// ConfigSubentryID is the subentry of ConfigEntryID, "" for none: a
+	// device remove takes the entities whose entry AND subentry are the
+	// device's (D-252).
+	ConfigSubentryID string   `json:"config_subentry_id"`
+	AreaID           string   `json:"area_id"`
+	DisabledBy       string   `json:"disabled_by"`
+	HiddenBy         string   `json:"hidden_by"`
+	OrigName         string   `json:"original_name"`
+	UniqueID         string   `json:"unique_id"`
+	Labels           []string `json:"labels"`
+	Aliases          []string `json:"aliases"`
 }
 
 // AreaEntry is an entry from the HA area (room) registry.
@@ -111,4 +115,18 @@ type DeviceRegistryEntry struct {
 	AreaID       string   `json:"area_id"`
 	SWVersion    string   `json:"sw_version"`
 	Labels       []string `json:"labels"`
+	// ConfigEntryID is the one config entry the device belongs to (HA
+	// 2026.10+; the deprecated `config_entries` list is still sent beside
+	// it), ConfigSubentryID its subentry or "". Removing the device removes
+	// the entities of exactly this entry and subentry (D-250, D-252).
+	ConfigEntryID    string `json:"config_entry_id"`
+	ConfigSubentryID string `json:"config_subentry_id"`
+	// ParentDeviceID names the device a child device belongs to (a power
+	// strip's outlet); removing the parent removes it. ViaDeviceID names the
+	// device this one is reached through, a link HA clears rather than
+	// following (D-252). DisabledBy is "config_entry" while the entry is
+	// disabled.
+	ParentDeviceID string `json:"parent_device_id"`
+	ViaDeviceID    string `json:"via_device_id"`
+	DisabledBy     string `json:"disabled_by"`
 }

@@ -122,6 +122,12 @@ hactl ent set-area = proven: TestEntSetAreaRoundTrip
 hactl device set-area = proven: TestDeviceSetAreaLabelRoundTrip
 hactl device set-label = proven: TestDeviceSetAreaLabelRoundTrip
 #
+# device delete: read HA's own device and entity registries over WS after the
+# remove — the device, its child devices and every cascaded entity gone, an
+# entity of another config entry kept with device_id null — and the preview
+# checked to have changed nothing first. kitchen_sink devices (D-250..D-254).
+hactl device delete = proven: TestDeviceDeleteRoundTrip
+#
 # ent rename (two writes, both read back from their own oracles): the registry
 # half from HA's WS entity registry (new id present with the old unique_id as
 # witness, old id absent), the reference half from HA's automation config API

@@ -75,6 +75,7 @@ var (
 		wsRow("config/entity_registry/update", Write, mapEntityRegistryUpdate),
 		wsRow("config/entity_registry/remove", Write, mapEntityRegistryRemove),
 		wsRow("config/device_registry/update", Write, mapDeviceRegistryUpdate),
+		wsRow("config/device_registry/remove", Write, mapDeviceRegistryRemove),
 		wsRow("config/label_registry/create", Write, kindWideCreate("label")),
 		wsRow("config/label_registry/delete", Write, mapLabelDelete),
 		wsRow("config/area_registry/create", Write, kindWideCreate("area")),

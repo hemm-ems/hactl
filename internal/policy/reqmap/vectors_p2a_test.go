@@ -171,13 +171,14 @@ func (f vecFacts) build(t *testing.T) reqmap.Facts {
 	}
 	for _, e := range reg.Entities {
 		out.Registries.Entities = append(out.Registries.Entities, reqmap.RegistryEntity{
-			EntityID: e.EntityID, UniqueID: e.UniqueID, Platform: e.Platform,
-			AreaID: deref(e.AreaID), Labels: e.Labels, ConfigEntryID: e.ConfigEntryID,
+			EntityID: e.EntityID, UniqueID: e.UniqueID, Platform: e.Platform, DeviceID: e.DeviceID,
+			AreaID: deref(e.AreaID), Labels: e.Labels, ConfigEntryID: e.ConfigEntryID, ConfigSubentryID: e.ConfigSubentryID,
 		})
 	}
 	for _, d := range reg.Devices {
 		out.Registries.Devices = append(out.Registries.Devices, reqmap.RegistryDevice{
 			ID: d.ID, AreaID: deref(d.AreaID), Labels: d.Labels, ConfigEntries: d.ConfigEntries,
+			ConfigEntryID: d.ConfigEntryID, ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
 		})
 	}
 	for _, a := range reg.Areas {
@@ -295,19 +296,23 @@ type vecFacts struct {
 	LiveAutomationIDs map[string]string `json:"live_automation_ids"`
 	Registry          struct {
 		Entities []struct {
-			EntityID      string   `json:"entity_id"`
-			UniqueID      string   `json:"unique_id"`
-			Platform      string   `json:"platform"`
-			DeviceID      string   `json:"device_id"`
-			AreaID        *string  `json:"area_id"`
-			Labels        []string `json:"labels"`
-			ConfigEntryID string   `json:"config_entry_id"`
+			EntityID         string   `json:"entity_id"`
+			UniqueID         string   `json:"unique_id"`
+			Platform         string   `json:"platform"`
+			DeviceID         string   `json:"device_id"`
+			AreaID           *string  `json:"area_id"`
+			Labels           []string `json:"labels"`
+			ConfigEntryID    string   `json:"config_entry_id"`
+			ConfigSubentryID string   `json:"config_subentry_id"`
 		} `json:"entities"`
 		Devices []struct {
-			ID            string   `json:"id"`
-			AreaID        *string  `json:"area_id"`
-			Labels        []string `json:"labels"`
-			ConfigEntries []string `json:"config_entries"`
+			ID               string   `json:"id"`
+			AreaID           *string  `json:"area_id"`
+			Labels           []string `json:"labels"`
+			ConfigEntries    []string `json:"config_entries"`
+			ConfigEntryID    string   `json:"config_entry_id"`
+			ConfigSubentryID string   `json:"config_subentry_id"`
+			ParentDeviceID   string   `json:"parent_device_id"`
 		} `json:"devices"`
 		Areas []struct {
 			AreaID  string   `json:"area_id"`

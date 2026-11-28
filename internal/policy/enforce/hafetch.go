@@ -259,12 +259,13 @@ func (f *HAFetcher) Registries(ctx context.Context) (*reqmap.Registries, bool, e
 	for _, e := range ents {
 		reg.Entities = append(reg.Entities, reqmap.RegistryEntity{
 			ID: e.ID, EntityID: e.EntityID, DeviceID: e.DeviceID, UniqueID: e.UniqueID, Platform: e.Platform, ConfigEntryID: e.ConfigEntryID,
-			AreaID: e.AreaID, Labels: e.Labels,
+			ConfigSubentryID: e.ConfigSubentryID, AreaID: e.AreaID, Labels: e.Labels,
 		})
 	}
 	for _, d := range devs {
 		reg.Devices = append(reg.Devices, reqmap.RegistryDevice{
 			ID: d.ID, AreaID: d.AreaID, Labels: d.Labels, ConfigEntries: devEntries[d.ID],
+			ConfigEntryID: d.ConfigEntryID, ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
 		})
 	}
 	for _, a := range areas {

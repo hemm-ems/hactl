@@ -481,6 +481,20 @@ func (ws *WSClient) DeviceRegistryUpdate(ctx context.Context, deviceID string, c
 	return err
 }
 
+// DeviceRegistryRemove asks the device's integration to let the device go
+// and, when it agrees, removes it from the registry. Home Assistant removes
+// the device's child devices and the entities of its config entry with it,
+// and detaches the others, before it answers (D-252, TestOracleDeviceRemove).
+// A refusal — the integration has no removal hook, or vetoes this device —
+// comes back as an *APIError carrying HA's own message.
+// WS command: config/device_registry/remove (not the deprecated
+// remove_config_entry alias, removed in HA 2027.9; D-250)
+// Source: homeassistant/components/config/device_registry.py → websocket_remove_device
+func (ws *WSClient) DeviceRegistryRemove(ctx context.Context, deviceID string) error {
+	_, err := ws.sendCommand(ctx, "config/device_registry/remove", map[string]any{"device_id": deviceID})
+	return err
+}
+
 // LabelRegistryCreate creates a new label in the HA label registry.
 // WS command: config/label_registry/create
 // Source: https://github.com/home-assistant/core/blob/dev/homeassistant/components/config/label_registry.py

@@ -294,8 +294,11 @@ type RegistryEntity struct {
 	Platform      string
 	UniqueID      string
 	ConfigEntryID string
-	AreaID        string
-	Labels        []string
+	// ConfigSubentryID is the subentry of ConfigEntryID, "" for none: a
+	// device remove takes the entities of its own entry and subentry (D-252).
+	ConfigSubentryID string
+	AreaID           string
+	Labels           []string
 }
 
 // RegistryDevice is one device registry row.
@@ -304,6 +307,12 @@ type RegistryDevice struct {
 	AreaID        string
 	Labels        []string
 	ConfigEntries []string
+	// ConfigEntryID and ConfigSubentryID are the one entry (and subentry) the
+	// device belongs to, ParentDeviceID the device a child device belongs to
+	// — what a device remove takes with it (D-252).
+	ConfigEntryID    string
+	ConfigSubentryID string
+	ParentDeviceID   string
 }
 
 // RegistryArea is one area registry row.

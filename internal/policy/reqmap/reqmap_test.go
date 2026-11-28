@@ -81,6 +81,25 @@ var registries = &reqmap.Registries{
 	},
 }
 
+// deviceRemoveRegistries: a strip with one child outlet, each with an entity
+// of the strip's entry; a template sensor of another entry attached to the
+// strip (detached, not deleted); an entity of the strip's entry but another
+// subentry (detached too); and an unrelated device.
+var deviceRemoveRegistries = &reqmap.Registries{
+	Entities: []reqmap.RegistryEntity{
+		{EntityID: "switch.strip", DeviceID: "strip", ConfigEntryID: "KS"},
+		{EntityID: "switch.outlet1", DeviceID: "outlet1", ConfigEntryID: "KS"},
+		{EntityID: "sensor.attached", DeviceID: "strip", ConfigEntryID: "TPL"},
+		{EntityID: "sensor.other_sub", DeviceID: "strip", ConfigEntryID: "KS", ConfigSubentryID: "SUB"},
+		{EntityID: "light.elsewhere", DeviceID: "lamp", ConfigEntryID: "KS"},
+	},
+	Devices: []reqmap.RegistryDevice{
+		{ID: "strip", ConfigEntryID: "KS", ConfigEntries: []string{"KS"}},
+		{ID: "outlet1", ConfigEntryID: "KS", ParentDeviceID: "strip"},
+		{ID: "lamp", ConfigEntryID: "KS", ConfigEntries: []string{"KS"}},
+	},
+}
+
 // writeVectors cover every Write row at least once.
 var writeVectors = []vector{
 	// --- websocket ---------------------------------------------------------
@@ -142,6 +161,25 @@ var writeVectors = []vector{
 		name: "a device registry key the grammar lacks is refused",
 		req:  ws("config/device_registry/update", map[string]any{"device_id": "dev1", "disabled_by": "user"}),
 		disp: reqmap.Unmappable, row: "ws config/device_registry/update",
+		refused: "fail-closed: unmappable request",
+	},
+	{
+		name:  "device remove deletes the device, its children and the entities HA removes with them (D-252)",
+		req:   ws("config/device_registry/remove", map[string]any{"device_id": "strip"}),
+		facts: &reqmap.Facts{Registries: deviceRemoveRegistries},
+		disp:  reqmap.Write, row: "ws config/device_registry/remove",
+		checks: []string{"delete device:outlet1", "delete device:strip", "delete entity:switch.outlet1", "delete entity:switch.strip"},
+	},
+	{
+		name: "device remove without the registries is kind-wide on devices and entities",
+		req:  ws("config/device_registry/remove", map[string]any{"device_id": "strip"}),
+		disp: reqmap.Write, row: "ws config/device_registry/remove",
+		checks: []string{"delete device:*", "delete device:strip", "delete entity:*"},
+	},
+	{
+		name: "device remove without a device_id is refused",
+		req:  ws("config/device_registry/remove", map[string]any{}),
+		disp: reqmap.Unmappable, row: "ws config/device_registry/remove",
 		refused: "fail-closed: unmappable request",
 	},
 	{
