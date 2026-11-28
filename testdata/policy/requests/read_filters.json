@@ -2403,6 +2403,326 @@
    "expect": {
     "refused": "deny \"system:logs\" [read]"
    }
+  },
+  {
+   "id": "helper-items-input_boolean",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws input_boolean/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 1,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-input_number",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws input_number/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_number/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-input_select",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws input_select/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_select/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-input_text",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws input_text/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_text/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-input_datetime",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws input_datetime/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_datetime/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-input_button",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws input_button/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_button/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-counter",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws counter/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "counter/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-timer",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws timer/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "timer/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "helper-items-schedule",
+   "why": "rows by helper:<domain>/<id>/config (D-242)",
+   "row": "ws schedule/list",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "schedule/list"
+    }
+   },
+   "answer": [
+    {
+     "id": "alarm",
+     "name": "Alarm"
+    },
+    {
+     "id": "guest",
+     "name": "Guest"
+    }
+   ],
+   "expect": {
+    "answer": [
+     {
+      "id": "alarm",
+      "name": "Alarm"
+     },
+     {
+      "id": "guest",
+      "name": "Guest"
+     }
+    ],
+    "hidden": 0,
+    "masked": 0
+   }
   }
  ]
 }

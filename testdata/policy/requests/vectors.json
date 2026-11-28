@@ -80,6 +80,12 @@
       "platform": "met",
       "labels": [],
       "config_entry_id": "01MET"
+     },
+     {
+      "entity_id": "input_boolean.guest_mode",
+      "unique_id": "guest_mode",
+      "platform": "input_boolean",
+      "labels": []
      }
     ],
     "devices": [
@@ -4441,6 +4447,933 @@
    "expect": {
     "disposition": "unmapped",
     "row": "",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_boolean-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_boolean/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:input_boolean/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_boolean-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/update",
+     "input_boolean_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_boolean/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:input_boolean/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_boolean-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/delete",
+     "input_boolean_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_boolean/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_boolean/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-input_boolean-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws input_boolean/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_number-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_number/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_number/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:input_number/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_number-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_number/update",
+     "input_number_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_number/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:input_number/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_number-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_number/delete",
+     "input_number_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_number/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_number/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-input_number-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_number/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws input_number/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_select-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_select/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_select/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:input_select/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_select-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_select/update",
+     "input_select_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_select/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:input_select/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_select-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_select/delete",
+     "input_select_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_select/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_select/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-input_select-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_select/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws input_select/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_text-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_text/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_text/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:input_text/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_text-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_text/update",
+     "input_text_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_text/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:input_text/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_text-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_text/delete",
+     "input_text_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_text/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_text/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-input_text-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_text/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws input_text/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_datetime-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_datetime/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_datetime/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:input_datetime/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_datetime-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_datetime/update",
+     "input_datetime_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_datetime/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:input_datetime/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_datetime-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_datetime/delete",
+     "input_datetime_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_datetime/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_datetime/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-input_datetime-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_datetime/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws input_datetime/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_button-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_button/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_button/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:input_button/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_button-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_button/update",
+     "input_button_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_button/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:input_button/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-input_button-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_button/delete",
+     "input_button_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_button/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_button/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-input_button-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_button/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws input_button/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-counter-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "counter/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws counter/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:counter/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-counter-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "counter/update",
+     "counter_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws counter/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:counter/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-counter-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "counter/delete",
+     "counter_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws counter/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:counter/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-counter-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "counter/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws counter/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-timer-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "timer/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws timer/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:timer/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-timer-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "timer/update",
+     "timer_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws timer/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:timer/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-timer-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "timer/delete",
+     "timer_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws timer/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:timer/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-timer-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "timer/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws timer/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-schedule-create",
+   "why": "D-242: hactl sends the id it asks for as the name; create on helper:<domain>/<name>",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "schedule/create",
+     "name": "pg_store",
+     "icon": "mdi:test-tube"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws schedule/create",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "helper:schedule/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-schedule-update",
+   "why": "D-242: update replaces the item — edit on its config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "schedule/update",
+     "schedule_id": "pg_store",
+     "name": "Store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws schedule/update",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "helper:schedule/pg_store/config"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-schedule-delete",
+   "why": "D-242: delete the item; no registry entry of that platform and unique_id, so nothing cascades",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "schedule/delete",
+     "schedule_id": "pg_store"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws schedule/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:schedule/pg_store"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-helper-schedule-list",
+   "why": "a read (W-2): the storage items, each filtered by helper:<domain>/<id>/config",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "schedule/list"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws schedule/list",
+    "checks": [],
+    "filter": "helper_items"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-delete-cascade",
+   "why": "D-242/D-76: HA removes the registry entry of platform input_boolean with that unique_id — delete on that entity too",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/delete",
+     "input_boolean_id": "guest_mode"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_boolean/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_boolean/guest_mode"
+     },
+     {
+      "verb": "delete",
+      "resource": "entity:input_boolean.guest_mode"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-delete-other-platform",
+   "why": "a registry entry of another platform with the same unique_id is not the helper's entity",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_number/delete",
+     "input_number_id": "guest_mode"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_number/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_number/guest_mode"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-delete-registries-unread",
+   "why": "registries not read in this invocation: delete on every entity, a superset (D-76)",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/delete",
+     "input_boolean_id": "guest_mode"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws input_boolean/delete",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "helper:input_boolean/guest_mode"
+     },
+     {
+      "verb": "delete",
+      "resource": "entity:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house",
+   "facts": {
+    "registry": {}
+   }
+  },
+  {
+   "id": "ws-helper-create-name-not-an-id",
+   "why": "D-242: a name that is no usable id has no address — unmappable, refused",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/create",
+     "name": "Küche Licht"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws input_boolean/create",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-create-no-name",
+   "why": "a create without a name names nothing",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/create",
+     "icon": "mdi:x"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws input_boolean/create",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-update-no-id",
+   "why": "an update without <domain>_id names nothing",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/update",
+     "name": "X"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws input_boolean/update",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-delete-wrong-id-key",
+   "why": "the id key is the domain's own: input_number_id does not name an input_boolean item",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "input_boolean/delete",
+     "input_number_id": "guest_mode"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws input_boolean/delete",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-helper-unknown-domain",
+   "why": "a collection command of a domain that is no helper domain is no row: unmapped",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "zone/create",
+     "name": "x"
+    }
+   },
+   "expect": {
+    "disposition": "unmapped",
     "refused": true
    },
    "facts_ref": "house"

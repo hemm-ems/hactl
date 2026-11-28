@@ -47,6 +47,9 @@ type wsErrorResponse struct {
 	Message string
 }
 
+// wsAnswer is a WS response computed per request (see startCmdServer).
+type wsAnswer func(cmd map[string]any) any
+
 // startCmdServer creates an httptest server serving both HTTP and WS.
 // wsResponses maps WS command type → response data (nil → null result, error string → error).
 // httpHandlers maps path → HandlerFunc.
@@ -90,6 +93,11 @@ func startCmdServer(t *testing.T, wsResponses map[string]any, httpHandlers map[s
 					"error":   map[string]string{"code": "unknown", "message": "unknown command " + cmdType},
 				})
 				continue
+			}
+			// A wsAnswer computes its answer from the request, for a rig whose
+			// state a write changes (the storage helper collection).
+			if fn, isFn := respData.(wsAnswer); isFn {
+				respData = fn(cmd)
 			}
 			if wsErr, isErr := respData.(wsErrorResponse); isErr {
 				_ = conn.WriteJSON(map[string]any{

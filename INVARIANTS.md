@@ -161,8 +161,9 @@ result by looking at the answer, not by remembering which flags it passed.
   `internal/integration/registry_blank_name_oracle_test.go`
   (`TestOracleRegistryCreateAcceptsABlankName`, `make test-int`),
   `internal/cmd/helper_family_test.go`
-  (`TestHelperCreatePreviewAgreesWithConfirmOnEveryLayout`,
-  `TestHelperDeleteRefusesAStorageHelperInBothModes` — both written as an
+  (`TestHelperCreatePreviewAgreesWithConfirmOnEveryLayout`),
+  `internal/cmd/helper_storage_test.go`
+  (`TestHelperDeleteStorageAcceptsTheEntityID` — both written as an
   equality between the dry run's verdict and `--confirm`'s, plus equality of
   the explanation, rather than as two hand-written expectations that can drift
   apart), `internal/companiontest/helper_family_e2e_test.go`

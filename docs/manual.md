@@ -93,14 +93,16 @@ hactl auto create -f auto.yaml              # dry-run preview — parses and val
 hactl auto create -f auto.yaml --confirm    # create + reload
 hactl script create -f script.yaml --confirm
 hactl helper create input_boolean -f toggle.yaml --confirm
+hactl helper create input_boolean --source storage -f toggle.yaml --confirm   # a UI (storage) helper, no companion
 ```
-`script create` and `helper create` take a mapping with **exactly one top-level key — the id** (`my_toggle:` with `name:`/`icon:` nested under it); a bare `name:`/`icon:` mapping is rejected. That id becomes the entity's object id, so it must be one HA can use: lowercase letters, digits and single underscores, not starting or ending with one. `helper create` refuses anything else, and refuses a domain outside its eight, before it plans or sends anything. `tpl create` takes an entity item or a full block instead (see Templates). If HA does not confirm the reload, the command says so — a written file HA never read produces no entity.
+`script create` and `helper create` take a mapping with **exactly one top-level key — the id** (`my_toggle:` with `name:`/`icon:` nested under it); a bare `name:`/`icon:` mapping is rejected. That id becomes the entity's object id, so it must be one HA can use: lowercase letters, digits and single underscores, not starting or ending with one. `helper create` refuses anything else, and refuses a domain outside its eight (nine with `--source storage`), before it plans or sends anything. `tpl create` takes an entity item or a full block instead (see Templates). If HA does not confirm the reload, the command says so — a written file HA never read produces no entity.
 
 ### "Delete an automation / helper"
 ```
 hactl auto delete <id>                      # dry-run preview — errors if <id> is not real
 hactl auto delete <id> --confirm            # delete + reload
 hactl helper delete <id> --confirm
+hactl helper delete input_boolean.<id> --confirm   # a storage (UI) helper: backed up first, no companion
 ```
 The preview names what would go (the alias, the domain, the entity_id). Deleting also removes the entity's registry entry, so the id does not linger as an `unavailable` ghost — see "Ghost entities".
 
@@ -681,36 +683,72 @@ hactl helper show input_boolean.anwesenheit_flur     # storage helpers: address 
 hactl helper cat guest_mode                          # the same YAML with no header (pipe-friendly)
 hactl helper create input_boolean -f toggle.yaml             # dry-run
 hactl helper create input_boolean -f toggle.yaml --confirm   # create via companion + reload
+hactl helper create input_boolean --source storage -f toggle.yaml --confirm  # a storage (UI) helper
 hactl helper delete guest_mode                       # dry-run
 hactl helper delete guest_mode --confirm             # delete via companion + reload
+hactl helper delete input_boolean.anwesenheit_flur --confirm  # a storage helper: backup, then delete
 ```
 
-Supported domains: input_boolean, input_number, input_select, input_text, input_datetime, counter, timer, schedule. Requires hactl-companion.
+Supported domains: input_boolean, input_number, input_select, input_text, input_datetime, counter, timer, schedule; `--source storage` also takes input_button. The YAML route (the default) requires hactl-companion; the storage route talks to Home Assistant only.
 
 `helper ls` shows a **source** column, and `show`/`cat` report it too:
 
 - `yaml` — defined in a helper file the companion manages. Editable with
   `create` / `delete`.
-- `storage` — created in the HA UI, which is how most helpers on a real
-  instance exist. `show`, `cat` and `ls` read them (address one by its
-  `entity_id`, e.g. `input_boolean.anwesenheit_flur`, or by its bare id);
-  `helper delete` refuses them in dry run and with `--confirm` alike — there is
-  no YAML definition to delete, so remove it in the UI. `cat` output for a
+- `storage` — created in the HA UI (or by `helper create --source storage`),
+  which is how most helpers on a real instance exist. `show`, `cat` and `ls`
+  read them (address one by its `entity_id`, e.g.
+  `input_boolean.anwesenheit_flur`, or by its bare id). `cat` output for a
   storage helper carries a leading `# source: storage` comment; it is still
   valid YAML.
+
+**Which route a create takes is the caller's choice** (D-239): `--source yaml`
+(the default) appends to the domain's helper file through the companion;
+`--source storage` creates the helper in Home Assistant's own store, the way the
+UI does, over the WebSocket — no companion, and it works whatever
+`configuration.yaml` looks like. hactl never switches route by itself; when the
+YAML route is refused because the domain is written inline, the refusal names
+`--source storage`.
+
+A storage create uses the same `-f` file. Home Assistant mints the helper's id
+from its name, so hactl creates it with the file's key as its name — the id,
+and the entity `<domain>.<key>`, are then the key — and, when the file's `name:`
+differs, sets the display name in a second write that resends every field
+(Home Assistant's update replaces the item, D-240). The dry run refuses a key
+whose address is taken, because Home Assistant would not fail: it would create
+`<key>_2` or `<domain>.<key>_2` instead (D-241). Taken means: `<domain>.<key>`
+is in the states or the entity registry, `<domain>/list` holds an item with
+that id, or the registry holds an entry of platform `<domain>` with unique_id
+`<key>`. `--confirm` checks again right before it writes. The result reports
+the entity_id Home Assistant registered (a warning if it is not
+`<domain>.<key>`). If the second write fails, the helper exists under its key as
+name: the result says so and what failed, and the exit is non-zero. Fields are
+passed through as written; Home Assistant's own schema refuses an unknown key or
+a missing required one (`input_number` needs `min` and `max`), and hactl prints
+its message.
+
+**Deleting a storage helper** (D-243): `helper delete` takes it by bare id when
+the companion resolves it as `source: storage`, or by entity_id
+(`input_boolean.anwesenheit_flur`) without the companion — an entity_id that is
+not a storage helper is refused, naming what it is. Before the delete, hactl
+writes the helper's definition to `backups/helpers/` in the instance directory,
+as a `-f` file, and prints the path: `hactl helper create <domain> --source
+storage -f <backup> --confirm` makes it again, with the same entity_id. Home
+Assistant removes the entity's registry entry and state with the helper; the
+result confirms both are gone.
 
 `helper delete --confirm` names the helper's domain in its request — the domain
 the dry run resolved and printed — so a slug that exists in two helper domains
 is deleted in exactly that domain, with or without a policy (D-123).
 
 `helper create`'s dry run checks everything `--confirm` does, in the order that
-answers cheapest first: the domain is one of the eight it writes (`script`,
+answers cheapest first: the domain is one of the eight it writes (nine with `--source storage`) (`script`,
 `automation` and `template` are HA domains but not helper domains); the id is
 one HA can turn into an entity; and `configuration.yaml` has a `<domain>:` key
-which `!include`s a file. If the domain is written **inline** in
-`configuration.yaml` instead, no create can append to it, and the preview says
-so with the same message `--confirm` would — rather than planning a create that
-cannot happen. The id check is stricter than the companion, deliberately: HA
+which `!include`s a file (the YAML route only). If the domain is written
+**inline** in `configuration.yaml` instead, no YAML create can append to it, and
+the preview says so with the same message `--confirm` would — rather than
+planning a create that cannot happen — and names `--source storage`. The id check is stricter than the companion, deliberately: HA
 validates a helper file as a whole, so one unusable key stops every helper in
 that file from loading.
 
@@ -1435,7 +1473,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `automation` | config id | `config` · `trace` |
 | `script` | config id (the object id) | `config` · `trace` · `run` |
 | `template` | unique_id — of a YAML template entity; a template helper made in the UI is a config entry (`config_entry:<entry_id>`, its entity `entity:<id>`), not a `template:` | `config` |
-| `helper` | `<domain>/<id>` — two segments (`input_boolean/guest_mode`); no command edits a helper's config (`helper create`/`delete` only), and switching one is `control` on its entity | `config` |
+| `helper` | `<domain>/<id>` — two segments (`input_boolean/guest_mode`); `edit` on its `config` is the display-name write of `helper create --source storage` (D-242), and switching one is `control` on its entity | `config` |
 | `dashboard` | url_path; the default dashboard is the empty id (`dashboard:`, `dashboard:/views/home`) | `views/<path>` · `resources` |
 | `config_entry` | entry_id | `options` · `flow` |
 | `file` | companion-relative path, one or more segments | `block/<id>` |
@@ -1472,7 +1510,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `area:<id>` | create, edit, delete |
 | `floor:<id>`, `label:<id>` | create, delete |
 | `automation:<id>`, `template:<id>`, `helper:<domain>/<id>`, `script:<id>` | control (checked for denies only — Enforcement, "Service calls: reach"), create, delete |
-| `automation:<id>/config`, `template:<id>/config`, `script:<id>/config` | edit |
+| `automation:<id>/config`, `template:<id>/config`, `script:<id>/config`, `helper:<domain>/<id>/config` | edit |
 | `script:<id>/run` | control |
 | `dashboard:<url_path>`, `dashboard:<url_path>/views/<path>` | create, edit, delete |
 | `config_entry:<id>` | create, edit, delete |
@@ -1481,7 +1519,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `service:<domain>.<service>` | control |
 | `system:wireguard` | control, edit |
 | `system:cache` | edit, delete |
-| every other address: `entity:<id>/state`, `/attr/<name>`, `/history`, `/stats`; `automation:<id>/trace`, `script:<id>/trace`; `helper:<domain>/<id>/config`; `dashboard:<url_path>/resources`; `config_entry:<id>/flow`; `file:<path>/block/<id>`; `system:logs`, `system:check_config`, `system:reload`, `system:template` | none — `read` only |
+| every other address: `entity:<id>/state`, `/attr/<name>`, `/history`, `/stats`; `automation:<id>/trace`, `script:<id>/trace`; `dashboard:<url_path>/resources`; `config_entry:<id>/flow`; `file:<path>/block/<id>`; `system:logs`, `system:check_config`, `system:reload`, `system:template` | none — `read` only |
 
 A verb written by name is kept as written, on any kind — the file is not broken, and a check of exactly that address still matches it — but a write verb that applies nowhere its pattern reaches (for a deny, counting the verbs that change it from above) decides nothing a command asks: `policy lint` reports it as `verb-not-applicable`, and a `write` that applies to nothing the same way. `policy check` accepts `write` and answers each write verb that applies at the resource (see `policy check`).
 
@@ -1557,10 +1595,10 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `svc call <d>.<s>` | `control service:<d>.<s>`, always (E-2) + `control` on every entity the call reaches, every entity named in `--data` and every member of a group or scene among them (E-1, below); `homeassistant.turn_on`/`turn_off`/`toggle` reach only the entities of a domain that has the service, + `control service:<domain>.<s>` for each such domain (D-211); a call that starts scripts (`script.<x>`, `script.turn_on`, `script.toggle`, `homeassistant.turn_on`/`toggle`) + `control script:{x}/run` for each; a call that starts a script or runs an automation (`automation.trigger`) + what the started stored config would do, checked as a written candidate, nested scripts included (D-207); + `control` on the typed address of every automation, script, helper or template entity it reaches, decided by denies only (below); + what a mapped service's own fields address (`group.set`'s `object_id`, `recorder.purge_entities`' `domains`, below), `delete` on what a service removes (`scene.delete`, `group.remove`, the scenes and groups a reload or restart drops) and `control entity:zone.home` for `homeassistant.set_location` and `reload_core_config` (below); an opaque service (`conversation.process`, `shell_command.*`, …) needs an allow by its exact name while the profile denies anything (below) |
 | `script run <x>` | `control script:{x}/run` + `control service:script.turn_on` + `control entity:script.{x}` — `{x}` is the script's config key from the entity registry; when hactl cannot read it, the run of every script (`script:*/run`) is checked instead |
 | `script apply <x>` | `edit script:{x}/config` + `control service:script.reload` (hactl reloads scripts itself after the write), checked before the diff is shown; an apply with no changes writes nothing and checks nothing |
-| `script create`, `auto create`, `helper create <d>`, `tpl create` | `create` on the id the file declares: `script:{key}`, `automation:{id}`, `helper:<d>/{key}`, `template:{unique_id}` for every unique_id in the file — a template entity without `unique_id` has no address, so `tpl create` refuses it (`fail-closed: template entity without unique_id`) |
+| `script create`, `auto create`, `helper create <d>`, `tpl create` | `create` on the id the file declares: `script:{key}`, `automation:{id}`, `helper:<d>/{key}`, `template:{unique_id}` for every unique_id in the file — a template entity without `unique_id` has no address, so `tpl create` refuses it (`fail-closed: template entity without unique_id`); `helper create --source storage` adds `edit helper:<d>/{key}/config` when the file's `name:` needs the second write (D-242) |
 | `auto apply <x>` | `edit automation:{x}/config`; a file whose `id:` differs from `x` or is missing is refused before the plan, with or without a policy (D-130) |
 | `auto rollback [x]`, `rollback [x]` | `edit automation:{x}/config` (the target from the backup's name when no `x`); a backup whose own `id:` differs or is missing is refused before the plan, with or without a policy (D-130) |
-| `auto delete`, `script delete`, `helper delete`, `tpl delete` | `delete` on the definition + `delete entity:{e}` for each registry entry the delete then removes (the cleanup after a delete is part of the plan); an automation without a config id (a YAML entry found by alias) is refused (`fail-closed: automation has no config id`); `helper delete` names the helper's domain in its request — always, with or without a policy (D-123) — so a slug that exists in two domains is deleted in the one `helper show` resolves rather than refused as ambiguous |
+| `auto delete`, `script delete`, `helper delete`, `tpl delete` | `delete` on the definition + `delete entity:{e}` for each registry entry the delete then removes (the cleanup after a delete is part of the plan); an automation without a config id (a YAML entry found by alias) is refused (`fail-closed: automation has no config id`); `helper delete` names the helper's domain in its request — always, with or without a policy (D-123) — so a slug that exists in two domains is deleted in the one `helper show` resolves rather than refused as ambiguous; a storage helper's delete is `delete helper:<d>/{id}` + `delete entity:{e}` of its registry entry, which Home Assistant removes with it (D-242) |
 | `area create`, `floor create`, `label create` | `create` on **every** id of the kind (Home Assistant mints the id, below) |
 | `area delete <x>` | `delete area:{x}` + `edit entity:{e}/registry/area_id` and `edit device:{d}/registry/area_id` for every entity and device whose own area it is + `control entity:{e}` for an entity that falls back to its device's area when an automation, script or template entity targets that area (D-195, below) |
 | `floor delete <x>` | `delete floor:{x}` + `edit area:{a}` for every area on that floor |
@@ -1745,7 +1783,7 @@ Below the id (D-65), closed sub-resource words and registry field names need no 
 
 **`self-grant`** asks the profile itself, with the live registries, whether the edit that satisfies the selector is allowed and by which allow — so a deny on the field, or a granting allow narrowed by its own `where:` that does not hold, is no finding. Only entities in the entity registry count (nothing else has labels or an area to change). When the registries cannot be read the narrowed allow is listed unchecked with reason `self-grant not resolved`.
 
-**`half-protected`** resolves each typed entry's entity live, as the service-call check does (an automation's entity by its `id` attribute, a script's, helper's or template's by the entity registry): a deny on `automation:<id>`, `script:<id>`, `helper:<domain>/<id>` or `template:<id>` (or its `config`) holding `edit` or `delete` whose entity still allows `edit` on a registry field — the first one still editable is named, in the order `name`, `area_id`, `labels`, `icon`, `disabled_by`, `entity_id` — and a deny on `entity:<e>` holding `edit` whose owner still allows `edit <kind>:<id>/config` or `delete <kind>:<id>` (a helper: `delete` only; a deny on any one form of its id protects it). One finding per rule, naming the first counterpart (by id, then entity) and the others in a closing `; the same holds for <x>[, <y>, <z>][ and <n> more]` (D-128): `deny "automation:pg_v9_auto_1" [write] protects the automation's config, but its entity automation.pg_v9_verify_auto can still be changed (edit entity:automation.pg_v9_verify_auto/registry/name is allowed) — to protect both, also deny "entity:automation.pg_v9_verify_auto": [write]`. When the registry cannot be read the rule is listed unchecked with reason `counterpart not resolved` (unless its kind is listed unchecked already).
+**`half-protected`** resolves each typed entry's entity live, as the service-call check does (an automation's entity by its `id` attribute, a script's, helper's or template's by the entity registry): a deny on `automation:<id>`, `script:<id>`, `helper:<domain>/<id>` or `template:<id>` (or its `config`) holding `edit` or `delete` whose entity still allows `edit` on a registry field — the first one still editable is named, in the order `name`, `area_id`, `labels`, `icon`, `disabled_by`, `entity_id` — and a deny on `entity:<e>` holding `edit` whose owner still allows `edit <kind>:<id>/config` or `delete <kind>:<id>` (a deny on any one form of a helper's id protects it). One finding per rule, naming the first counterpart (by id, then entity) and the others in a closing `; the same holds for <x>[, <y>, <z>][ and <n> more]` (D-128): `deny "automation:pg_v9_auto_1" [write] protects the automation's config, but its entity automation.pg_v9_verify_auto can still be changed (edit entity:automation.pg_v9_verify_auto/registry/name is allowed) — to protect both, also deny "entity:automation.pg_v9_verify_auto": [write]`. When the registry cannot be read the rule is listed unchecked with reason `counterpart not resolved` (unless its kind is listed unchecked already).
 
 Exit 0 when there is no file, or the file is valid, nothing was found and nothing was unchecked; exit 1 otherwise. `--allow-partial` accepts unchecked entries (they are still listed) — it never hides a finding.
 

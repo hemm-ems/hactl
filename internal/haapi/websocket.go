@@ -116,8 +116,8 @@ func (ws *WSClient) TraceList(ctx context.Context, domain string) (TraceListResu
 		return nil, fmt.Errorf("sending trace/list: %w", err)
 	}
 
-	var resp wsResponse
-	if err := ws.conn.ReadJSON(&resp); err != nil {
+	resp, err := ws.conn.readResponse(id)
+	if err != nil {
 		return nil, fmt.Errorf("reading trace/list response: %w", err)
 	}
 	if !resp.Success {
@@ -172,8 +172,8 @@ func (ws *WSClient) TraceGet(ctx context.Context, domain, itemID, runID string) 
 		return nil, fmt.Errorf("sending trace/get: %w", err)
 	}
 
-	var resp wsResponse
-	if err := ws.conn.ReadJSON(&resp); err != nil {
+	resp, err := ws.conn.readResponse(id)
+	if err != nil {
 		return nil, fmt.Errorf("reading trace/get response: %w", err)
 	}
 	if !resp.Success {
@@ -226,8 +226,8 @@ func (ws *WSClient) ValidateConfig(ctx context.Context, triggers, conditions, ac
 		return nil, fmt.Errorf("sending validate_config: %w", err)
 	}
 
-	var resp wsResponse
-	if err := ws.conn.ReadJSON(&resp); err != nil {
+	resp, err := ws.conn.readResponse(id)
+	if err != nil {
 		return nil, fmt.Errorf("reading validate_config response: %w", err)
 	}
 	if !resp.Success {
@@ -270,8 +270,8 @@ func (ws *WSClient) SystemLogList(ctx context.Context) ([]SystemLogEntry, error)
 		return nil, fmt.Errorf("sending system_log/list: %w", err)
 	}
 
-	var resp wsResponse
-	if err := ws.conn.ReadJSON(&resp); err != nil {
+	resp, err := ws.conn.readResponse(id)
+	if err != nil {
 		return nil, fmt.Errorf("reading system_log/list response: %w", err)
 	}
 	if !resp.Success {
@@ -863,7 +863,8 @@ func (ws *WSClient) sendCommand(ctx context.Context, cmdType string, params map[
 	// keys this send by cmdType (H-29), so no parameter may replace it.
 	msg := map[string]any{}
 	maps.Copy(msg, params)
-	msg["id"] = ws.nextID.Add(1)
+	id := ws.nextID.Add(1)
+	msg["id"] = id
 	msg["type"] = cmdType
 
 	ws.mu.Lock()
@@ -873,8 +874,8 @@ func (ws *WSClient) sendCommand(ctx context.Context, cmdType string, params map[
 		return nil, fmt.Errorf("sending %s: %w", cmdType, err)
 	}
 
-	var resp wsResponse
-	if err := ws.conn.ReadJSON(&resp); err != nil {
+	resp, err := ws.conn.readResponse(id)
+	if err != nil {
 		return nil, fmt.Errorf("reading %s response: %w", cmdType, err)
 	}
 	if !resp.Success {
@@ -918,11 +919,31 @@ func (c *wsConn) WriteJSON(msg any) error {
 	return c.raw.WriteJSON(msg)
 }
 
-// ReadJSON reads the next message.
+// ReadJSON reads the next message (the auth handshake, which has no ids).
 func (c *wsConn) ReadJSON(v any) error { return c.raw.ReadJSON(v) }
 
 // Close closes the connection.
 func (c *wsConn) Close() error { return c.raw.Close() }
+
+// readResponse reads the answer to the request sent with id, skipping every
+// frame that carries another id (D-244). Home Assistant can answer one request
+// twice: `<domain>/delete` of an unknown id sends a not_found error and then a
+// success frame for the same id (HA 2026.11.2, oracle 2026-11-28), so taking
+// the next frame as the next answer would shift every later answer on the
+// connection by one.
+func (c *wsConn) readResponse(id int64) (wsResponse, error) {
+	for {
+		var resp wsResponse
+		if err := c.raw.ReadJSON(&resp); err != nil {
+			return wsResponse{}, err
+		}
+		if resp.ID == id {
+			return resp, nil
+		}
+		slog.Debug("websocket: skipping a frame for another request",
+			"want_id", id, "id", resp.ID, "type", resp.Type, "success", resp.Success)
+	}
+}
 
 // filter is what the caller may decode of a successful answer to msg (W-2):
 // the gate's filtered answer, or its refusal — before the caller decodes it

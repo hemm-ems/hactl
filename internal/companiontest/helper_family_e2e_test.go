@@ -108,8 +108,22 @@ func createUIHelper(t *testing.T, domain string, payload map[string]any) string 
 	if item.ID == "" {
 		t.Fatalf("%s/create returned no id", domain)
 	}
+	// Only while it is still there: a test may delete it itself (D-243), and
+	// HA answers a delete of an unknown id with not_found.
 	t.Cleanup(func() {
-		haWSCommand(t, domain+"/delete", map[string]any{domain + "_id": item.ID})
+		var items []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(haWSCommand(t, domain+"/list", nil), &items); err != nil {
+			t.Fatalf("decoding %s/list: %v", domain, err)
+		}
+		if slices.ContainsFunc(items, func(it struct {
+			ID string `json:"id"`
+		}) bool {
+			return it.ID == item.ID
+		}) {
+			haWSCommand(t, domain+"/delete", map[string]any{domain + "_id": item.ID})
+		}
 	})
 	return item.ID
 }
@@ -168,12 +182,14 @@ func TestE2EHelperShowReadsAUICreatedHelperCLI(t *testing.T) {
 	}
 }
 
-// TestE2EHelperDeleteAgreesWithItselfOnAUIHelperCLI: GET now resolves storage
-// helpers, so "the lookup succeeded" no longer means "the delete can happen".
+// TestE2EHelperDeleteAgreesWithItselfOnAUIHelperCLI: GET resolves storage
+// helpers, so "the lookup succeeded" is not by itself "the delete can happen".
 // Preview and confirm must reach the same verdict — this is the direction a fix
-// to the read path can silently break.
+// to the read path can silently break. Since D-243 the verdict on a UI helper
+// is a delete through Home Assistant's collection, with a backup first: both
+// runs succeed, and afterwards the helper is gone.
 func TestE2EHelperDeleteAgreesWithItselfOnAUIHelperCLI(t *testing.T) {
-	id := createUIHelper(t, "input_boolean", map[string]any{"name": "E2E Delete Refusal"})
+	id := createUIHelper(t, "input_boolean", map[string]any{"name": "E2E Delete Storage"})
 	entityID := "input_boolean." + id
 	waitForHelperShow(t, entityID)
 
@@ -184,16 +200,33 @@ func TestE2EHelperDeleteAgreesWithItselfOnAUIHelperCLI(t *testing.T) {
 		t.Fatalf("dry run and --confirm disagree on a storage-backed helper:\ndry-run (err=%v):\n%s\n--confirm (err=%v):\n%s",
 			previewErr, preview, confirmErr, confirm)
 	}
-	if previewErr == nil {
-		t.Fatalf("dry run planned a delete of a helper that cannot be deleted:\n%s", preview)
+	if previewErr != nil {
+		t.Fatalf("a storage helper delete was refused:\ndry-run:\n%s\n--confirm:\n%s", preview, confirm)
 	}
-	if !strings.Contains(preview, "storage") {
-		t.Errorf("the refusal does not name the reason:\n%s", preview)
+	if !strings.Contains(preview, "storage") || !strings.Contains(confirm, "backup:") {
+		t.Errorf("the runs do not say they took the storage route with a backup:\ndry-run:\n%s\n--confirm:\n%s", preview, confirm)
 	}
+	if strings.Contains(confirm, "warning") {
+		t.Errorf("Home Assistant kept something behind:\n%s", confirm)
+	}
+	waitForHelperGone(t, entityID)
+}
 
-	// The refused delete must not have removed anything.
-	if _, err := runHactlE2E(t, "helper", "show", entityID); err != nil {
-		t.Errorf("the helper is gone after two refused deletes")
+// waitForHelperGone polls `hactl helper show` until it fails. The companion
+// reads `.storage`, which HA writes on a delay: wait for the read to stop
+// finding a deleted helper, as waitForHelperShow waits for it to start.
+func waitForHelperGone(t *testing.T, entityID string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		out, err := runHactlE2E(t, "helper", "show", entityID)
+		if err != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the helper is still there a minute after a confirmed delete:\n%s", out)
+		}
+		time.Sleep(2 * time.Second)
 	}
 }
 
@@ -279,6 +312,12 @@ func TestE2EHelperCreatePreviewMatchesConfirmOnEveryLayoutCLI(t *testing.T) {
 			if previewReason == "" || previewReason != confirmReason {
 				t.Errorf("preview and --confirm explain the refusal differently:\npreview: %q\nconfirm: %q",
 					previewReason, confirmReason)
+			}
+			// And both name the way out the layout leaves (D-239).
+			for run, out := range map[string]string{"preview": preview, "--confirm": confirm} {
+				if !strings.Contains(out, "--source storage") {
+					t.Errorf("the %s refusal does not name the storage route:\n%s", run, out)
+				}
 			}
 		})
 	}

@@ -85,7 +85,7 @@ func TestPolicyLintResolvesOwnersAndSelectorsFromTheRegistries(t *testing.T) {
 `, `deny "helper:input_boolean/guest_mode" [delete] protects the helper's config, but its entity input_boolean.guest_mode can still be changed`},
 		{"an entity names its helper by unique_id", "half-protected", `    deny:
       "entity:input_boolean.guest_mode": [write]
-`, `its config helper:input_boolean/guest_uid can still be changed (delete helper:input_boolean/guest_uid is allowed)`},
+`, `its config helper:input_boolean/guest_uid can still be changed (edit helper:input_boolean/guest_uid/config is allowed)`},
 		{"template owns its entity", "half-protected", `    deny:
       "template:tpl_temp": [write]
 `, `deny "template:tpl_temp" [write] protects the template's config, but its entity sensor.tpl_temp can still be changed`},

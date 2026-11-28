@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -49,7 +48,30 @@ func checkHelperDomainWired(ctx context.Context, cc *companion.Client, domain st
 	if verdict.Wired {
 		return nil
 	}
-	return errors.New(verdict.Reason)
+	return fmt.Errorf("%s%s", verdict.Reason, storageRouteHint(domain))
+}
+
+// storageRouteHint names the way out of a layout the YAML route cannot extend
+// (D-239): the storage route appends to no file. Only the verdict "not wired"
+// names it — a probe that could not be asked says nothing about the layout. It
+// is a line of its own, so the reason above it stays the companion's own text
+// in the preview and in the confirmed run alike.
+func storageRouteHint(domain string) string {
+	return "\nhint: `hactl helper create " + domain + " --source storage` creates it in Home Assistant's own " +
+		"store instead, the way the UI does"
+}
+
+// withStorageRouteHint adds the storage route's hint to a confirmed create the
+// companion refused, when the refusal is the layout's: the companion is asked
+// the preview's own question, and its "not wired" verdict is the only thing
+// that adds the hint (H-2: the confirmed run names the way out the preview
+// named). A probe that fails leaves the refusal as it was.
+func withStorageRouteHint(ctx context.Context, cc *companion.Client, domain string, err error) error {
+	verdict, probeErr := cc.GetWiring(ctx, domain)
+	if probeErr != nil || verdict.Wired {
+		return err
+	}
+	return fmt.Errorf("%w%s", err, storageRouteHint(domain))
 }
 
 // warnIfReformatted surfaces the companion's C-14 fallback on a write result.

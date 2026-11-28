@@ -465,6 +465,8 @@ func (f *answerFilter) apply(resp []byte) ([]byte, error) {
 		})
 	case reqmap.FilterHelper:
 		return f.object(resp, f.helper)
+	case reqmap.FilterHelperItems:
+		return f.list(resp, "", f.helperItemRow)
 	case reqmap.FilterServiceCall:
 		return f.serviceCall(resp)
 	}
@@ -1487,6 +1489,21 @@ func (f *answerFilter) helper(o map[string]json.RawMessage) (bool, error) {
 		return false, f.answerDenied(policy.KindHelper, domain+"/"+id, "config", v)
 	}
 	return true, nil
+}
+
+// helperItemRow keeps one item of a storage collection list (`<domain>/list`)
+// by `read helper:<domain>/<id>/config`: the row is the item's whole
+// definition (D-242). An item without an id has no address and is hidden.
+func (f *answerFilter) helperItemRow(raw json.RawMessage) (json.RawMessage, bool, error) {
+	o, err := decodeRow(raw)
+	if err != nil {
+		return nil, false, err
+	}
+	id, ok := stringField(o, "id")
+	if !ok {
+		return raw, false, nil
+	}
+	return raw, f.keep(policy.KindHelper, f.spec.Domain+"/"+id, "config"), nil
 }
 
 func (f *answerFilter) helperRow(raw json.RawMessage) (json.RawMessage, bool, error) {

@@ -100,6 +100,10 @@ const (
 	// FilterHelper — companion GET /v1/config/helper: the address is in the
 	// answer; `read helper:<domain>/<id>/config` refuses it.
 	FilterHelper FilterKind = "helper"
+	// FilterHelperItems — `<domain>/list`, the storage helper collection: each
+	// item is its whole definition, kept by `read
+	// helper:<domain>/<id>/config` (D-242); the domain is the request's.
+	FilterHelperItems FilterKind = "helper_items"
 	// FilterServiceCall — the answer to a service call (POST
 	// /api/services/<d>/<s>), a write's answer (D-182): the states Home
 	// Assistant reports changed during the call, filtered as FilterStates —
@@ -124,6 +128,8 @@ type ReadFilter struct {
 	// Rows is the key holding the hits of a wide read (FilterRefHits):
 	// `hits` (ref/scan, ref/grep) or `entities` (ref/entities).
 	Rows string
+	// Domain is the helper domain a collection list is of (FilterHelperItems).
+	Domain string
 }
 
 // filtered is a mapping that filters the answer and names nothing itself.

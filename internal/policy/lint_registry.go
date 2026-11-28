@@ -618,9 +618,6 @@ func entityHalf(view *Policy, live Live, idx *registryIndex, r Rule, matched []s
 			verb Verb
 			sub  string
 		}{{Edit, "config"}, {Delete, ""}}
-		if kind == KindHelper {
-			checks = checks[1:] // a helper's config has no edit of its own
-		}
 		for _, ch := range checks {
 			// Every form of the owner's id must still allow it: a deny on
 			// any one of them is what a command checks (D-107).

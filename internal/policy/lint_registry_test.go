@@ -99,7 +99,7 @@ func TestLintHalfProtectedEveryKind(t *testing.T) {
 		{"script entity", `"entity:script.kino": [edit]`,
 			`deny "entity:script.kino" [edit] protects the entity, but its config script:kino_key can still be changed (edit script:kino_key/config is allowed)`, false},
 		{"helper entity", `"entity:input_boolean.guest": [write]`,
-			`deny "entity:input_boolean.guest" [write] protects the entity, but its config helper:input_boolean/guest_uid can still be changed (delete helper:input_boolean/guest_uid is allowed)`, false},
+			`deny "entity:input_boolean.guest" [write] protects the entity, but its config helper:input_boolean/guest_uid can still be changed (edit helper:input_boolean/guest_uid/config is allowed)`, false},
 		{"template entity", `"entity:sensor.tpl": [write]`,
 			`deny "entity:sensor.tpl" [write] protects the entity, but its config template:blk-tpl_temp can still be changed (edit template:blk-tpl_temp/config is allowed)`, false},
 		{"unowned entity", `"entity:light.hall": [write]`, "", false},
@@ -135,7 +135,7 @@ func TestLintHalfProtectedEveryKind(t *testing.T) {
 func TestLintHalfProtectedCounterpartDenied(t *testing.T) {
 	for name, rules := range map[string]string{
 		"automation both":      `      "automation:1700000000000": [write]` + "\n" + `      "entity:automation.morning": [write]`,
-		"helper by object id":  `      "entity:input_boolean.guest": [write]` + "\n" + `      "helper:input_boolean/guest": [delete]`,
+		"helper by object id":  `      "entity:input_boolean.guest": [write]` + "\n" + `      "helper:input_boolean/guest": [write]`,
 		"template by suffix":   `      "entity:sensor.tpl": [write]` + "\n" + `      "template:tpl_temp": [write]`,
 		"entity fields denied": `      "automation:1700000000000": [delete]` + "\n" + `      "entity:automation.morning/registry": [edit]`,
 	} {

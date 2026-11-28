@@ -55,6 +55,9 @@ var applicability = []applicableRow{
 	{kind: KindTemplate, verbs: []Verb{Control, Create, Delete}, show: "template:<id>"},
 	{kind: KindTemplate, sub: []string{"config"}, verbs: []Verb{Edit}, show: "template:<id>/config"},
 	{kind: KindHelper, verbs: []Verb{Control, Create, Delete}, show: "helper:<domain>/<id>"},
+	// edit on a helper's config is the storage route's display-name write
+	// (`<domain>/update`, D-242).
+	{kind: KindHelper, sub: []string{"config"}, verbs: []Verb{Edit}, show: "helper:<domain>/<id>/config"},
 	{kind: KindDashboard, verbs: []Verb{Edit, Create, Delete}, show: "dashboard:<url_path>"},
 	{kind: KindDashboard, sub: []string{"views", "*"}, verbs: []Verb{Edit, Create, Delete}, show: "dashboard:<url_path>/views/<path>"},
 	{kind: KindConfigEntry, verbs: []Verb{Edit, Create, Delete}, show: "config_entry:<id>"},

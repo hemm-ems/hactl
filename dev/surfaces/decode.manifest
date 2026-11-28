@@ -31,11 +31,7 @@ internal/writer/writer.go:parseLocalAutomation = exempt: parses the user's own l
 internal/cmd/policy_typed.go:yamlTop = exempt: parses the user's own candidate file, or hactl's own automation backup, for a write command's policy plan; a document that decodes to nothing names no id, so the plan refuses the write (fail closed, D-78) — it never renders as success
 
 # --- transport envelopes: checked explicitly, results re-decoded under the sweep
-internal/haapi/websocket.go:(*WSClient).TraceList = exempt: reads the wsResponse envelope, whose success flag is checked; the result payload is re-decoded at a sweep-governed json.Unmarshal with degeneracy.Check
-internal/haapi/websocket.go:(*WSClient).TraceGet = exempt: reads the wsResponse envelope, whose success flag is checked; the result payload is re-decoded at a sweep-governed json.Unmarshal site
-internal/haapi/websocket.go:(*WSClient).ValidateConfig = exempt: reads the wsResponse envelope, whose success flag is checked; the result payload is re-decoded at a sweep-governed json.Unmarshal site
-internal/haapi/websocket.go:(*WSClient).SystemLogList = exempt: reads the wsResponse envelope, whose success flag is checked; the result payload is re-decoded at a sweep-governed json.Unmarshal site
-internal/haapi/websocket.go:(*WSClient).sendCommand = exempt: reads the wsResponse envelope, whose success flag is checked; every caller re-decodes the raw result at a sweep-governed site
+internal/haapi/websocket.go:(*wsConn).readResponse = exempt: reads the wsResponse envelope every request shares, skipping frames for another id (D-244); the caller checks the success flag and re-decodes the result payload at a sweep-governed json.Unmarshal site
 internal/haapi/websocket.go:(*WSClient).connect = exempt: reads the auth handshake envelope and branches on its type field explicitly; anything but auth_ok fails the connect
 internal/mcpserver/stdio.go:probeRequest = exempt: re-reads a line that already failed to decode, looking only for the sender's id; nothing is rendered from it and "decoded nothing" is the explicit branch — the message is dropped rather than answered
 
