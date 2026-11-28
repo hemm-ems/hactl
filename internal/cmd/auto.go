@@ -1440,6 +1440,13 @@ func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
 	// and one that is live but yaml-authored without an `id:` still is not,
 	// which is why a live entity alone also counts.
 	def, defErr := cc.GetAutomationDef(ctx, companionRef)
+	// A restored ghost resolves as a live entity, and its config is gone: the
+	// companion's 404 is the answer, and the delete it would preview cannot
+	// happen. ent delete owns what is left (D-246). A restored automation the
+	// companion still has config for (it failed to load) is deleted as usual.
+	if defErr != nil && hadLiveEntity && liveAuto.Attributes.Restored && isNotFound(defErr) {
+		return ghostRefusal("automation", liveEntityID)
+	}
 	if defErr != nil && !hadLiveEntity {
 		return fmt.Errorf("automation %q not found (use 'auto ls' to see available automations): %w", autoID, defErr)
 	}

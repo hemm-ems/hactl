@@ -572,6 +572,7 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("dash", "save", e2eSweepDash, "-f", f(t, "dash-identical.json", string(stored))),
 		c("device", "set-area", s.device, s.area),
 		c("device", "set-label", s.device, s.label),
+		c("ent", "delete", e2eSweepHelperEnt),
 		c("ent", "rename", e2eSweepHelperEnt, "input_boolean.pg_sweep_renamed"),
 		c("ent", "set-area", e2eSweepHelperEnt, s.area),
 		c("ent", "set-label", e2eSweepHelperEnt, s.label),

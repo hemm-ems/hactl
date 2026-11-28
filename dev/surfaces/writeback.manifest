@@ -128,6 +128,10 @@ hactl device set-label = proven: TestDeviceSetAreaLabelRoundTrip
 # — never through hactl. Dry-run-changed-nothing checked on both halves.
 # Runs in make test-companion: the reference half needs the companion.
 hactl ent rename = proven: TestE2EEntRenameCLI
+
+# ent delete (one registry remove per ghost): the Docker test reads the
+# registry and the states back over HA's own API (registryHas, haStateOf).
+hactl ent delete = proven: TestE2EEntDeleteRemovesAGhost
 #
 # config flow-start/flow-step/delete: read HA's own config-entry list over REST
 # after each step, with the entry's title and state as witnesses. flow-start's

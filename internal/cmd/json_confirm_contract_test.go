@@ -64,17 +64,17 @@ func confirmDriven(f *confirmFixture) map[string][]string {
 		// exist came back as "nothing matched". The sweep drove the command
 		// with its arguments transposed for as long as the command could not
 		// tell.
-		"dash replace": {"light.kitchen", "light.pantry", "main"},
-		"config delete":    {"entry1"},
-		"tpl create":       {"--file", f.tplFile},
-		"tpl delete":       {"room_temp"},
-		"script create":    {"--file", f.scriptFile},
-		"script delete":    {"wakeup"},
-		"script apply":     {"wakeup", "--file", f.scriptFile},
-		"helper create":    {"input_boolean", "--file", f.helperFile},
-		"helper delete":    {"guest_mode"},
-		"auto create":      {"--file", f.autoFile},
-		"auto delete":      {"morning"},
+		"dash replace":  {"light.kitchen", "light.pantry", "main"},
+		"config delete": {"entry1"},
+		"tpl create":    {"--file", f.tplFile},
+		"tpl delete":    {"room_temp"},
+		"script create": {"--file", f.scriptFile},
+		"script delete": {"wakeup"},
+		"script apply":  {"wakeup", "--file", f.scriptFile},
+		"helper create": {"input_boolean", "--file", f.helperFile},
+		"helper delete": {"guest_mode"},
+		"auto create":   {"--file", f.autoFile},
+		"auto delete":   {"morning"},
 	}
 }
 
@@ -90,6 +90,7 @@ var confirmNotDriven = map[string]string{
 	"auto apply":                 "writer.Apply drives HA's automation config API through internal/writer with a backup directory and a validate_config round trip; the confirmed branch renders through done() and is exercised end to end by TestAutoApplyRollbackRoundTrip",
 	"auto rollback":              "needs a backup file written by a previous confirmed apply; the rollback path is exercised end to end by TestAutoApplyRollbackRoundTrip",
 	"rollback":                   "the deprecated alias dispatches to the same runRollback and the same flag variable as auto rollback, so driving it here would assert the same function twice",
+	"ent delete":                 "the confirmed half removes a registry entry and then reads the registry back until it is gone; this fixture's registry is a static answer, so every confirmed run would end in the left-behind warning instead of the result. TestEntDeleteJSONPlanAndResult drives both halves under --json against a registry that forgets what it removed, and TestE2EEntDeleteRemovesAGhost against a real HA",
 	"ent rename":                 "a rename is two writes (registry + every reference) and reports through the shared ref-replace table, which renders as JSON already; TestE2EEntRenameCLI drives it against a real HA and a real companion",
 	"ref replace":                "reports through the same shared ref-replace table as ent rename, which honours --json on both branches; the confirmed run additionally needs writable dashboards",
 	"config flow-start":          "a config flow is server-side state HA hands out and expires; the result goes through renderFlowResult, which writes HA's own JSON document verbatim under --json",

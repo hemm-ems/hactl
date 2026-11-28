@@ -650,6 +650,9 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		{args: []string{"dash", "save", s.dashboard, "-f", f("dash-identical.json", string(stored))}},
 		{args: []string{"device", "set-area", s.device, s.area}},
 		{args: []string{"device", "set-label", s.device, s.label}},
+		// A live light, never a ghost: the named entity is put to the policy
+		// before its verdict (D-245), so the deny-all profile refuses it.
+		{args: []string{"ent", "delete", s.lights[0]}},
 		{args: []string{"ent", "rename", s.lights[0], "light.pg_sweep_renamed"}, outcome: needsCompanionFirst},
 		{args: []string{"ent", "set-area", s.lights[1], s.area}},
 		{args: []string{"ent", "set-label", s.lights[1], s.label}},
