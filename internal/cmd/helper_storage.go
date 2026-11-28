@@ -301,8 +301,9 @@ func (s *helperStorageSession) resolveStorageHelper(ctx context.Context, entityI
 		if it, ok := byID(entry.UniqueID); ok {
 			return helperStorageTarget{item: it, domain: domain, itemID: entry.UniqueID, entityID: entityID}, nil
 		}
-		return helperStorageTarget{}, fmt.Errorf("%s is a YAML helper, not a storage one: its id %q is not in Home Assistant's "+
-			"%s storage collection. Delete it by its id with the companion: hactl helper delete %s",
+		return helperStorageTarget{}, fmt.Errorf("%s is not a storage helper: its id %q is not in Home Assistant's "+
+			"%s storage collection. A YAML helper is deleted by its id with the companion (hactl helper delete %s); "+
+			"a restored ghost has no definition left to delete",
 			entityID, entry.UniqueID, domain, entry.UniqueID)
 	case registered:
 		return helperStorageTarget{}, fmt.Errorf("%s is not a helper: its registry entry belongs to platform %q", entityID, entry.Platform)

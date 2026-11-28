@@ -511,7 +511,7 @@ func TestHelperDeleteStorageAcceptsTheEntityID(t *testing.T) {
 		}
 	}
 	for ref, want := range map[string]string{
-		"input_boolean.guest_mode":    "is a YAML helper",
+		"input_boolean.guest_mode":    "A YAML helper is deleted by its id with the companion",
 		"input_boolean.from_template": `platform "template"`,
 		"input_boolean.nothing":       "is not a storage helper",
 	} {
