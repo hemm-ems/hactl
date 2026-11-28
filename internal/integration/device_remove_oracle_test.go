@@ -209,9 +209,21 @@ func oracleRemoveNotLoadedEntry(t *testing.T, o *deviceOracle) {
 	if psh["disabled_by"] != "config_entry" {
 		t.Errorf("a device of a disabled entry: disabled_by=%v", psh["disabled_by"])
 	}
+	o.ws.mustSucceed(t, map[string]any{"type": "config/device_registry/update", "device_id": psh["id"], "name_by_user": "pg_tombstone"})
 	o.ws.mustSucceed(t, map[string]any{"type": "config/device_registry/remove", "device_id": psh["id"]})
 	if _, still := o.deviceByID(psh["id"].(string)); still {
 		t.Error("the device of the not-loaded entry is still registered")
+	}
+
+	// 8. Nothing stops the integration from adding the device again: set up
+	// once more, kitchen_sink registers it anew — and HA's tombstone gives it
+	// back its old id and the user's name for it (D-254). A remove is not an
+	// erase.
+	o.ws.mustSucceed(t, map[string]any{"type": "config_entries/disable", "entry_id": ks, "disabled_by": nil})
+	back := o.waitDevice("power_strip_hub")
+	if back["id"] != psh["id"] || back["name_by_user"] != "pg_tombstone" {
+		t.Errorf("re-added device: id %v (was %v), name_by_user %v, want both restored from the tombstone",
+			back["id"], psh["id"], back["name_by_user"])
 	}
 }
 
