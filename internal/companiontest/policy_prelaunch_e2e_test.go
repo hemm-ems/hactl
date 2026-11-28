@@ -73,8 +73,9 @@ func TestE2EPolicyLintEnumeratesHelpersTemplatesAndConfigEntriesCLI(t *testing.T
 
 // TestE2EHelperDeleteNamesItsDomainWithoutAPolicyCLI — D-123 on a real
 // instance without a policy: the dry run names the helper's domain, the
-// confirmed delete removes exactly that helper, and a storage helper is still
-// refused before any delete. (The two-domain slug that ended in a 409 needs
+// confirmed delete removes exactly that helper, and a storage helper — refused
+// here until D-243 — is deleted too, its policy plan holding nothing a
+// policy-free run could trip on. (The two-domain slug that ended in a 409 needs
 // two wired YAML helper domains; this tier wires input_boolean only, so the
 // request's `domain=` is held by TestHelperDeleteNamesItsDomainWithoutAPolicy
 // at the unit tier.)
@@ -106,10 +107,11 @@ func TestE2EHelperDeleteNamesItsDomainWithoutAPolicyCLI(t *testing.T) {
 	id := createUIHelper(t, "input_boolean", map[string]any{"name": "E2E Delete Domain Storage"})
 	entityID := "input_boolean." + id
 	waitForHelperShow(t, entityID)
-	if out, err := runHactlE2E(t, "helper", "delete", entityID, "--confirm"); err == nil {
-		t.Errorf("a storage helper was deleted without a policy:\n%s", out)
+	if out, err := runHactlE2E(t, "helper", "delete", entityID); err != nil || !strings.Contains(out, "input_boolean") {
+		t.Fatalf("storage helper delete dry run (err=%v) does not name its domain:\n%s", err, out)
 	}
-	if _, err := runHactlE2E(t, "helper", "show", entityID); err != nil {
-		t.Errorf("the storage helper is gone after a refused delete")
+	if out, err := runHactlE2E(t, "helper", "delete", entityID, "--confirm"); err != nil {
+		t.Fatalf("a storage helper delete without a policy was refused: %v\n%s", err, out)
 	}
+	waitForHelperGone(t, entityID)
 }

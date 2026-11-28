@@ -266,6 +266,119 @@ ws lovelace/dashboards/create = proven: TestEveryWriteRequestHasAMapping
 # (D-72). No such read in this invocation: unmappable, refused.
 ws lovelace/dashboards/delete = proven: TestEveryWriteRequestHasAMapping
 
+# --- the storage helper collection (D-242): four requests per helper domain,
+# sent by `helper create --source storage` and `helper delete` of a storage
+# helper. Home Assistant mints the item id from `name`; hactl sends the key as
+# the name, so the id is the key (D-240).
+
+# map: create helper:input_boolean/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws input_boolean/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:input_boolean/{input_boolean_id}/config — update replaces the whole item.
+ws input_boolean/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:input_boolean/{input_boolean_id} + delete entity:{e} of the registry entry
+# with platform input_boolean and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws input_boolean/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:input_number/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws input_number/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:input_number/{input_number_id}/config — update replaces the whole item.
+ws input_number/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:input_number/{input_number_id} + delete entity:{e} of the registry entry
+# with platform input_number and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws input_number/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:input_select/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws input_select/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:input_select/{input_select_id}/config — update replaces the whole item.
+ws input_select/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:input_select/{input_select_id} + delete entity:{e} of the registry entry
+# with platform input_select and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws input_select/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:input_text/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws input_text/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:input_text/{input_text_id}/config — update replaces the whole item.
+ws input_text/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:input_text/{input_text_id} + delete entity:{e} of the registry entry
+# with platform input_text and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws input_text/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:input_datetime/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws input_datetime/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:input_datetime/{input_datetime_id}/config — update replaces the whole item.
+ws input_datetime/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:input_datetime/{input_datetime_id} + delete entity:{e} of the registry entry
+# with platform input_datetime and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws input_datetime/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:input_button/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws input_button/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:input_button/{input_button_id}/config — update replaces the whole item.
+ws input_button/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:input_button/{input_button_id} + delete entity:{e} of the registry entry
+# with platform input_button and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws input_button/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:counter/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws counter/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:counter/{counter_id}/config — update replaces the whole item.
+ws counter/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:counter/{counter_id} + delete entity:{e} of the registry entry
+# with platform counter and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws counter/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:timer/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws timer/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:timer/{timer_id}/config — update replaces the whole item.
+ws timer/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:timer/{timer_id} + delete entity:{e} of the registry entry
+# with platform timer and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws timer/delete = proven: TestEveryWriteRequestHasAMapping
+
+# map: create helper:schedule/{name} — the name is the id hactl asks for; a
+# name that is no usable id is unmappable, refused.
+ws schedule/create = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit helper:schedule/{schedule_id}/config — update replaces the whole item.
+ws schedule/update = proven: TestEveryWriteRequestHasAMapping
+
+# map: delete helper:schedule/{schedule_id} + delete entity:{e} of the registry entry
+# with platform schedule and that unique_id, which HA removes with it (cascade,
+# D-76); registries unread: delete on every entity (kind-wide superset).
+ws schedule/delete = proven: TestEveryWriteRequestHasAMapping
+
 # --- reads (W-2) -------------------------------------------------------------------
 
 # map: read, each row by automation|script:{item_id}/trace (the row's
@@ -303,6 +416,42 @@ ws config/label_registry/list = proven: TestEveryReadRowIsEnforced
 
 # map: read, each row by floor:{floor_id}.
 ws config/floor_registry/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:input_boolean/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws input_boolean/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:input_number/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws input_number/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:input_select/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws input_select/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:input_text/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws input_text/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:input_datetime/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws input_datetime/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:input_button/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws input_button/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:counter/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws counter/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:timer/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws timer/list = proven: TestEveryReadRowIsEnforced
+
+# map: read, each row by helper:schedule/{id}/config (a row is the item's whole
+# definition; storage items only — oracle 2026-11-28).
+ws schedule/list = proven: TestEveryReadRowIsEnforced
 
 # map: exempt (auxiliary, D-147). HA users, read to render a user id as a
 # name: nothing about an entity, device or config.
@@ -775,12 +924,17 @@ cmd hactl tpl create = proven: TestTplCreateRefusedByItsPlan
 # that unique_id (already resolved before the preview).
 cmd hactl tpl delete = proven: TestTplDeleteRefusedByItsPlan
 
-# map: create helper:{domain}/{id}; checked before the wiring probe.
+# map: create helper:{domain}/{id}; checked before the wiring probe. With
+# --source storage: create helper:{domain}/{key} + edit
+# helper:{domain}/{key}/config when the file's name needs the second write
+# (D-240, D-242).
 cmd hactl helper create = proven: TestHelperCreateRefusedByItsPlan
 
 # map: delete helper:{domain}/{id} + delete entity:{domain}.{id} when registered
 # (orphan; the preview reads the registry for it while a profile is in effect).
-# Always sends &domain=, with or without a profile (D-123).
+# Always sends &domain=, with or without a profile (D-123). A storage helper:
+# delete helper:{domain}/{id} + delete entity:{e} of its registry entry, which
+# Home Assistant removes with it (D-242, D-243).
 cmd hactl helper delete = proven: TestHelperDeleteRefusedByItsPlan
 
 # map: create on every area id (kind-wide, D-75; reported as `area:*`).

@@ -138,45 +138,6 @@ func TestHelperCatPassesTheStorageMarkerThrough(t *testing.T) {
 	}
 }
 
-// TestHelperDeleteRefusesAStorageHelperInBothModes is the half a fix like this
-// forgets. `helper delete` resolves its target through GET before printing a
-// plan, and GET now *finds* storage helpers — so a preview that only checked
-// "did the lookup succeed" would print a confident plan for a delete whose
-// --confirm is a 409. H-2 asserted as equality: preview and confirm agree.
-func TestHelperDeleteRefusesAStorageHelperInBothModes(t *testing.T) {
-	dir := helperFamilyEnv(t, map[string]func(http.ResponseWriter, *http.Request){
-		"/v1/config/helper": func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodDelete {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusConflict)
-				_, _ = io.WriteString(w, `{"error":{"code":409,"message":"Helper is storage-backed"}}`)
-				return
-			}
-			jsonRoute(storageHelperBody)(w, r)
-		},
-	})
-	withFlagDir(t, dir)
-
-	verdicts := map[bool]error{}
-	for _, confirm := range []bool{false, true} {
-		old := flagHelperConfirm
-		flagHelperConfirm = confirm
-		var buf bytes.Buffer
-		verdicts[confirm] = runHelperDelete(context.Background(), &buf, "input_boolean.anwesenheit_flur")
-		flagHelperConfirm = old
-	}
-
-	if (verdicts[false] == nil) != (verdicts[true] == nil) {
-		t.Fatalf("preview and confirm disagree: dry-run err=%v, --confirm err=%v", verdicts[false], verdicts[true])
-	}
-	if verdicts[false] == nil {
-		t.Fatal("dry run planned a delete of a storage-backed helper that cannot be deleted")
-	}
-	if !strings.Contains(verdicts[false].Error(), "storage") {
-		t.Errorf("refusal does not name the reason: %v", verdicts[false])
-	}
-}
-
 // TestHelperCreatePreviewAgreesWithConfirmOnEveryLayout is the defect itself,
 // asserted as an equality rather than as two hand-written expectations: for the
 // same instance, the dry run must fail exactly when --confirm does.

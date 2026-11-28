@@ -75,12 +75,14 @@ var flagHelperPattern string
 var flagHelperName string
 var flagHelperFile string
 var flagHelperConfirm bool
+var flagHelperSource string
 
 var helperCmd = family(&cobra.Command{
 	Use:        "helper",
 	SuggestFor: []string{"helpers", "input_boolean", "input_number"},
 	Short:      "Manage HA helpers (input_boolean, counter, timer, etc.)",
-	Long:       "List, create, and delete Home Assistant helper entities via the companion.",
+	Long: "List, create, and delete Home Assistant helper entities: YAML helpers via the companion, " +
+		"storage (UI) helpers over Home Assistant's WebSocket.",
 })
 
 var helperLsCmd = &cobra.Command{
@@ -120,9 +122,13 @@ var helperCatCmd = &cobra.Command{
 var helperCreateCmd = &cobra.Command{
 	Use:   "create <domain>",
 	Short: "Create a new helper (dry-run by default)",
-	Long: `Create a new helper from a YAML file via the companion.
-Supported domains: input_boolean, input_number, input_select, input_text,
+	Long: `Create a new helper from a YAML file.
+--source yaml (the default) appends it to the domain's helper file via the
+companion; domains: input_boolean, input_number, input_select, input_text,
 input_datetime, counter, timer, schedule.
+--source storage creates it in Home Assistant's own store, as the UI does, with
+no companion and whatever configuration.yaml looks like; it also takes
+input_button.
 Use --confirm to apply.`,
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -133,8 +139,10 @@ Use --confirm to apply.`,
 var helperDeleteCmd = &cobra.Command{
 	Use:   "delete <id>",
 	Short: "Delete a helper (dry-run by default)",
-	Long:  "Delete a helper entity via the companion. Use --confirm to apply.",
-	Args:  takes(1),
+	Long: "Delete a helper. A YAML helper is deleted via the companion; a storage (UI) helper — by its " +
+		"id when the companion resolves it, or by its entity_id without one — is backed up to " +
+		"backups/helpers/ first and deleted over Home Assistant's WebSocket. Use --confirm to apply.",
+	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runHelperDelete(cmd.Context(), cmd.OutOrStdout(), args[0])
 	},
@@ -146,6 +154,8 @@ func init() {
 	helperLsCmd.Flags().StringVar(&flagHelperName, "name", "", "filter by display name substring")
 	helperCreateCmd.Flags().StringVarP(&flagHelperFile, "file", "f", "", "YAML file for the new helper")
 	helperCreateCmd.Flags().BoolVar(&flagHelperConfirm, "confirm", false, "actually create (default is dry-run)")
+	helperCreateCmd.Flags().StringVar(&flagHelperSource, "source", helperSourceYAML,
+		"where the helper lives: yaml (a file, via the companion) or storage (Home Assistant's store, as the UI creates it)")
 	helperDeleteCmd.Flags().BoolVar(&flagHelperConfirm, "confirm", false, "actually delete (default is dry-run)")
 	helperCmd.AddCommand(helperLsCmd, helperShowCmd, helperCatCmd, helperCreateCmd, helperDeleteCmd)
 	rootCmd.AddCommand(helperCmd)
@@ -446,10 +456,21 @@ func runHelperCreate(ctx context.Context, w io.Writer, domain string) error {
 		return errors.New("--file / -f is required for create")
 	}
 
-	// The domain first, and locally: it decides which file is written, it is
-	// knowable without asking anything, and the remote probe below cannot
-	// answer it (see helperCreateDomains).
-	if domainErr := validHelperCreateDomain(domain); domainErr != nil {
+	// The route, then the domain, both locally: the route decides which domains
+	// there are (D-239), the domain which file is written, and the remote probe
+	// below cannot answer either (see helperCreateDomains).
+	source := flagHelperSource
+	if source == "" {
+		source = helperSourceYAML
+	}
+	if srcErr := validHelperSource(source); srcErr != nil {
+		return srcErr
+	}
+	domainCheck := validHelperCreateDomain
+	if source == helperSourceStorage {
+		domainCheck = validHelperStorageDomain
+	}
+	if domainErr := domainCheck(domain); domainErr != nil {
 		return domainErr
 	}
 
@@ -463,7 +484,7 @@ func runHelperCreate(ctx context.Context, w io.Writer, domain string) error {
 	// by the helper id; a bare `name:`/`icon:` mapping is a 400 — and nothing
 	// documented that, while the preview reported the file's size and happily
 	// planned the write.
-	helperID, err := helperCreateID(content)
+	helperID, body, err := helperCreateID(content)
 	if err != nil {
 		return err
 	}
@@ -473,6 +494,10 @@ func runHelperCreate(ctx context.Context, w io.Writer, domain string) error {
 	// rule decides whether that is a usable one.
 	if idErr := validHelperCreateID(domain, helperID); idErr != nil {
 		return idErr
+	}
+
+	if source == helperSourceStorage {
+		return runHelperCreateStorage(ctx, w, domain, helperID, body, len(data))
 	}
 
 	// The plan, before the wiring probe: create on helper:<domain>/<id>.
@@ -509,10 +534,9 @@ func runHelperCreate(ctx context.Context, w io.Writer, domain string) error {
 	if err != nil {
 		return err
 	}
-
 	resp, err := cc.CreateHelper(ctx, content, domain)
 	if err != nil {
-		return fmt.Errorf("creating helper: %w", err)
+		return fmt.Errorf("creating helper: %w", withStorageRouteHint(ctx, cc, domain, err))
 	}
 
 	res := done("create helper").
@@ -575,27 +599,34 @@ func validHelperCreateID(domain, helperID string) error {
 }
 
 // helperCreateID validates a `helper create` input and returns the helper id
-// it declares: the file must be a mapping with exactly one top-level key,
-// which is the id (`my_toggle: {name: …}`).
-func helperCreateID(content string) (string, error) {
+// it declares and the mapping under it: the file must be a mapping with
+// exactly one top-level key, which is the id (`my_toggle: {name: …}`).
+func helperCreateID(content string) (string, map[string]any, error) {
 	var top map[string]any
 	if err := yaml.Unmarshal([]byte(content), &top); err != nil {
-		return "", fmt.Errorf("parsing helper YAML: %w", err)
+		return "", nil, fmt.Errorf("parsing helper YAML: %w", err)
 	}
 	if len(top) != 1 {
-		return "", fmt.Errorf("helper YAML must be a mapping with exactly one top-level key (the helper id), "+
+		return "", nil, fmt.Errorf("helper YAML must be a mapping with exactly one top-level key (the helper id), "+
 			"got %d — e.g. `my_toggle:` with `name:`/`icon:` nested under it", len(top))
 	}
 	for id, body := range top {
-		if _, ok := body.(map[string]any); !ok {
-			return "", fmt.Errorf("helper %q must be a YAML mapping", id)
+		m, ok := body.(map[string]any)
+		if !ok {
+			return "", nil, fmt.Errorf("helper %q must be a YAML mapping", id)
 		}
-		return id, nil
+		return id, m, nil
 	}
-	return "", errors.New("helper YAML must not be empty")
+	return "", nil, errors.New("helper YAML must not be empty")
 }
 
 func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
+	// The entity_id form names a storage helper and needs no companion (D-243):
+	// the companion addresses a YAML helper by its key, never by entity_id.
+	if isHelperEntityID(helperID) {
+		return runHelperDeleteByEntityID(ctx, w, helperID)
+	}
+
 	cc, err := connectCompanion(ctx)
 	if err != nil {
 		return err
@@ -617,15 +648,16 @@ func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
 			"(use 'helper ls' — rows with source=storage are not editable through hactl): %w", helperID, err)
 	}
 
-	// The other half of the same law. The companion now *resolves* a
-	// storage-backed helper — that is what makes `helper show`/`cat` work at all
-	// on a UI-managed instance — so a lookup that succeeds no longer means the
-	// target is deletable. Without this check the preview would print a plan for
-	// a delete whose --confirm is a 409, which is exactly the H-2 inversion the
-	// resolve-before-planning rule exists to prevent.
+	// The companion resolves a storage-backed helper too — that is what makes
+	// `helper show`/`cat` work on a UI-managed instance — and answers with its
+	// entity_id. Its delete is not the companion's (a 409 there): it goes
+	// through Home Assistant's collection, the storage route (D-243).
 	if remote.Source == helperSourceStorage {
-		return fmt.Errorf("helper %q is storage-backed (created in the HA UI, source=storage in 'helper ls'): "+
-			"it has no YAML definition to delete. Remove it in the UI; 'helper show' can still read it", helperID)
+		entityID := remote.ID
+		if !strings.Contains(entityID, ".") {
+			entityID = remote.Domain + "." + entityID
+		}
+		return runHelperDeleteByEntityID(ctx, w, entityID)
 	}
 
 	// Resolve while the entity is still real; afterwards a registry entry is

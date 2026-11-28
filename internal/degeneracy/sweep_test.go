@@ -185,6 +185,11 @@ var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys
 		"around it, and fetchDomainStates checks every envelope in the payload (H-21)",
 
 	// Explicitly guarded: the function checks the field it needs is non-empty.
+	"internal/haapi/helpercollection.go:HelperItemList:items": "a storage item is free-form per helper " +
+		"domain; an item without an id is refused right after the decode, and an empty list is " +
+		"Home Assistant's answer for a domain with no storage helpers",
+	"internal/haapi/helpercollection.go:decodeHelperItem:it": "a storage item is free-form per helper " +
+		"domain; an answer without an id is refused right after the decode",
 	"internal/haapi/websocket.go:IngressSession:resp": "errors explicitly on an empty session token",
 	"internal/haapi/flow.go:parseSchemaFields:field": "the FlowResult these fields hang off is " +
 		"checked, which walks into them",

@@ -1,6 +1,7 @@
 package reqmap
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -63,7 +64,7 @@ func exempt(r *row, why string) *row {
 
 // The row table. Keys are the manifest's, verbatim.
 var (
-	wsRows = indexWS(
+	wsRows = indexWS(slices.Concat([]*row{
 		exempt(wsRow("auth", Exempt, nil), "the session handshake carries the token and no Home Assistant resource"),
 		exempt(wsRow("extract_from_target", Exempt, nil), "the policy check's own oracle for a service call's reach: it reads the target's references and changes nothing, and it must never be gated by the call it serves"),
 		exempt(wsRow("search/related", Exempt, nil), "the policy check's own oracle for a relabel: which automations and scripts target a container; it changes nothing and must never be gated by the edit it serves"),
@@ -103,7 +104,7 @@ var (
 		wsRow("recorder/statistics_during_period", Read, readStatistics(FilterStatistics)),
 		wsRow("recorder/list_statistic_ids", Read, filtered(FilterStatisticIDs)),
 		wsRow("energy/get_prefs", Read, filtered(FilterEnergyPrefs)),
-	)
+	}, helperCollectionRows())...)
 
 	supervisorRows = []*row{
 		supRow("GET", "/addons", "companion transport discovery — lists add-ons to find the companion"),

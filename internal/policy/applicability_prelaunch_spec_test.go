@@ -52,7 +52,7 @@ var applicabilityRows = []struct {
 	{"template:t1", []policy.Verb{policy.Control, policy.Create, policy.Delete}},
 	{"template:t1/config", []policy.Verb{policy.Edit}},
 	{"helper:input_boolean/h1", []policy.Verb{policy.Control, policy.Create, policy.Delete}},
-	{"helper:input_boolean/h1/config", nil},
+	{"helper:input_boolean/h1/config", []policy.Verb{policy.Edit}},
 	{"script:s1", []policy.Verb{policy.Control, policy.Create, policy.Delete}},
 	{"script:s1/config", []policy.Verb{policy.Edit}},
 	{"script:s1/run", []policy.Verb{policy.Control}},

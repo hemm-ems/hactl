@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -506,6 +507,12 @@ func needsOf(row string, req reqmap.Request) needs {
 		return needs{dashboard: true}
 	case "ws lovelace/dashboards/delete":
 		return needs{dashboardIDs: true}
+	}
+	// A storage helper delete removes its entity's registry entry with it
+	// (D-242): the registries name that entity.
+	if req.Transport == reqmap.WS && strings.HasPrefix(row, "ws ") && strings.HasSuffix(row, "/delete") &&
+		slices.Contains(policy.HelperDomains(), strings.TrimSuffix(strings.TrimPrefix(row, "ws "), "/delete")) {
+		return needs{registries: true}
 	}
 	return needs{}
 }
