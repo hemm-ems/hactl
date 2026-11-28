@@ -128,7 +128,7 @@ jobs:
     needs: [versions, merge-deps]
     if: needs.versions.outputs.skip != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
