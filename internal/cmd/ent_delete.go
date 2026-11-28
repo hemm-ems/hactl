@@ -470,6 +470,17 @@ func runEntDelete(ctx context.Context, w io.Writer, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Named entities are all-or-nothing, so the run deletes exactly what was
+	// named or nothing: the policy is asked about the names first, and a
+	// profile that refuses a delete refuses it whatever the entity turns out
+	// to be (as `device delete` does). A bulk run knows its set only after the
+	// verdicts, and asks then.
+	var note *planPolicyNote
+	if !bulk {
+		if note, err = checkWritePlan(w, !flagEntConfirm, entDeletePlan(selected)); err != nil {
+			return err
+		}
+	}
 	rows, err := entDeleteDecide(selected, world, bulk)
 	if err != nil {
 		return err
@@ -484,18 +495,24 @@ func runEntDelete(ctx context.Context, w io.Writer, args []string) error {
 			"the selection with --domain/--pattern, or raise --max", len(deleting), flagEntDeleteMax)
 	}
 
-	plan := newWritePlan("delete entity")
-	for _, id := range deleting {
-		plan.add(policy.Delete, policy.KindEntity, id, "")
-	}
-	note, err := checkWritePlan(w, !flagEntConfirm, plan)
-	if err != nil {
-		return err
+	if bulk {
+		if note, err = checkWritePlan(w, !flagEntConfirm, entDeletePlan(deleting)); err != nil {
+			return err
+		}
 	}
 	if !flagEntConfirm {
 		return entDeletePreview(w, rows, refs, note)
 	}
 	return entDeleteConfirm(ctx, w, s, rows, bulk)
+}
+
+// entDeletePlan is `delete entity:<id>` for each id (D-245).
+func entDeletePlan(ids []string) *writePlan {
+	plan := newWritePlan("delete entity")
+	for _, id := range ids {
+		plan.add(policy.Delete, policy.KindEntity, id, "")
+	}
+	return plan
 }
 
 // entDeleteDeleting is the ids of the rows the run deletes.
