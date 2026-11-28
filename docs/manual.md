@@ -550,6 +550,7 @@ hactl device delete old_plug                      # dry-run: what Home Assistant
 hactl device delete old_plug --confirm            # remove the device (refused while it is in use)
 hactl device delete old_plug --idle 14d --confirm # judge "in use" over 14 days instead of 7
 hactl device delete old_plug --ignore-idle --confirm # remove it although it was in use, or cannot be judged
+hactl device delete old_plug --force-refs --confirm  # remove it although an automation or dashboard names one of its entities
 ```
 
 `device ls --dead <dur>` judges a device by its enabled entities that have a
@@ -587,7 +588,9 @@ device too, H-8), and a device that was linked `via` this one loses that link
 (`via_unlinked`). hactl removes nothing else and reads both registries back
 afterwards; the result names what went and warns about anything still there.
 
-It refuses, preview and `--confirm` alike, before anything is written:
+It refuses, preview and `--confirm` alike, before anything is written — in
+this order, so the first refusal that applies is the one you see (a policy
+denial comes before all three):
 
 - **when the integration cannot remove single devices** (its config entry's
   `supports_remove_device` is false — `demo`, ESPHome and ZHA among them). The
@@ -596,6 +599,17 @@ It refuses, preview and `--confirm` alike, before anything is written:
   entry (`hactl config delete <entry_id>`); for ZHA, `hactl svc call zha.remove
   --data '{"ieee":"…"}'`; otherwise remove the whole integration (`config
   delete`) or use the integration's own UI.
+- **when something still references an entity it would remove.** It searches
+  the config files (companion) and every dashboard for each entity in
+  `entities_removed`, disabled ones included — not the detached ones, which
+  stay. A reference blocks the remove — it would dangle afterwards — unless you
+  pass `--force-refs`; `ref scan <id>` shows where. When the search could not
+  read everything (no companion, a file the companion skipped, a truncated
+  answer, a dashboard that could not be read), the remove is refused unless you
+  pass `--allow-partial`. Both flags mean what they mean on `ent delete`, and
+  the search is the same one. The preview states what it found and over what
+  (`references`) and what it cannot see (`not_searched`: config-entry options,
+  UI helpers' own config, sources outside `/config` such as ESPHome).
 - **when the device is in use.** Every enabled entity HA would remove with it
   is judged over `--idle` (default `7d`, at most `30d`) by `ent ls --dead`'s
   rule: an entity that had any valid state in the window is in use, and one

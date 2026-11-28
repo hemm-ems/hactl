@@ -20,8 +20,10 @@ import (
 const deviceDeleteIdleDefault = "7d"
 
 var (
-	flagDeviceDeleteIdle       string
-	flagDeviceDeleteIgnoreIdle bool
+	flagDeviceDeleteIdle         string
+	flagDeviceDeleteIgnoreIdle   bool
+	flagDeviceDeleteForceRefs    bool
+	flagDeviceDeleteAllowPartial bool
 )
 
 var deviceDeleteCmd = &cobra.Command{
@@ -30,9 +32,11 @@ var deviceDeleteCmd = &cobra.Command{
 	Long: "Remove a device from the registry the way the UI does: Home Assistant asks the device's " +
 		"integration, then removes the device's child devices and its own entities, and detaches " +
 		"entities of other integrations. The preview lists all of it. Refused when the integration " +
-		"cannot remove single devices (the refusal names what can), and while the device is in use: " +
-		"any entity it would take had a valid state within --idle (default 7d), or cannot be proven " +
-		"idle. --ignore-idle skips that judgement. There is no undo. Use --confirm to apply.",
+		"cannot remove single devices (the refusal names what can); when a config file (companion) or a " +
+		"dashboard references an entity it would take, unless --force-refs, and when that search could " +
+		"not read everything, unless --allow-partial; and while the device is in use: any entity it " +
+		"would take had a valid state within --idle (default 7d), or cannot be proven idle. " +
+		"--ignore-idle skips that judgement. There is no undo. Use --confirm to apply.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runDeviceDelete(cmd.Context(), cmd.OutOrStdout(), args[0], cmd.Flags().Changed("idle"))
@@ -45,6 +49,10 @@ func init() {
 		"refuse unless every entity the remove takes had no valid state for this long (e.g. 14d, at most 30d)")
 	deviceDeleteCmd.Flags().BoolVar(&flagDeviceDeleteIgnoreIdle, "ignore-idle", false,
 		"remove the device even though it is in use or cannot be proven idle")
+	deviceDeleteCmd.Flags().BoolVar(&flagDeviceDeleteForceRefs, "force-refs", false,
+		"remove the device even though config files or dashboards still reference an entity it takes (the references then dangle)")
+	deviceDeleteCmd.Flags().BoolVar(&flagDeviceDeleteAllowPartial, "allow-partial", false,
+		"remove even when the reference search could not read every config file and dashboard")
 	deviceCmd.AddCommand(deviceDeleteCmd)
 }
 
@@ -56,6 +64,7 @@ type deviceDeletePlan struct {
 	removal  reqmap.DeviceRemoval
 	via      []string        // devices linked via this one; HA clears the link
 	enabled  map[string]bool // the enabled entities among the registry's
+	refs     entityRefs      // the reference search over removal.Entities (D-255)
 	idleNote string
 }
 
@@ -64,7 +73,8 @@ type deviceDeletePlan struct {
 // runs (H-2): an unknown device, an integration without a removal hook
 // (D-251), the idle guard (D-253) and the policy plan (D-252). The one
 // refusal nobody can foresee is the integration's own veto, which reaches
-// the caller verbatim.
+// the caller verbatim. A reference to an entity the remove takes refuses it
+// too (D-255), between the integration and the idle guard.
 func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool) error {
 	var window time.Duration
 	switch {
@@ -102,6 +112,15 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 		return err
 	}
 	if plan.entry, err = deviceConfigEntry(ctx, client, plan.device); err != nil {
+		return err
+	}
+
+	// References before the idle guard (D-255): the search reads the
+	// companion and the dashboards, the guard the recorder per entity — and a
+	// device that cannot be removed has been refused already, so nobody is
+	// sent to fix references for a remove that cannot happen.
+	cc, ccErr := discoverOptionalCompanion(ctx, cfg, ws)
+	if plan.refs, err = deviceDeleteReferences(ctx, entityRefSources{ws: ws, cc: cc, ccErr: ccErr}, plan); err != nil {
 		return err
 	}
 
@@ -284,6 +303,37 @@ func formatIdleWindow(d time.Duration) string {
 	return d.String()
 }
 
+// deviceDeleteReferences searches for every entity the remove takes — never a
+// detached one, which stays registered — and refuses a partial search unless
+// --allow-partial and any reference unless --force-refs (D-255, the rules of
+// `ent delete`'s D-248). One device is one write, so a reference refuses the
+// whole remove.
+func deviceDeleteReferences(ctx context.Context, src entityRefSources, plan *deviceDeletePlan) (entityRefs, error) {
+	refs := searchEntityReferences(ctx, src, plan.removal.Entities)
+	name := deviceUserFacingName(plan.device)
+	if refs.scope.partial() && !flagDeviceDeleteAllowPartial {
+		return refs, fmt.Errorf("%s could not be read, so this run cannot say that nothing references the entities "+
+			"device %q (%s) takes with it; nothing was removed. Re-run with --allow-partial to remove it over what "+
+			"could be read: %s",
+			strings.Join(refs.scope.unreadSources(), " and "), name, plan.device.ID, renameScopeDetail(refs.scope))
+	}
+	if flagDeviceDeleteForceRefs {
+		return refs, nil
+	}
+	var referenced []string
+	for _, id := range plan.removal.Entities {
+		if where := refs.hits[id]; len(where) > 0 {
+			referenced = append(referenced, fmt.Sprintf("%s in %d place(s) (%s)", id, len(where), entDeleteFirst(where, 3)))
+		}
+	}
+	if len(referenced) == 0 {
+		return refs, nil
+	}
+	return refs, fmt.Errorf("device %q (%s) is not removed: entities it takes are still referenced — %s. Removing "+
+		"it leaves them dangling; see 'hactl ref scan <entity_id>', or pass --force-refs",
+		name, plan.device.ID, strings.Join(referenced, "; "))
+}
+
 func deviceDeletePreview(plan *deviceDeletePlan) *dryRunPlan {
 	return dryRun("delete device").
 		with("device_id", plan.device.ID).
@@ -294,6 +344,9 @@ func deviceDeletePreview(plan *deviceDeletePlan) *dryRunPlan {
 		with("entities_removed", nonNil(plan.removal.Entities)).
 		with("entities_detached", nonNil(plan.removal.Detached)).
 		with("via_unlinked", nonNil(plan.via)).
+		with("references", entityRefSummary(plan.refs, len(plan.removal.Entities), "the remove takes no entity",
+			"the entities listed as removed leave them dangling")).
+		with("not_searched", refSearchNotSearched).
 		with("idle_check", plan.idleNote).
 		with("undo", "none: Home Assistant keeps a tombstone, so the device comes back if the integration reports it again").
 		withHint("use --confirm to remove the device")

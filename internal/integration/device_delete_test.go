@@ -56,6 +56,8 @@ func strs(v any) []string {
 // TestDeviceDeleteRoundTrip — #197 against a real Home Assistant, read back
 // from HA's own registries and states (H-12), never through hactl:
 //
+//   - this tier has no companion, so the reference search over the config
+//     files is partial and refuses the remove until --allow-partial (D-255);
 //   - the default idle guard refuses a device whose switches have a state;
 //   - the --ignore-idle preview lists the cascade (the strip, its two
 //     outlets, their kitchen_sink switches; the template sensor of another
@@ -86,8 +88,10 @@ func TestDeviceDeleteRoundTrip(t *testing.T) {
 	}
 	tplID := str(tpl["entity_id"])
 
+	assertPartialSearchRefuses(t, dir, stripID)
+
 	// The idle guard: the outlets' switches hold a valid state right now.
-	out, err := runHactlDirErr(t, dir, "device", "delete", stripID)
+	out, err := runHactlDirErr(t, dir, "device", "delete", stripID, "--allow-partial")
 	if err == nil || !strings.Contains(err.Error(), "is in use, so it is not removed") ||
 		!strings.Contains(err.Error(), switches[0]+" had a valid state within 7d") {
 		t.Fatalf("an active device: err = %v\n%s", err, out)
@@ -97,7 +101,7 @@ func TestDeviceDeleteRoundTrip(t *testing.T) {
 	}
 
 	// The preview lists the cascade and changes nothing.
-	d := deviceDeletePreview(t, dir, stripID, "--ignore-idle")
+	d := deviceDeletePreview(t, dir, stripID, "--ignore-idle", "--allow-partial")
 	if got := strs(d["devices_removed"]); len(got) != 3 || got[0] != stripID || !slices.Contains(got, children[0]) || !slices.Contains(got, children[1]) {
 		t.Errorf("devices_removed = %v, want %s then %v", got, stripID, children)
 	}
@@ -106,6 +110,9 @@ func TestDeviceDeleteRoundTrip(t *testing.T) {
 	}
 	if got := strs(d["entities_detached"]); !slices.Equal(got, []string{tplID}) {
 		t.Errorf("entities_detached = %v, want [%s]", got, tplID)
+	}
+	if ref, _ := d["references"].(string); !strings.HasPrefix(ref, "none found in only ") || !strings.Contains(ref, "config files unread") {
+		t.Errorf("preview references = %q, want a partial search that found nothing", ref)
 	}
 	if d["idle_check"] != "skipped (--ignore-idle)" || d["integration"] != "kitchen_sink" {
 		t.Errorf("preview idle_check %v integration %v", d["idle_check"], d["integration"])
@@ -117,12 +124,12 @@ func TestDeviceDeleteRoundTrip(t *testing.T) {
 	// The hub's preview names the devices HA unlinks (dry run only).
 	hub := o.waitDevice("hub")
 	hubSwitch := o.waitDevice("hub_switch")
-	if got := strs(deviceDeletePreview(t, dir, str(hub["id"]), "--ignore-idle")["via_unlinked"]); !slices.Contains(got, str(hubSwitch["id"])) {
+	if got := strs(deviceDeletePreview(t, dir, str(hub["id"]), "--ignore-idle", "--allow-partial")["via_unlinked"]); !slices.Contains(got, str(hubSwitch["id"])) {
 		t.Errorf("hub via_unlinked = %v, want it to hold Hub switch %s", got, hubSwitch["id"])
 	}
 
 	// Confirmed: removed, read back from HA.
-	res := runHactlDir(t, dir, "device", "delete", stripID, "--ignore-idle", "--confirm", "--json")
+	res := runHactlDir(t, dir, "device", "delete", stripID, "--ignore-idle", "--allow-partial", "--confirm", "--json")
 	var m map[string]any
 	if err := json.Unmarshal([]byte(res), &m); err != nil {
 		t.Fatalf("result: %v\n%s", err, res)
@@ -136,6 +143,18 @@ func TestDeviceDeleteRoundTrip(t *testing.T) {
 	}
 	if still := o.hasDevice(str(hub["id"])); !still {
 		t.Error("the hub went with the strip")
+	}
+}
+
+// assertPartialSearchRefuses — no companion runs in this tier, so the
+// reference search is partial, and that refuses before the idle guard is
+// asked (D-255).
+func assertPartialSearchRefuses(t *testing.T, dir, deviceID string) {
+	t.Helper()
+	out, err := runHactlDirErr(t, dir, "device", "delete", deviceID)
+	if err == nil || !strings.Contains(err.Error(), "config files could not be read") ||
+		!strings.Contains(err.Error(), "--allow-partial") || strings.Contains(err.Error(), "is in use") {
+		t.Fatalf("no companion: err = %v\n%s", err, out)
 	}
 }
 
@@ -193,7 +212,7 @@ func TestDeviceDeleteRefusesAnIntegrationWithoutRemoval(t *testing.T) {
 	}
 
 	vetoed := str(o.waitDevice("statistics_issues")["id"])
-	_, err := runHactlDirErr(t, dir, "device", "delete", vetoed, "--ignore-idle", "--confirm")
+	_, err := runHactlDirErr(t, dir, "device", "delete", vetoed, "--ignore-idle", "--allow-partial", "--confirm")
 	if err == nil || !strings.Contains(err.Error(), "Failed to remove device entry, rejected by integration") ||
 		!strings.Contains(err.Error(), "nothing was removed") {
 		t.Errorf("the veto: err = %v", err)
@@ -201,4 +220,46 @@ func TestDeviceDeleteRefusesAnIntegrationWithoutRemoval(t *testing.T) {
 	if still := o.hasDevice(vetoed); !still {
 		t.Error("the vetoed device went anyway")
 	}
+}
+
+// TestDeviceDeleteBlockedByADashboardReference — D-255 against a real Home
+// Assistant: a dashboard card naming a switch of kitchen_sink's 2-channel
+// power strip blocks the remove, preview and confirm alike, and names the
+// dashboard; --force-refs removes the strip, read back from HA's registries.
+// No companion runs in this tier, so every call carries --allow-partial: the
+// dashboards are what is searched here, the config files through the
+// companion are TestE2EDeviceDeleteBlockedByAReference's.
+func TestDeviceDeleteBlockedByADashboardReference(t *testing.T) {
+	inst, o := getDeviceDeleteHA(t)
+	dir := inst.Dir()
+
+	strip := str(o.waitDevice("2_ch_power_strip")["id"])
+	children := []string{str(o.waitDevice("outlet_1")["id"]), str(o.waitDevice("outlet_2")["id"])}
+	sw, ok := o.entityByUID("kitchen_sink", "outlet_1")
+	if !ok {
+		t.Fatal("no kitchen_sink entity outlet_1")
+	}
+	switchID := str(sw["entity_id"])
+	pgCreateDashboard(t, inst, "devdel-refs", map[string]any{
+		"views": []any{map[string]any{"title": "Strip", "cards": []any{map[string]any{"type": "entities", "entities": []any{switchID}}}}},
+	})
+
+	for _, extra := range [][]string{nil, {"--confirm"}} {
+		args := append([]string{"device", "delete", strip, "--ignore-idle", "--allow-partial"}, extra...)
+		out, err := runHactlDirErr(t, dir, args...)
+		if err == nil || !strings.Contains(err.Error(), "still referenced") ||
+			!strings.Contains(err.Error(), switchID+" in 1 place(s) (dashboard devdel-refs") || !strings.Contains(err.Error(), "--force-refs") {
+			t.Errorf("%v: err = %v\n%s", extra, err, out)
+		}
+	}
+	if still := o.hasDevice(strip); !still {
+		t.Fatal("a referenced strip was removed")
+	}
+
+	d := deviceDeletePreview(t, dir, strip, "--ignore-idle", "--allow-partial", "--force-refs")
+	if ref, _ := d["references"].(string); !strings.HasPrefix(ref, "1 found in only ") || !strings.Contains(ref, "--force-refs") {
+		t.Errorf("--force-refs preview references = %q", ref)
+	}
+	runHactlDir(t, dir, "device", "delete", strip, "--ignore-idle", "--allow-partial", "--force-refs", "--confirm")
+	assertDeviceRemovedInHA(t, o, append([]string{strip}, children...), []string{switchID})
 }

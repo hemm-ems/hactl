@@ -48,6 +48,7 @@
 --data          = debt: `svc call` and `config flow-step` both take a JSON object and each validates it against a different schema (D-20 for the service, HA's flow schema for the step); no gate holds the two readings to one meaning.
 --dir           = proven: TestLoad_ExplicitDirNamesThePathItTried
 --domain        = debt: three listings filter by it and `tpl create` names the domain to WRITE — one referent, two verbs. The filters are held to the D-2 pole by TestFilterFlagsAgreeOnCase; nothing gates the pair.
+--force-refs    = proven: TestForceRefsIsHonouredByEveryCommandThatOffersIt
 --failing       = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
 --file          = debt: eleven commands read an input document from it. `tpl eval`'s was the one that named the same input as a positional and is refused since H-25; no gate quantifies over the other ten.
 --full          = proven: TestFullNeverTruncates
