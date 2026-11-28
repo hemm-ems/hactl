@@ -45,7 +45,7 @@ func TestOracleDeviceRemove(t *testing.T) {
 // parent (D-250).
 func oracleDeviceRowShape(t *testing.T, o *deviceOracle, hub map[string]any) {
 	t.Helper()
-	if id, _ := hub["config_entry_id"].(string); id == "" || id != o.entryID("kitchen_sink") {
+	if id := str(hub["config_entry_id"]); id == "" || id != o.entryID("kitchen_sink") {
 		t.Errorf("hub config_entry_id = %v, want the kitchen_sink entry", hub["config_entry_id"])
 	}
 	for _, k := range []string{"config_subentry_id", "disabled_by", "parent_device_id", "via_device_id"} {
@@ -84,7 +84,7 @@ func oracleEntriesSaySupportsRemove(t *testing.T, o *deviceOracle) {
 // after the registries changed.
 func oracleRemoveDetachesOtherEntries(t *testing.T, o *deviceOracle, hub map[string]any) {
 	t.Helper()
-	o.attachTemplate(hub["id"].(string))
+	o.attachTemplate(str(hub["id"]))
 	attached, ok := o.entityByUID("template", "")
 	if !ok || attached["device_id"] != hub["id"] {
 		t.Fatalf("the template sensor is not on the hub: %v", attached)
@@ -93,7 +93,7 @@ func oracleRemoveDetachesOtherEntries(t *testing.T, o *deviceOracle, hub map[str
 	if string(env.Result) != "null" {
 		t.Errorf("remove answered %s, want null", env.Result)
 	}
-	if _, still := o.deviceByID(hub["id"].(string)); still {
+	if still := o.hasDevice(str(hub["id"])); still {
 		t.Error("the hub is still registered")
 	}
 	if after, ok := o.entityByUID("template", ""); !ok || after["device_id"] != nil {
@@ -114,18 +114,18 @@ func oracleRemoveCascadesChildren(t *testing.T, o *deviceOracle) {
 	t.Helper()
 	strip := o.waitDevice("2_ch_power_strip_via_hub")
 	via := strip["via_device_id"]
-	children := []string{o.waitDevice("outlet_3")["id"].(string), o.waitDevice("outlet_4")["id"].(string)}
-	var cascaded []string
+	children := []string{str(o.waitDevice("outlet_3")["id"]), str(o.waitDevice("outlet_4")["id"])}
+	cascaded := make([]string, 0, 2)
 	for _, uid := range []string{"outlet_3", "outlet_4"} {
 		e, ok := o.entityByUID("kitchen_sink", uid)
-		if !ok || !slices.Contains(children, e["device_id"].(string)) {
+		if !ok || !slices.Contains(children, str(e["device_id"])) {
 			t.Fatalf("kitchen_sink %s is not on a child of the strip: %v", uid, e)
 		}
-		cascaded = append(cascaded, e["entity_id"].(string))
+		cascaded = append(cascaded, str(e["entity_id"]))
 	}
 	o.ws.mustSucceed(t, map[string]any{"type": "config/device_registry/remove", "device_id": strip["id"]})
-	for _, id := range append(children, strip["id"].(string)) {
-		if _, still := o.deviceByID(id); still {
+	for _, id := range append(children, str(strip["id"])) {
+		if still := o.hasDevice(id); still {
 			t.Errorf("device %s outlived the remove of its parent", id)
 		}
 	}
@@ -134,11 +134,11 @@ func oracleRemoveCascadesChildren(t *testing.T, o *deviceOracle) {
 		if slices.ContainsFunc(ents, func(e map[string]any) bool { return e["entity_id"] == id }) {
 			t.Errorf("%s is still registered", id)
 		}
-		if _, ok := o.state(id); ok {
+		if ok := o.hasState(id); ok {
 			t.Errorf("%s still has a state", id)
 		}
 	}
-	if _, ok := o.deviceByID(via.(string)); !ok {
+	if ok := o.hasDevice(str(via)); !ok {
 		t.Error("the strip's via device went with it")
 	}
 }
@@ -154,7 +154,7 @@ func oracleRemoveChildAlone(t *testing.T, o *deviceOracle) {
 			t.Errorf("kitchen_sink %s outlived its child device: %v", uid, e)
 		}
 	}
-	if _, ok := o.deviceByID(child["parent_device_id"].(string)); !ok {
+	if ok := o.hasDevice(str(child["parent_device_id"])); !ok {
 		t.Error("the parent went with its child")
 	}
 }
@@ -170,13 +170,16 @@ func oracleRemoveRefusals(t *testing.T, o *deviceOracle) {
 			t.Errorf("remove %s succeeded", what)
 			return
 		}
-		var e struct{ Code, Message string }
+		var e struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		}
 		_ = json.Unmarshal(env.Error, &e)
 		if e.Code != "home_assistant_error" || e.Message != want {
 			t.Errorf("remove %s → %s, want home_assistant_error %q", what, env.Error, want)
 		}
 	}
-	refused("statistics_issues", o.waitDevice("statistics_issues")["id"].(string),
+	refused("statistics_issues", str(o.waitDevice("statistics_issues")["id"]),
 		"Failed to remove device entry, rejected by integration")
 	if _, ok := o.waitDeviceID("statistics_issues"); !ok {
 		t.Error("the vetoed device went anyway")
@@ -184,7 +187,7 @@ func oracleRemoveRefusals(t *testing.T, o *deviceOracle) {
 	demo := o.entryID("demo")
 	for _, d := range o.devices() {
 		if d["config_entry_id"] == demo {
-			refused("a demo device", d["id"].(string), "Config entry does not support device removal")
+			refused("a demo device", str(d["id"]), "Config entry does not support device removal")
 			break
 		}
 	}
@@ -211,7 +214,7 @@ func oracleRemoveNotLoadedEntry(t *testing.T, o *deviceOracle) {
 	}
 	o.ws.mustSucceed(t, map[string]any{"type": "config/device_registry/update", "device_id": psh["id"], "name_by_user": "pg_tombstone"})
 	o.ws.mustSucceed(t, map[string]any{"type": "config/device_registry/remove", "device_id": psh["id"]})
-	if _, still := o.deviceByID(psh["id"].(string)); still {
+	if still := o.hasDevice(str(psh["id"])); still {
 		t.Error("the device of the not-loaded entry is still registered")
 	}
 
@@ -274,21 +277,27 @@ func (o *deviceOracle) waitDevice(id string) map[string]any {
 	}
 }
 
-func (o *deviceOracle) deviceByID(id string) (map[string]any, bool) {
+func (o *deviceOracle) hasDevice(id string) bool {
 	o.t.Helper()
 	for _, d := range o.devices() {
 		if d["id"] == id {
-			return d, true
+			return true
 		}
 	}
-	return nil, false
+	return false
+}
+
+// str is v as a string, "" when it is not one.
+func str(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 func (o *deviceOracle) waitDeviceID(ident string) (string, bool) {
 	o.t.Helper()
 	for _, d := range o.devices() {
 		if hasIdent(d, ident) {
-			return d["id"].(string), true
+			return str(d["id"]), true
 		}
 	}
 	return "", false
@@ -354,16 +363,16 @@ func (o *deviceOracle) entryID(domain string) string {
 	o.t.Helper()
 	for _, e := range o.configEntries() {
 		if e["domain"] == domain {
-			return e["entry_id"].(string)
+			return str(e["entry_id"])
 		}
 	}
 	o.t.Fatalf("no %s config entry", domain)
 	return ""
 }
 
-func (o *deviceOracle) state(entityID string) ([]byte, bool) {
-	code, b := o.rest(http.MethodGet, "/api/states/"+entityID, nil)
-	return b, code == http.StatusOK
+func (o *deviceOracle) hasState(entityID string) bool {
+	code, _ := o.rest(http.MethodGet, "/api/states/"+entityID, nil)
+	return code == http.StatusOK
 }
 
 // attachTemplate creates a UI template sensor attached to deviceID through
