@@ -393,7 +393,7 @@ func TestHelperStorageCreateRefusedWhenConfigEditIsDenied(t *testing.T) {
 	}
 	write := func(content string) string {
 		f := filepath.Join(t.TempDir(), "h.yaml")
-		if err := os.WriteFile(f, []byte(content), 0o600); err != nil {
+		if err := os.WriteFile(f, []byte(content), 0o600); err != nil { //nolint:gosec // f is under t.TempDir(), not user input
 			t.Fatal(err)
 		}
 		return f

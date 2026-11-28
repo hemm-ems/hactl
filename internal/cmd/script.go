@@ -1009,6 +1009,13 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
 	// confirmed run would rather than describing a delete that cannot happen.
 	remote, err := cc.GetScriptDef(ctx, scriptID)
 	if err != nil {
+		// A restored ghost has no config for the companion to find, and its
+		// registry entry is ent delete's (D-246).
+		if isNotFound(err) {
+			if entityID := restoredScriptGhost(ctx, cfg, scriptID); entityID != "" {
+				return ghostRefusal("script", entityID)
+			}
+		}
 		return fmt.Errorf("script %q not found (use 'script ls' to see available scripts): %w", scriptID, err)
 	}
 
@@ -1043,4 +1050,27 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
 		withIf(orphan != "", "entity_id", orphan).
 		text("deleted script %q", scriptID).
 		render(w)
+}
+
+// restoredScriptGhost returns script.<id> when Home Assistant reports it as a
+// restored ghost, and "" otherwise — also when the states cannot be read, in
+// which case the caller's own not-found error stands.
+func restoredScriptGhost(ctx context.Context, cfg *config.Config, scriptID string) string {
+	entityID := "script." + normalizeScriptID(scriptID)
+	states, err := fetchDomainStates(ctx, haapi.New(cfg.URL, cfg.Token), entityID)
+	if err != nil {
+		return ""
+	}
+	for _, st := range states {
+		if st.EntityID != entityID {
+			continue
+		}
+		var attrs struct {
+			Restored bool `json:"restored"`
+		}
+		if decodeStateAttributes(st, &attrs) == nil && attrs.Restored {
+			return entityID
+		}
+	}
+	return ""
 }

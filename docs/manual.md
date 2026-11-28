@@ -23,7 +23,7 @@ Match the user's question here first and run exactly the listed sequence — com
 Full command set (family → subcommands):
 
 - `health` · `issues` · `changes` · `log [show <id>]` · `cc ls|show|logs` · `trace show <id>`
-- `ent ls|show|hist|anomalies|related|who|set-label|set-area`
+- `ent ls|show|hist|anomalies|related|who|set-label|set-area|delete`
 - `auto ls|show|cat|diff|apply|create|delete|rollback` · `script ls|show|cat|run|diff|apply|create|delete`
 - `helper ls|show|cat|create|delete` · `tpl eval|cat|create|delete` · `svc call`
 - `dash ls|show|save|create|delete|resources|grep|replace`
@@ -104,7 +104,7 @@ hactl auto delete <id> --confirm            # delete + reload
 hactl helper delete <id> --confirm
 hactl helper delete input_boolean.<id> --confirm   # a storage (UI) helper: backed up first, no companion
 ```
-The preview names what would go (the alias, the domain, the entity_id). Deleting also removes the entity's registry entry, so the id does not linger as an `unavailable` ghost — see "Ghost entities".
+The preview names what would go (the alias, the domain, the entity_id). Deleting also removes the entity's registry entry, so the id does not linger as an `unavailable` ghost — see "Ghost entities". An automation or script whose config is already gone is a ghost: `auto delete` and `script delete` refuse it in the preview and name `hactl ent delete <entity_id>`, which removes what is left.
 
 ### "Organize entities with labels"
 ```
@@ -369,6 +369,10 @@ hactl ent related sensor.wp_vl            # related automations, device siblings
 hactl ent who light.kitchen --since 7d    # who/what changed it: per-event + counts summary
 hactl ent rename sensor.old sensor.new            # dry-run: registry rename + reference count
 hactl ent rename sensor.old sensor.new --confirm  # rename + rewrite every reference (needs companion)
+hactl ent delete automation.old_x                 # dry-run: is it a ghost, who references it
+hactl ent delete automation.old_x --confirm       # remove the ghost's registry entry
+hactl ent delete --restored --domain automation   # dry-run: every ghost automation
+hactl ent delete --restored --pattern 'sensor.old_*' --max 20 --confirm
 ```
 
 `ent ls` also names who owns each entity, from the registries it already
@@ -418,6 +422,42 @@ completed half and the idempotent remediation (`ref replace <old> <new>
 --confirm`). Requires hactl-companion; `--allow-partial` mirrors `ref
 replace`. Under `--json`, the dry run is one plan object; a confirmed run
 returns the reference report (registry success is the exit code).
+
+`ent delete` removes the registry entry of a **restored ghost** (see "Ghost
+entities") and nothing else: an entity HA reports `unavailable` with
+`restored: true`, so no integration, automation, script, template or helper
+provides it any more. Each entity is checked first, and refused when it is not
+a ghost:
+
+| entity | `ent delete` |
+|---|---|
+| live (any other state) | refused: it has an owner, and HA would register it again on the next reload; the refusal names the owner's delete (`auto delete`, `script delete`, `tpl delete`, `helper delete`, `config delete`) |
+| restored, its config entry `loaded`, or no config entry, or one that no longer exists | deleted |
+| restored, its config entry in any other state (`setup_retry`, `setup_error`, `not_loaded`, …) | refused: the integration is down, not gone — it comes back when the integration does; fix it, or remove the integration with `config delete` |
+| no registry entry, or disabled (HA writes no state for it) | refused |
+
+Before it deletes, it searches the config files (companion) and every
+dashboard for the entity_id. A reference blocks the delete — it would dangle
+afterwards — unless you pass `--force-refs`; `ref scan <id>` shows where.
+When the search could not read everything (no companion, a file the companion
+skipped, a truncated answer, a dashboard that could not be read), the delete is
+refused unless you pass `--allow-partial`. The search does not see
+config-entry options, UI helpers' own config, or sources outside
+`/config` (ESPHome devices); the preview says so.
+
+Name the entities, or pick ghosts in bulk with `--restored` plus
+`--domain`, `--pattern` or `--max` (`--restored` alone is refused: every
+ghost of the instance at once is not a selection). `--max N` refuses a run
+that would delete more than N instead of cutting it. With named entities, one that is refused refuses the
+whole run; in bulk, refused ghosts are listed as kept, with the reason. The
+confirmed run reads the states and the registry again right before it
+deletes, and reads the registry back afterwards; an entry still there is
+reported.
+
+There is no undo through hactl. HA keeps a tombstone of the entry: if an
+integration ever provides the same unique_id again, the entity comes back with
+its old entity_id, area, labels and name (a tombstone without a config entry is
+purged after 30 days). The recorder history stays.
 
 The new id is judged before the plan is printed, by HA's rule rather than by a
 dot check: `<domain>.<object_id>`, lowercase letters, digits and underscores,
@@ -1497,7 +1537,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `control` | change runtime state, not config | `svc call`, `script run` |
 | `edit` | change an existing config or registry field | `auto apply`, `ent set-label`, `dash save` |
 | `create` | bring a new resource into existence | `auto create`, `area create` |
-| `delete` | remove it | `auto delete`, `dash delete` |
+| `delete` | remove it | `auto delete`, `dash delete`, `ent delete` |
 
 `write` stands for the write verbs — `control`, `edit`, `create`, `delete` — **that apply at the rule's address** (D-53, D-110). A verb applies at an address only if some command asks for it there; the table below is the complete list, held in lockstep with what hactl's checks emit. A pattern covers its own address and everything below it, so a verb applies at a pattern when the table lists it at any address the pattern covers (`*` covers every kind). **A deny also holds every verb that changes what it covers from above** (D-125) — a part of it is denied, so all of it is: `create` and `delete` reach every part of what they create or delete, `control` on `entity:<id>` changes its `state` and `attr/…`, and `edit` on `file:<path>` rewrites its `block/…`. An allow does not: it grants only the part. So `"entity:*/registry/entity_id": [write]` means `[edit]` in an allow and `[edit, create, delete]` in a deny — never `control`, because no command switches a registry field; the no-renames rule is therefore `deny "entity:*/registry/entity_id": [edit]`, since with `[write]` it refuses deleting (and creating) every entity, and `policy lint` reports each allow it overrides as `blocked-by-part` (D-127) — while `"entity:lock.*": [write]` means all four, `deny "entity:lock.*/state": [write]` means control, create and delete, and `"system:reload/*": [write]` means nothing. `policy show` lists the result as `expanded` (in text, ` → [<verbs>]` after a rule holding `write`). `read` applies at every address.
 
@@ -1609,6 +1649,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `ref replace <old> <new>` | `edit file:<path>` for every config file the rewrite touches + `edit automation:{id}/config` / `script:{key}/config` / `template:{uid}/config` for every automation, script or template entity a change lies in (a changed `id:` or `unique_id:` is a rename: + `create` on the new id) + `edit dashboard:<u>[/views/<v>]` for every dashboard it rewrites — all or nothing, so one denied entry in a file refuses the whole replace |
 | `dash save`, `dash replace` | `edit` per changed view, `create`/`delete` per added/removed view, `edit dashboard:<u>` for the rest — against an empty config when Home Assistant holds none (D-126), as the whole dashboard when the stored config cannot be read or a save changes nothing (it is still sent, D-180) |
 | `dash create`, `dash delete` | `create` / `delete dashboard:<url_path>` |
+| `ent delete <x>…` | `delete entity:{x}` for each ghost the run deletes (a refused one is not checked) |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
 | `config options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
@@ -1954,7 +1995,7 @@ hactl auto ls --label victron --failing
 
 With an entity in hand, `hactl ent related <id>` spiders its automations,
 device siblings, and area neighbors. `--restored` filters `ent ls`/`auto ls`
-down to ghost entities — see the "Ghost entities" how-to.
+down to ghost entities — see "Ghost entities".
 
 ### Ghost entities (`--restored`)
 
@@ -1966,13 +2007,20 @@ replace` to find). These show as `state: unavailable` and are easy to confuse wi
 a genuinely broken config. `ent ls --restored` / `auto ls --restored` list only
 these ghosts (and a `restored` column appears automatically whenever any listed
 row is one); `ent show` / `auto show` flag it on the single-item view. Use this to
-triage `unavailable` entities into "ghost, purge in the HA UI" vs. "broken
+triage `unavailable` entities into "ghost, remove with `ent delete`" vs. "broken
 reference, fix with `ref replace`" before spending repair effort:
 
 ```bash
-hactl ent ls --restored --domain automation   # ghost automations to clean up
-hactl auto ls --restored                       # same, automation-scoped table
+hactl ent ls --restored --domain automation        # ghost automations to clean up
+hactl auto ls --restored                            # same, automation-scoped table
+hactl ent delete --restored --domain automation    # dry-run: which go, which stay, who references them
+hactl ent delete --restored --domain automation --confirm
 ```
+
+A ghost whose integration is only down (its config entry in `setup_retry` or
+`setup_error`) is restored too, and comes back when the integration does:
+`ent delete` keeps it. `auto delete` and `script delete` refuse a ghost — there
+is no config left for them to delete — and name `ent delete`.
 
 ---
 

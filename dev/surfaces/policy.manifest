@@ -1006,6 +1006,7 @@ cmd hactl ref replace = proven: TestRefReplaceRefusedByItsPlan
 # rewrite's dry run under a profile; the confirmed rewrite after the registry
 # update is sent through that checked plan, without a second dry run.
 cmd hactl ent rename = proven: TestEntRenameRefusedByItsPlan
+cmd hactl ent delete = proven: TestEntDeleteRefusedByItsPlan
 
 # map: edit entity:{entity_id}/registry/labels. Assigning a label is not
 # editing label:{id}.

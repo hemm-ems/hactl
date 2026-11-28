@@ -38,6 +38,7 @@ hactl svc call [target] = proven: TestSvcCallDryRunRefusesAServiceHADoesNotHave
 hactl device set-area [target] = proven: TestDeviceSetAreaDryRunRefusesUnresolvable
 hactl device set-label [target] = proven: TestDeviceSetLabelDryRunRefusesUnresolvable
 hactl ent rename [target] = proven: TestEntRenameDryRunRefusesUnresolvable
+hactl ent delete [target] = proven: TestEntDeleteDryRunRefusesUnresolvable
 hactl helper create [target] = proven: TestHelperCreateRefusesADomainItCannotWrite
 
 # --- values: a named test asserts the preview refuses an unusable one ---------
@@ -50,6 +51,7 @@ hactl label create [value] = proven: TestRegistryCreateRefusesABlankName
 hactl dash create [value] = proven: TestRunDashCreate_DryRunResolvesItsInput
 hactl svc call [value] = proven: TestUnknownFieldsRefusesWhatHomeAssistantRefuses
 hactl ent rename [value] = proven: TestEntRenameDryRunRefusesUnresolvable
+hactl ent delete [value] = proven: TestEntDeleteSelectionRefusesWhatItCannotSelect
 hactl auto apply [value] = proven: TestWriter_ApplyWritesTheBytesTheDiffShowed
 
 # `helper create` shows the same lesson a third time, and this manifest's own
