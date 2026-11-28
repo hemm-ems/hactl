@@ -603,6 +603,8 @@ func resetSubcommandFlags() {
 	flagDeviceArea = ""
 	flagDeviceLabel = ""
 	flagDeviceConfirm = false
+	flagDeviceDeleteIdle = deviceDeleteIdleDefault
+	flagDeviceDeleteIgnoreIdle = false
 	flagHelperPattern = ""
 	flagHelperName = ""
 	flagCCLogsUnique = false

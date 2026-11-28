@@ -570,6 +570,7 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("dash", "save", e2eSweepDash, "-f", f(t, "dash-changed.json", `{"title":"PG Sweep","views":[{"title":"Main","path":"main","cards":[]}]}`)),
 		// G-6 / D-180: the stored config, unchanged.
 		c("dash", "save", e2eSweepDash, "-f", f(t, "dash-identical.json", string(stored))),
+		c("device", "delete", s.device, "--ignore-idle"),
 		c("device", "set-area", s.device, s.area),
 		c("device", "set-label", s.device, s.label),
 		c("ent", "delete", e2eSweepHelperEnt),

@@ -160,7 +160,7 @@ var configBlockCmd = &cobra.Command{
 		"match wins over a bare number; the bracketed form never collides with one.\n\n" +
 		"template.yaml blocks carry no id or alias, so read them by position; to read one template " +
 		"entity by unique_id, use 'tpl cat <unique_id>'.",
-	Args:  takes(2),
+	Args: takes(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigBlock(cmd.Context(), cmd.OutOrStdout(), args[0], args[1])
 	},
@@ -187,16 +187,20 @@ func init() {
 // a field HA never sends serialises a fabricated zero value into --json output
 // (there is no `version` key on that endpoint, hence none here).
 type configEntry struct {
-	EntryID            string `json:"entry_id"`
-	Domain             string `json:"domain"`
-	Title              string `json:"title"`
-	State              string `json:"state"`
-	Source             string `json:"source"`
-	SupportsOptions    bool   `json:"supports_options"`
-	SupportsReconfig   bool   `json:"supports_reconfigure"`
-	DisabledBy         string `json:"disabled_by"`
-	Reason             string `json:"reason"`
-	ReasonTranslateKey string `json:"error_reason_translation_key"`
+	EntryID          string `json:"entry_id"`
+	Domain           string `json:"domain"`
+	Title            string `json:"title"`
+	State            string `json:"state"`
+	Source           string `json:"source"`
+	SupportsOptions  bool   `json:"supports_options"`
+	SupportsReconfig bool   `json:"supports_reconfigure"`
+	// SupportsRemoveDevice: the integration lets a single device go
+	// (`device delete`, D-251). HA computes it when the entry is set up and
+	// keeps it while the entry is disabled (TestOracleDeviceRemove).
+	SupportsRemoveDevice bool   `json:"supports_remove_device"`
+	DisabledBy           string `json:"disabled_by"`
+	Reason               string `json:"reason"`
+	ReasonTranslateKey   string `json:"error_reason_translation_key"`
 }
 
 // filterConfigEntriesByDomain keeps the entries of exactly one integration

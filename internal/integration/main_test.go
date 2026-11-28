@@ -43,6 +43,9 @@ func TestMain(m *testing.M) {
 	if deviceWriteHA != nil {
 		deviceWriteHA.Stop()
 	}
+	if deviceDeleteHA != nil {
+		deviceDeleteHA.Stop()
+	}
 	if idlessHA != nil {
 		idlessHA.Stop()
 	}

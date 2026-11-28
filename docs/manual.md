@@ -546,6 +546,10 @@ hactl device set-area summt_heizung basement --confirm  # place the device in th
 hactl device set-area summt_heizung --clear --confirm   # remove the device's own area
 hactl device set-label summt_heizung heat_pump --confirm # add label(s) to the device
 hactl device set-label summt_heizung --remove heat_pump --confirm # take one back off
+hactl device delete old_plug                      # dry-run: what Home Assistant would remove with it
+hactl device delete old_plug --confirm            # remove the device (refused while it is in use)
+hactl device delete old_plug --idle 14d --confirm # judge "in use" over 14 days instead of 7
+hactl device delete old_plug --ignore-idle --confirm # remove it although it was in use, or cannot be judged
 ```
 
 `device ls --dead <dur>` judges a device by its enabled entities that have a
@@ -570,6 +574,46 @@ distinguishes it from `area delete`. `set-label --remove <label>` (repeatable)
 is the same shape for labels: it takes one label off THIS device alone, and may
 combine with positional labels to add and remove in the same write, but the
 same label cannot be named on both sides.
+
+`device delete` removes a device from the registry the way the UI's "Delete"
+does, by asking the device's integration to let it go
+(`config/device_registry/remove`). **Home Assistant removes the rest itself,
+and the preview lists it:** the device's child devices (a power strip's
+outlets), and every entity of the device's own config entry on any of them —
+registry entry and state alike (`entities_removed`). An entity another
+integration attached to the device (a template helper, say) is kept and only
+loses its device (`entities_detached`; it loses the area it inherited from the
+device too, H-8), and a device that was linked `via` this one loses that link
+(`via_unlinked`). hactl removes nothing else and reads both registries back
+afterwards; the result names what went and warns about anything still there.
+
+It refuses, preview and `--confirm` alike, before anything is written:
+
+- **when the integration cannot remove single devices** (its config entry's
+  `supports_remove_device` is false — `demo`, ESPHome and ZHA among them). The
+  refusal quotes Home Assistant (`Config entry does not support device
+  removal`) and names the alternative: for ESPHome, remove the node's config
+  entry (`hactl config delete <entry_id>`); for ZHA, `hactl svc call zha.remove
+  --data '{"ieee":"…"}'`; otherwise remove the whole integration (`config
+  delete`) or use the integration's own UI.
+- **when the device is in use.** Every enabled entity HA would remove with it
+  is judged over `--idle` (default `7d`, at most `30d`) by `ent ls --dead`'s
+  rule: an entity that had any valid state in the window is in use, and one
+  the recorder cannot answer for (`unrecorded`, `partly_recorded`) cannot be
+  proven idle — both refuse, naming the entities. A device with no such entity
+  has nothing in use. `--ignore-idle` skips the judgement; the preview then
+  says it was skipped.
+
+One refusal cannot be foreseen: the integration may still say no when asked
+(`Failed to remove device entry, rejected by integration`). Nothing is removed
+then, and the error says so verbatim.
+
+**There is no undo.** Home Assistant keeps a tombstone of the device: if the
+integration reports the same device again — rediscovery, a reload, an MQTT
+publisher with retained discovery topics does so at once — it comes back with
+its old id, area, labels and name. A device ID that names no device (or
+names a pre-2026 composite device, which `device ls` no longer lists) is
+refused like any unknown device.
 
 LLM workflow for area assignment: discover the device with `device ls`, inspect its entities with `device show`, preview `device set-area <device> <area>`, then repeat the exact command with `--confirm` only after the user confirms the device and target area. Use `ent set-area` only when a single entity must differ from its device.
 
@@ -1649,6 +1693,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `ref replace <old> <new>` | `edit file:<path>` for every config file the rewrite touches + `edit automation:{id}/config` / `script:{key}/config` / `template:{uid}/config` for every automation, script or template entity a change lies in (a changed `id:` or `unique_id:` is a rename: + `create` on the new id) + `edit dashboard:<u>[/views/<v>]` for every dashboard it rewrites — all or nothing, so one denied entry in a file refuses the whole replace |
 | `dash save`, `dash replace` | `edit` per changed view, `create`/`delete` per added/removed view, `edit dashboard:<u>` for the rest — against an empty config when Home Assistant holds none (D-126), as the whole dashboard when the stored config cannot be read or a save changes nothing (it is still sent, D-180) |
 | `dash create`, `dash delete` | `create` / `delete dashboard:<url_path>` |
+| `device delete <x>` | `delete device:{x}` + `delete device:{c}` for each child device + `delete entity:{e}` for each entity Home Assistant removes with them (the device's own config entry and subentry); an entity it only detaches is not in the plan; registries hactl could not read make it every device and entity |
 | `ent delete <x>…` | `delete entity:{x}` for each ghost the run deletes (a refused one is not checked) |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
 | `config options <x>` | `edit config_entry:{x}/options` |

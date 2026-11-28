@@ -792,6 +792,109 @@
    "facts_ref": "house"
   },
   {
+   "id": "ws-devreg-remove",
+   "why": "the device, its child device, and the entities of its own config entry, which HA removes with it (D-252); the template sensor of another entry is only detached and is not in the plan",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "config/device_registry/remove",
+     "device_id": "dev_strip"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws config/device_registry/remove",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "device:dev_strip"
+     },
+     {
+      "verb": "delete",
+      "resource": "device:dev_outlet1"
+     },
+     {
+      "verb": "delete",
+      "resource": "entity:switch.strip"
+     },
+     {
+      "verb": "delete",
+      "resource": "entity:switch.outlet1"
+     }
+    ]
+   },
+   "facts": {
+    "registry": {
+     "entities": [
+      {
+       "entity_id": "switch.strip",
+       "unique_id": "s",
+       "platform": "kitchen_sink",
+       "device_id": "dev_strip",
+       "area_id": null,
+       "labels": [],
+       "config_entry_id": "01KS"
+      },
+      {
+       "entity_id": "switch.outlet1",
+       "unique_id": "o1",
+       "platform": "kitchen_sink",
+       "device_id": "dev_outlet1",
+       "area_id": null,
+       "labels": [],
+       "config_entry_id": "01KS"
+      },
+      {
+       "entity_id": "sensor.attached",
+       "unique_id": "t1",
+       "platform": "template",
+       "device_id": "dev_strip",
+       "area_id": null,
+       "labels": [],
+       "config_entry_id": "01TPL"
+      }
+     ],
+     "devices": [
+      {
+       "id": "dev_strip",
+       "area_id": null,
+       "labels": [],
+       "config_entries": [
+        "01KS"
+       ],
+       "config_entry_id": "01KS"
+      },
+      {
+       "id": "dev_outlet1",
+       "area_id": null,
+       "labels": [],
+       "config_entries": [
+        "01KS"
+       ],
+       "config_entry_id": "01KS",
+       "parent_device_id": "dev_strip"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "ws-devreg-remove-no-device",
+   "why": "no device_id names no device: refused",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "config/device_registry/remove"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws config/device_registry/remove",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
    "id": "ws-label-create",
    "why": "HA mints the id: create on EVERY label id, reported label:* kind_wide (D-75)",
    "request": {

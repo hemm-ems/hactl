@@ -222,6 +222,14 @@ ws config/entity_registry/remove = proven: TestEveryWriteRequestHasAMapping
 # labels, name_by_user. Any other key: unmapped, refused.
 ws config/device_registry/update = proven: TestEveryWriteRequestHasAMapping
 
+# map: delete device:{device_id} + delete device:{d} for every child device
+# (parent_device_id) + delete entity:{e} for every registry entry on one of
+# them with the device's config entry and subentry, which HA removes with it
+# (cascade, D-76, D-252). An entity of another config entry is only detached:
+# not in the plan. Registries unread: delete on every device and every entity
+# (kind-wide superset). Sent by `device delete`.
+ws config/device_registry/remove = proven: TestEveryWriteRequestHasAMapping
+
 # map: create on EVERY label id (kind-wide check, D-75; reported as `label:*`
 # with kind_wide). The request carries only a name; the label_id is minted by
 # Home Assistant.
@@ -1020,6 +1028,11 @@ cmd hactl device set-area = proven: TestRegistryFamilyRefusesItsPlanNamingTheRul
 
 # map: edit device:{device_id}/registry/labels.
 cmd hactl device set-label = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
+
+# map: delete device:{device_id} + delete device:{d} for each child device +
+# delete entity:{e} for each entity HA removes with them — the request row's
+# cascade, enumerated in the preview from the registries it already read.
+cmd hactl device delete = proven: TestDeviceDeleteRefusedByItsPlan
 
 # map: delete config_entry:{entry_id} + delete entity:{e}, device:{d} for every
 # registry row naming the entry — the cascade as a deliberate superset,

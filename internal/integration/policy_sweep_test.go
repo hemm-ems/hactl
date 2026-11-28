@@ -648,6 +648,9 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		// rewrites the dashboard and fires lovelace_updated (the canary below
 		// observes exactly that) — so it is refused like any other (D-180).
 		{args: []string{"dash", "save", s.dashboard, "-f", f("dash-identical.json", string(stored))}},
+		// A demo device: demo cannot remove one (D-251), but the policy is
+		// asked first, so the deny-all profile refuses it.
+		{args: []string{"device", "delete", s.device, "--ignore-idle"}},
 		{args: []string{"device", "set-area", s.device, s.area}},
 		{args: []string{"device", "set-label", s.device, s.label}},
 		// A live light, never a ghost: the named entity is put to the policy

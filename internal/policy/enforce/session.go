@@ -501,7 +501,7 @@ func needsOf(row string, req reqmap.Request) needs {
 		return needs{live: true, registries: true}
 	case "ws config/label_registry/delete", "ws config/area_registry/delete", "ws config/floor_registry/delete":
 		return needs{registries: true}
-	case "rest DELETE /api/config/config_entries/entry/{entry_id}":
+	case "rest DELETE /api/config/config_entries/entry/{entry_id}", "ws config/device_registry/remove":
 		return needs{registries: true, cascade: true}
 	case "ws lovelace/config/save":
 		return needs{dashboard: true}

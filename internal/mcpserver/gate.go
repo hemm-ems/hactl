@@ -124,6 +124,7 @@ var writeCommands = map[string]bool{
 	"hactl ent rename":                 true,
 	"hactl ent set-area":               true,
 	"hactl ent set-label":              true,
+	"hactl device delete":              true,
 	"hactl device set-area":            true,
 	"hactl device set-label":           true,
 	"hactl floor create":               true,

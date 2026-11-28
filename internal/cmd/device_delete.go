@@ -1,0 +1,332 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/hemm-ems/hactl/internal/config"
+	"github.com/hemm-ems/hactl/internal/haapi"
+	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+)
+
+// The idle guard's default window (D-253, Jan 2026-11-26).
+const deviceDeleteIdleDefault = "7d"
+
+var (
+	flagDeviceDeleteIdle       string
+	flagDeviceDeleteIgnoreIdle bool
+)
+
+var deviceDeleteCmd = &cobra.Command{
+	Use:   "delete <device>",
+	Short: "Remove a device and what Home Assistant removes with it (dry-run by default)",
+	Long: "Remove a device from the registry the way the UI does: Home Assistant asks the device's " +
+		"integration, then removes the device's child devices and its own entities, and detaches " +
+		"entities of other integrations. The preview lists all of it. Refused when the integration " +
+		"cannot remove single devices (the refusal names what can), and while the device is in use: " +
+		"any entity it would take had a valid state within --idle (default 7d), or cannot be proven " +
+		"idle. --ignore-idle skips that judgement. There is no undo. Use --confirm to apply.",
+	Args: takes(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runDeviceDelete(cmd.Context(), cmd.OutOrStdout(), args[0], cmd.Flags().Changed("idle"))
+	},
+}
+
+func init() {
+	deviceDeleteCmd.Flags().BoolVar(&flagDeviceConfirm, "confirm", false, "actually remove the device (default is dry-run)")
+	deviceDeleteCmd.Flags().StringVar(&flagDeviceDeleteIdle, "idle", deviceDeleteIdleDefault,
+		"refuse unless every entity the remove takes had no valid state for this long (e.g. 14d, at most 30d)")
+	deviceDeleteCmd.Flags().BoolVar(&flagDeviceDeleteIgnoreIdle, "ignore-idle", false,
+		"remove the device even though it is in use or cannot be proven idle")
+	deviceCmd.AddCommand(deviceDeleteCmd)
+}
+
+// deviceDeletePlan is everything the preview shows and the confirmed run
+// checks against after the write.
+type deviceDeletePlan struct {
+	device   haapi.DeviceRegistryEntry
+	entry    *configEntry
+	removal  reqmap.DeviceRemoval
+	via      []string        // devices linked via this one; HA clears the link
+	enabled  map[string]bool // the enabled entities among the registry's
+	idleNote string
+}
+
+// runDeviceDelete is #197. Every refusal HA would give that hactl can know
+// beforehand is given in the preview, by the same code the confirmed run
+// runs (H-2): an unknown device, an integration without a removal hook
+// (D-251), the idle guard (D-253) and the policy plan (D-252). The one
+// refusal nobody can foresee is the integration's own veto, which reaches
+// the caller verbatim.
+func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool) error {
+	var window time.Duration
+	switch {
+	case flagDeviceDeleteIgnoreIdle && idleSet:
+		return errors.New("--idle and --ignore-idle contradict each other: pass one, or neither for the 7d default")
+	case !flagDeviceDeleteIgnoreIdle:
+		d, err := parseIdleWindow(flagDeviceDeleteIdle)
+		if err != nil {
+			return err
+		}
+		window = d
+	}
+
+	cfg, err := config.Load(flagDir)
+	if err != nil {
+		return err
+	}
+	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
+	if connErr := ws.Connect(ctx); connErr != nil {
+		return fmt.Errorf("connecting to HA: %w", connErr)
+	}
+	defer func() { _ = ws.Close() }()
+	client := haapi.New(cfg.URL, cfg.Token)
+
+	plan, err := planDeviceDelete(ctx, ws, ref)
+	if err != nil {
+		return err
+	}
+
+	// The policy first: its plan needs only the registries, and a profile
+	// that refuses the remove refuses it whatever the integration would say.
+	note, err := checkWritePlan(w, !flagDeviceConfirm, newWritePlan("delete device").
+		addRequestMapping(ctx, deviceRemoveRequest(plan.device.ID)))
+	if err != nil {
+		return err
+	}
+	if plan.entry, err = deviceConfigEntry(ctx, client, plan.device); err != nil {
+		return err
+	}
+
+	plan.idleNote = "skipped (--ignore-idle)"
+	if !flagDeviceDeleteIgnoreIdle {
+		if plan.idleNote, err = guardDeviceIdle(ctx, client, plan, window); err != nil {
+			return err
+		}
+	}
+
+	if !flagDeviceConfirm {
+		return deviceDeletePreview(plan).withPolicy(note).render(w)
+	}
+
+	if err := ws.DeviceRegistryRemove(ctx, plan.device.ID); err != nil {
+		var apiErr *haapi.APIError
+		if errors.As(err, &apiErr) {
+			return fmt.Errorf("home assistant refused to remove device %q (%s): %s — nothing was removed",
+				deviceUserFacingName(plan.device), plan.device.ID, apiErr.Message)
+		}
+		return fmt.Errorf("removing device: %w", err)
+	}
+	return deviceDeleteReadback(ctx, ws, plan).render(w)
+}
+
+// deviceRemoveRequest is the websocket message `device delete` sends
+// (haapi.WSClient.DeviceRegistryRemove).
+func deviceRemoveRequest(deviceID string) reqmap.Request {
+	return reqmap.Request{
+		Transport: reqmap.WS,
+		Type:      "config/device_registry/remove",
+		Params:    map[string]any{"device_id": deviceID},
+	}
+}
+
+// parseIdleWindow reads --idle: --dead's window and cap, under its own name.
+func parseIdleWindow(raw string) (time.Duration, error) {
+	d, err := parseDeadWindow(raw)
+	if err != nil {
+		return 0, errors.New(strings.Replace(err.Error(), "--dead", "--idle", 2))
+	}
+	return d, nil
+}
+
+// planDeviceDelete resolves the device and computes the cascade from the
+// registries.
+func planDeviceDelete(ctx context.Context, ws *haapi.WSClient, ref string) (*deviceDeletePlan, error) {
+	rc, err := fetchDeviceRegistryContext(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	device, err := resolveDevice(rc.devices, ref)
+	if err != nil {
+		return nil, err
+	}
+	plan := &deviceDeletePlan{device: device, enabled: map[string]bool{}}
+	for _, d := range rc.devices {
+		for _, e := range rc.entityByID[d.ID] {
+			if e.DisabledBy == "" {
+				plan.enabled[e.EntityID] = true
+			}
+		}
+	}
+	plan.removal = reqmap.DeviceRemoveCascade(deviceRemoveRegistries(rc), device.ID)
+	for _, d := range rc.devices {
+		if d.ViaDeviceID == device.ID && !slices.Contains(plan.removal.Devices, d.ID) {
+			plan.via = append(plan.via, d.ID)
+		}
+	}
+	return plan, nil
+}
+
+// deviceConfigEntry finds the device's config entry and refuses, in HA's
+// words, when there is none or its integration has no removal hook (D-251).
+func deviceConfigEntry(ctx context.Context, client *haapi.Client, device haapi.DeviceRegistryEntry) (*configEntry, error) {
+	name := deviceUserFacingName(device)
+	if device.ConfigEntryID == "" {
+		return nil, fmt.Errorf("device %q (%s) names no config entry; Home Assistant answers %q for it", name, device.ID, "Unknown config entry")
+	}
+	entry, err := resolveConfigEntry(ctx, client, device.ConfigEntryID)
+	if err != nil {
+		return nil, fmt.Errorf("device %q (%s): its config entry %s is not in Home Assistant's list, which answers %q: %w",
+			name, device.ID, device.ConfigEntryID, "Unknown config entry", err)
+	}
+	if !entry.SupportsRemoveDevice {
+		return nil, fmt.Errorf("device %q (%s) cannot be removed on its own: its integration, %s, has no device removal "+
+			"(Home Assistant answers %q).\n%s",
+			name, device.ID, entry.Domain, "Config entry does not support device removal", deviceRemoveAlternative(entry))
+	}
+	return entry, nil
+}
+
+// deviceRemoveAlternative names what removes a device whose integration
+// cannot remove single devices (R3 §2.2, D-251).
+func deviceRemoveAlternative(entry *configEntry) string {
+	switch entry.Domain {
+	case "esphome":
+		return fmt.Sprintf("An ESPHome node is its own config entry: remove it with `hactl config delete %s`.", entry.EntryID)
+	case "zha":
+		return "A Zigbee device is removed through ZHA: `hactl svc call zha.remove --data '{\"ieee\":\"<the device's IEEE address>\"}'`."
+	}
+	return fmt.Sprintf("Remove the whole integration with `hactl config delete %s` (every device and entity it owns goes with it), "+
+		"or use %s's own settings in the Home Assistant UI.", entry.EntryID, entry.Domain)
+}
+
+// deviceRemoveRegistries hands the registries this command read to the
+// cascade the policy row computes, so preview and plan agree by construction.
+func deviceRemoveRegistries(rc *deviceRegistryContext) *reqmap.Registries {
+	reg := &reqmap.Registries{}
+	for _, d := range rc.devices {
+		reg.Devices = append(reg.Devices, reqmap.RegistryDevice{
+			ID: d.ID, ConfigEntryID: d.ConfigEntryID, ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
+		})
+	}
+	// Only an entity on a device can go with one: walk the devices, in the
+	// registry's order, and each one's entities.
+	for _, d := range rc.devices {
+		for _, e := range rc.entityByID[d.ID] {
+			reg.Entities = append(reg.Entities, reqmap.RegistryEntity{
+				EntityID: e.EntityID, DeviceID: e.DeviceID, ConfigEntryID: e.ConfigEntryID, ConfigSubentryID: e.ConfigSubentryID,
+			})
+		}
+	}
+	return reg
+}
+
+// guardDeviceIdle is D-253: every enabled entity with a state that the remove
+// takes is judged over the window by D-238's rule. One in use, or one the
+// recorder cannot answer for, refuses the remove. It answers the preview's
+// idle_check line.
+func guardDeviceIdle(ctx context.Context, client deviceIdleClient, plan *deviceDeletePlan, window time.Duration) (string, error) {
+	states, err := statesByEntityID(ctx, client, "device delete")
+	if err != nil {
+		return "", err
+	}
+	var judged []entityState
+	for _, id := range plan.removal.Entities {
+		if s, ok := states[id]; ok && plan.enabled[id] {
+			judged = append(judged, s)
+		}
+	}
+	span := formatIdleWindow(window)
+	if len(judged) == 0 {
+		return "passed: no enabled entity with a state to judge", nil
+	}
+	verdicts, err := judgeDead(ctx, client, judged, time.Now(), window)
+	if err != nil {
+		return "", errors.New(strings.Replace(err.Error(), "--dead", "device delete", 1))
+	}
+	var busy []string
+	for _, s := range judged {
+		v, decided := verdicts[s.EntityID]
+		switch {
+		case !decided:
+			busy = append(busy, fmt.Sprintf("%s had a valid state within %s", s.EntityID, span))
+		case !v.dead:
+			busy = append(busy, fmt.Sprintf("%s cannot be proven idle (%s)", s.EntityID, v.reason))
+		}
+	}
+	if len(busy) > 0 {
+		return "", fmt.Errorf("device %q (%s) is in use, so it is not removed: %s.\n"+
+			"Check what still uses it; to judge another window pass --idle <dur>, to remove it anyway --ignore-idle",
+			deviceUserFacingName(plan.device), plan.device.ID, strings.Join(busy, "; "))
+	}
+	return fmt.Sprintf("passed: %d entities without a valid state for %s", len(judged), span), nil
+}
+
+// deviceIdleClient is what the idle guard reads: the states and the
+// recorder (*haapi.Client).
+type deviceIdleClient interface {
+	deadHistory
+	GetStates(ctx context.Context) ([]byte, error)
+}
+
+// formatIdleWindow prints a window the way it was most likely typed.
+func formatIdleWindow(d time.Duration) string {
+	if d%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	}
+	return d.String()
+}
+
+func deviceDeletePreview(plan *deviceDeletePlan) *dryRunPlan {
+	return dryRun("delete device").
+		with("device_id", plan.device.ID).
+		withIf(deviceUserFacingName(plan.device) != "", "device_name", deviceUserFacingName(plan.device)).
+		with("integration", plan.entry.Domain).
+		with("config_entry", plan.entry.EntryID).
+		with("devices_removed", nonNil(plan.removal.Devices)).
+		with("entities_removed", nonNil(plan.removal.Entities)).
+		with("entities_detached", nonNil(plan.removal.Detached)).
+		with("via_unlinked", nonNil(plan.via)).
+		with("idle_check", plan.idleNote).
+		with("undo", "none: Home Assistant keeps a tombstone, so the device comes back if the integration reports it again").
+		withHint("use --confirm to remove the device")
+}
+
+// deviceDeleteReadback is D-254: both registries are read back (HA finishes
+// the cascade before it answers) and anything still there is a warning.
+func deviceDeleteReadback(ctx context.Context, ws *haapi.WSClient, plan *deviceDeletePlan) *writeResult {
+	res := done("delete device").
+		with("device_id", plan.device.ID).
+		withIf(deviceUserFacingName(plan.device) != "", "device_name", deviceUserFacingName(plan.device)).
+		with("devices_removed", nonNil(plan.removal.Devices)).
+		with("entities_removed", nonNil(plan.removal.Entities)).
+		with("entities_detached", nonNil(plan.removal.Detached)).
+		text("removed device %s (%s): %d device(s), %d entities with it; %d entities detached",
+			deviceUserFacingName(plan.device), plan.device.ID, len(plan.removal.Devices), len(plan.removal.Entities), len(plan.removal.Detached))
+	devices, derr := ws.DeviceRegistryList(ctx)
+	ents, eerr := ws.EntityRegistryList(ctx)
+	if derr != nil || eerr != nil {
+		return res.warn("removed, but the registries could not be read back: %v", errors.Join(derr, eerr))
+	}
+	for _, d := range devices {
+		if slices.Contains(plan.removal.Devices, d.ID) {
+			res = res.warn("device %s is still registered", d.ID)
+		}
+	}
+	for _, e := range ents {
+		switch {
+		case slices.Contains(plan.removal.Entities, e.EntityID):
+			res = res.warn("%s is still registered", e.EntityID)
+		case slices.Contains(plan.removal.Detached, e.EntityID) && e.DeviceID != "":
+			res = res.warn("%s is still on device %s", e.EntityID, e.DeviceID)
+		}
+	}
+	return res
+}

@@ -50,6 +50,7 @@ func confirmDriven(f *confirmFixture) map[string][]string {
 		"ent set-area":     {"light.kitchen", "Kitchen"},
 		"ent set-label":    {"light.kitchen", "energy"},
 		"device set-area":  {"dev1", "Kitchen"},
+		"device delete":    {"dev1", "--ignore-idle"},
 		"device set-label": {"dev1", "energy"},
 		"svc call":         {"light.turn_on", "--data", `{"entity_id":"light.kitchen"}`},
 		"script run":       {"wakeup"},
@@ -172,7 +173,7 @@ func buildConfirmFixture(t *testing.T) *confirmFixture {
 		},
 		"/api/config/config_entries/entry": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `[{"entry_id":"entry1","domain":"mydomain","title":"My Domain","state":"loaded","source":"user","supports_options":true}]`)
+			_, _ = fmt.Fprint(w, `[{"entry_id":"entry1","domain":"mydomain","title":"My Domain","state":"loaded","source":"user","supports_options":true,"supports_remove_device":true}]`)
 		},
 		"/api/config/config_entries/entry/": func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -203,9 +204,10 @@ func buildConfirmFixture(t *testing.T) *confirmFixture {
 		"config/label_registry/create": map[string]any{"label_id": "comfort", "name": "Comfort"},
 		"config/label_registry/delete": map[string]any{},
 		"config/device_registry/list": []map[string]any{
-			{"id": "dev1", "name": "My Device", "manufacturer": "Acme", "model": "X1", "area_id": "kitchen_id"},
+			{"id": "dev1", "name": "My Device", "manufacturer": "Acme", "model": "X1", "area_id": "kitchen_id", "config_entry_id": "entry1"},
 		},
 		"config/device_registry/update": map[string]any{"id": "dev1", "name": "My Device", "area_id": "kitchen_id"},
+		"config/device_registry/remove": nil,
 		"config/entity_registry/list": []map[string]any{
 			{"entity_id": "light.kitchen", "device_id": "dev1", "area_id": "kitchen_id", "labels": []string{"energy"}},
 			{"entity_id": "script.wakeup"},

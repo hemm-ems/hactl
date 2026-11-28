@@ -243,20 +243,9 @@ func filterEntitiesByDead(ctx context.Context, client deadHistory, states []enti
 // the recorder only about the listed devices' entities (D-238).
 func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *deviceRegistryContext, devices []haapi.DeviceRegistryEntry) ([]haapi.DeviceRegistryEntry, map[string]deadVerdict, error) {
 	client := haapi.New(cfg.URL, cfg.Token)
-	data, err := client.GetStates(ctx)
+	byID, err := statesByEntityID(ctx, client, "--dead")
 	if err != nil {
-		return nil, nil, fmt.Errorf("--dead: fetching states: %w", err)
-	}
-	var all []entityState
-	if err = json.Unmarshal(data, &all); err != nil {
-		return nil, nil, fmt.Errorf("--dead: parsing states: %w", err)
-	}
-	if err = degeneracy.Check("/api/states", &all); err != nil {
 		return nil, nil, err
-	}
-	byID := make(map[string]entityState, len(all))
-	for _, s := range all {
-		byID[s.EntityID] = s
 	}
 	hasState := map[string]bool{}
 	var judged []entityState
@@ -281,4 +270,28 @@ func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *deviceRegi
 		}
 	}
 	return kept, verdicts, nil
+}
+
+// statesByEntityID reads /api/states for a judgement over a device's
+// entities (`device ls --dead`, `device delete`'s idle guard, D-238, D-253).
+// what prefixes the errors with the flag or command that asked.
+func statesByEntityID(ctx context.Context, client interface {
+	GetStates(ctx context.Context) ([]byte, error)
+}, what string) (map[string]entityState, error) {
+	data, err := client.GetStates(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s: fetching states: %w", what, err)
+	}
+	var all []entityState
+	if err = json.Unmarshal(data, &all); err != nil {
+		return nil, fmt.Errorf("%s: parsing states: %w", what, err)
+	}
+	if err = degeneracy.Check("/api/states", &all); err != nil {
+		return nil, err
+	}
+	byID := make(map[string]entityState, len(all))
+	for _, s := range all {
+		byID[s.EntityID] = s
+	}
+	return byID, nil
 }
