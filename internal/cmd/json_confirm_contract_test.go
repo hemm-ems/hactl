@@ -99,6 +99,7 @@ var confirmNotDriven = map[string]string{
 	"config flow-step":           "same renderFlowResult path, and a step needs a live flow id from a flow HA actually started",
 	"config options":             "same renderFlowResult path, over an options flow that only exists while HA holds it open",
 	"config rm":                  "this fixture's companion stub serves no DELETE /v1/config/file or tree walk; TestConfigRmPreviewShowsTheFirstTwentyAndTheRest and TestConfigRmConfirmReportsTheTrashAndTheRestore drive both halves under --json against a companion that answers the dry run, the move and the trash readback, and TestE2EConfigRmOrphanFileAndDirReachTheTrash against a real one",
+	"config trash restore":       "this fixture's companion stub serves no POST /v1/config/trash/restore; TestConfigTrashRestorePreview and TestConfigTrashRestoreConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the restore and both read-backs, and TestE2EConfigTrashRoundTripFileAndDir against a real one",
 	"companion wireguard config": "writes a .conf inside the add-on container; the tunnel is not HA state and the command's result comes from the companion's own JSON response",
 	"companion wireguard up":     "starts an interface inside the add-on container; same absence of any HA-side state to fake",
 	"companion wireguard down":   "stops that interface; same absence of any HA-side state to fake",

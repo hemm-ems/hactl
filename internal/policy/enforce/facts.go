@@ -72,6 +72,7 @@ type factCache struct {
 	optionsHandlers     map[string]string
 	refPlans            []reqmap.RefReplacePlan
 	rmPlans             []reqmap.ConfigRmPlan
+	restorePlans        []reqmap.TrashRestorePlan
 }
 
 func newFactCache(hash string) *factCache {
@@ -111,6 +112,7 @@ func (c *factCache) facts(reach *reqmap.Reach, cascadeRegistries bool) *reqmap.F
 		OptionsFlowHandlers:   maps.Clone(c.optionsHandlers),
 		RefReplacePlans:       append([]reqmap.RefReplacePlan(nil), c.refPlans...),
 		ConfigRmPlans:         append([]reqmap.ConfigRmPlan(nil), c.rmPlans...),
+		TrashRestorePlans:     append([]reqmap.TrashRestorePlan(nil), c.restorePlans...),
 	}
 	if c.liveRead {
 		f.Live = c.live
@@ -169,7 +171,36 @@ func (c *factCache) observe(req reqmap.Request, resp []byte) {
 		c.observeRefReplace(req, resp)
 	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "DELETE" && routeOf(req.Path) == "/v1/config/file":
 		c.observeConfigRm(req, resp)
+	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "POST" && routeOf(req.Path) == "/v1/config/trash/restore":
+		c.observeTrashRestore(req, resp)
 	}
+}
+
+// observeTrashRestore keeps a config trash restore dry run's answer as the
+// plan the confirmed restore of the same trash_id is mapped through (D-282).
+// Only an answer that says it is a dry run is a plan, whatever the request
+// asked: a restore's answer authorises nothing further.
+func (c *factCache) observeTrashRestore(req reqmap.Request, resp []byte) {
+	var body struct {
+		TrashID *string `json:"trash_id"`
+	}
+	if json.Unmarshal(req.Body, &body) != nil || body.TrashID == nil {
+		return
+	}
+	var got struct {
+		Status    string   `json:"status"`
+		Path      string   `json:"path"`
+		Restored  []string `json:"restored"`
+		Recreated []string `json:"recreated"`
+	}
+	if json.Unmarshal(resp, &got) != nil || got.Status != "dry_run" || got.Path == "" {
+		return
+	}
+	c.restorePlans = append(c.restorePlans, reqmap.TrashRestorePlan{
+		TrashID: *body.TrashID, Path: got.Path, PolicyHash: c.hash,
+		Restored:  append([]string(nil), got.Restored...),
+		Recreated: append([]string(nil), got.Recreated...),
+	})
 }
 
 // observeConfigRm keeps a config rm dry run's answer as the plan the

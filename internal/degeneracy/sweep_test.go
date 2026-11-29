@@ -127,6 +127,7 @@ var unidentifiedWireStructs = map[string]string{
 	"HelpersResponse":     "empty list is a legitimate answer; HelperDefinition elements are checked",
 	"TemplatesResponse":   "empty list is a legitimate answer; TemplateDefinition elements are checked",
 	"ConfigFilesResponse": "empty list is a legitimate answer; the entries are bare strings",
+	"ConfigTrashResponse": "an empty trash is a legitimate answer; TrashBatch elements are checked",
 	"RefEntitiesResponse": "empty list is a legitimate answer; RefEntity elements are checked",
 	"LogsResponse":        "empty list is a legitimate answer; LogEntry elements are checked",
 	"issuesResponse":      "empty list is a legitimate answer; haIssue elements are checked",
@@ -309,6 +310,18 @@ var identityFieldEvidence = map[string]string{
 	"ConfigRmResponse.path": "source-read (config.py delete_config_file, hactl-companion #162): the answer's " +
 		"path is the config-relative path the move was planned for, which the route refuses (400) when empty " +
 		"or the config directory itself",
+	"TrashBatch.trash_id": "source-read (companion src/companion/routes/config.py get_config_trash and " +
+		"trash.py list_batches, hactl-companion #162, v2026.11.3): every row is built from a batch directory " +
+		"whose name matched the trash id pattern, the unreadable-manifest row included, so the id is never empty",
+	"TrashBatch.trash": "source-read (config.py get_config_trash, v2026.11.3): every row, the unreadable-manifest " +
+		"row included, names the config-relative batch directory it was read from",
+	"TrashRestoreResponse.status": "source-read (config.py post_config_trash_restore, v2026.11.3) and observed by " +
+		"TestE2EConfigTrashRoundTripFileAndDir: every 200 is a dry_run or a restored answer; a refusal is a " +
+		"4xx/5xx with an error body, never a 200 without a status",
+	"TrashRestoreResponse.trash_id": "source-read (config.py post_config_trash_restore): the route answers 400 " +
+		"for an id that does not match the trash id pattern and 404 for one with no batch, so a 200 echoes it",
+	"TrashRestoreResponse.path": "source-read (config.py _plan_restore, v2026.11.3): the answer's path is the " +
+		"manifest's original path, which a restore refuses (409) when it does not map into the config directory",
 	"RefGrepHit.location": "source-read (refgrep.py collect_candidates over iter_config_trees, hactl-companion " +
 		"#142): every hit is reported against the config-relative file the walk read it from, which is " +
 		"never empty — the same walk RefScanHit.location rests on",

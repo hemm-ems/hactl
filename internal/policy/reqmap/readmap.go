@@ -346,6 +346,13 @@ func readConfigTree(c *call) (mapping, error) {
 	return mapping{checks: []Check{ch, kindWide(policy.Read, policy.KindFile, "")}}, nil
 }
 
+// readConfigTrash reads every file, kind-wide (D-281): a trash row names an
+// original path and a trash directory the request cannot name, so the check
+// is the superset, as readConfigTree's file:* half is.
+func readConfigTrash(*call) (mapping, error) {
+	return mapping{checks: []Check{kindWide(policy.Read, policy.KindFile, "")}}, nil
+}
+
 // readConfigBlock reads file:<path>/block/<id> as the request names it, and the
 // canonical id the answer carries (an alias or `[n]` addresses the same block).
 func readConfigBlock(c *call) (mapping, error) {

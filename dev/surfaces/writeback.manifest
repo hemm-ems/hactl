@@ -161,6 +161,13 @@ hactl config delete = proven: TestConfigFlowCreateDeleteRoundTrip
 # file untouched (4').
 hactl config rm = proven: TestE2EConfigRmOrphanFileAndDirReachTheTrash
 #
+# config trash restore: the Docker test removes an orphan file and directory
+# with config rm, restores each, and reads the container's own filesystem —
+# every byte back at the original path by sha256, the batch directory gone,
+# the <trash_id>.restored.json record there — and the trash listing from the
+# companion without the batch.
+hactl config trash restore = proven: TestE2EConfigTrashRoundTripFileAndDir
+#
 # config options: reads the new option value back out of a fresh HA options flow's
 # seeded form default, asserts the dry run changed nothing, and asserts the
 # restore.

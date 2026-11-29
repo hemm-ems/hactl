@@ -141,6 +141,22 @@ func startContractCompanion(t *testing.T) *contractCompanion {
 		})
 	})
 
+	// GET /v1/config/trash — config trash ls: a sound batch and a damaged one
+	// (a row with only trash_id, trash and problem), as the companion sends.
+	mux.HandleFunc("/v1/config/trash", func(w http.ResponseWriter, _ *http.Request) {
+		contractJSON(w, map[string]any{"batches": []map[string]any{
+			{
+				"trash_id": "20261129T143005Z", "trash": ".hactl_backups/trash/20261129T143005Z",
+				"moved_at": "2026-11-29T14:30:05+00:00", "path": "appdaemon", "kind": "dir", "files": 2, "bytes": 120,
+				"loaded": false, "validated": false, "occupied": false,
+			},
+			{
+				"trash_id": "20261128T090000Z", "trash": ".hactl_backups/trash/20261128T090000Z",
+				"problem": "its manifest cannot be read; restore it by hand",
+			},
+		}})
+	})
+
 	// GET /v1/config/helpers[?domain=] — helper ls.
 	mux.HandleFunc("/v1/config/helpers", func(w http.ResponseWriter, r *http.Request) {
 		domain := r.URL.Query().Get("domain")

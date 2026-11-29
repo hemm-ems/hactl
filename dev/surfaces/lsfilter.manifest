@@ -43,3 +43,4 @@ hactl dash ls = exempt: dashboards are a handful of url_paths per instance; dash
 hactl floor ls = exempt: floors are the smallest registry of all (ground/upper/attic); the listing is already the answer
 hactl label ls = exempt: labels are a hand-curated registry like areas; the listing feeds --label filters elsewhere and fits any budget
 hactl agent ls = exempt: lists the agent directories under one root — a handful, each a whole instance; there is nothing to narrow by an identifier, and its rows are local directories, not Home Assistant ids
+hactl config trash ls = exempt: the trash holds the batches config rm made by hand, a handful, newest first; restore takes the trash id the listing prints, and the rows are config-directory paths, not Home Assistant ids a --pattern matches

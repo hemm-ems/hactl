@@ -352,6 +352,81 @@ func ConfigRmChecks(requested, answered string, moved []string) ([]Check, error)
 	return set.list(), nil
 }
 
+// mapTrashRestore maps POST /v1/config/trash/restore, config trash
+// restore's move back out of the trash (D-282). The request names a trash id,
+// never a path; only the companion knows what the batch holds. So it is
+// mapped like config rm (D-267): a dry run (dry_run absent or true, the
+// companion's default) writes nothing and its answer is the plan, and a
+// confirmed restore is mapped only through the plan of a dry run of the same
+// trash_id in this invocation, under the same policy.
+func mapTrashRestore(c *call) (mapping, error) {
+	var body struct {
+		TrashID *string `json:"trash_id"`
+		DryRun  *bool   `json:"dry_run"`
+	}
+	if err := json.Unmarshal(c.req.Body, &body); err != nil {
+		return mapping{}, fmt.Errorf("body: %w", err)
+	}
+	if body.TrashID == nil {
+		return mapping{}, errors.New("body needs a trash_id")
+	}
+	plan := findTrashRestorePlan(c.fact().TrashRestorePlans, c.fact().PolicyHash, *body.TrashID)
+	if body.DryRun == nil || *body.DryRun {
+		m := mapping{fromResponse: true}
+		if plan != nil {
+			checks, err := TrashRestoreChecks(plan.Path, plan.Restored, plan.Recreated)
+			if err != nil {
+				return mapping{}, err
+			}
+			m.checks = checks
+		}
+		return m, nil
+	}
+	if plan == nil {
+		return mapping{}, refuse("config trash restore without a checked dry run",
+			"no dry run of trash id %q was received in this invocation", *body.TrashID)
+	}
+	checks, err := TrashRestoreChecks(plan.Path, plan.Restored, plan.Recreated)
+	return mapping{checks: checks}, err
+}
+
+// findTrashRestorePlan returns the latest config trash restore dry run of
+// trashID received under policyHash.
+func findTrashRestorePlan(plans []TrashRestorePlan, policyHash, trashID string) *TrashRestorePlan {
+	for i := len(plans) - 1; i >= 0; i-- {
+		if plans[i].TrashID == trashID && plans[i].PolicyHash == policyHash {
+			return &plans[i]
+		}
+	}
+	return nil
+}
+
+// TrashRestoreChecks is config trash restore's plan (D-282): create
+// file:<p> for the path the batch goes back to, every path in restored and
+// every directory in recreated. A restore writes only what is absent (C-20),
+// so it creates, the inverse of config rm's delete. A path the grammar
+// cannot address is an error, never canonicalised: the caller refuses
+// fail-closed. The command plans with the same function over the same
+// answer, so the preview and the request layer agree.
+func TrashRestoreChecks(path string, restored, recreated []string) ([]Check, error) {
+	set := newCheckSet()
+	all := append(append([]string{path}, restored...), recreated...)
+	for _, p := range all {
+		if p == "" {
+			continue
+		}
+		ch, err := check(policy.Create, policy.KindFile, p, "")
+		if err != nil {
+			return nil, err
+		}
+		set.add(ch)
+	}
+	if len(set.list()) == 0 {
+		return nil, errors.New("the restore plan names no path")
+	}
+	return set.list(), nil
+}
+
 // findPlan returns the latest plan of {oldVal, newVal} checked under the
 // loaded policy's hash; a plan checked under another policy is no plan
 // (D-72, R-7).

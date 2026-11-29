@@ -779,6 +779,12 @@ companion GET /v1/config/file = proven: TestEveryReadRowIsEnforced
 # trash back.
 companion GET /v1/config/tree = proven: TestEveryReadRowIsEnforced
 
+# map: read file:* kind-wide — a trash row names an original path and a
+# trash directory the request cannot name (the superset, as the tree walk's
+# file:* half; D-281). Sent by config trash ls, and by config trash restore
+# after its restore, to see the batch gone.
+companion GET /v1/config/trash = proven: TestEveryReadRowIsEnforced
+
 # map: a dry run (dry_run absent, or anything the companion does not read as
 # false) writes nothing; its plan is its answer — delete file:{path} as
 # requested and as answered, and delete file:{p} for every p in moved[] —
@@ -787,6 +793,15 @@ companion GET /v1/config/tree = proven: TestEveryReadRowIsEnforced
 # invocation, else refused (`fail-closed: config rm without a checked dry
 # run`, D-267). PUT /v1/config/file stays dead (D-264).
 companion DELETE /v1/config/file = proven: TestEveryWriteRequestHasAMapping
+
+# map: the body's dry_run absent or true is a dry run: it writes nothing;
+# its plan is its answer — create file:{path}, create file:{p} for every p in
+# restored[] and every directory in recreated[] — recorded under the policy
+# hash. A confirmed request (dry_run false) is mapped only through a checked
+# dry run of the same trash_id in this invocation, else refused
+# (`fail-closed: config trash restore without a checked dry run`, D-282). A
+# dry_run that is not a JSON boolean, or no trash_id, is unmappable.
+companion POST /v1/config/trash/restore = proven: TestEveryWriteRequestHasAMapping
 
 # map: read file:{path}/block/{id} as the request names it, refused when
 # denied; an alias or [n] is decided by the canonical id the answer carries,
@@ -1081,6 +1096,12 @@ cmd hactl config delete = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
 # run, which the confirmed run sends first (D-267). Under hactl/ the built-in
 # deny refuses it (D-268).
 cmd hactl config rm = proven: TestConfigRmRefusedByItsPlan
+
+# map: create file:{path} + create file:{p} for every path the companion's
+# dry run would restore and every directory it would recreate, read from that
+# dry run, which the confirmed run sends first (D-282). Under hactl/ the
+# built-in deny refuses it, even under an explicit allow (D-268).
+cmd hactl config trash restore = proven: TestConfigTrashRestoreRefusedByItsPlan
 
 # map: edit config_entry:{entry_id}/options.
 cmd hactl config options = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule

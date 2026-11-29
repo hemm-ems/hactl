@@ -241,6 +241,10 @@ type Facts struct {
 	// ConfigRmPlans are the config rm dry runs (DELETE /v1/config/file
 	// without dry_run=false) this invocation received (D-267).
 	ConfigRmPlans []ConfigRmPlan
+	// TrashRestorePlans are the config trash restore dry runs (POST
+	// /v1/config/trash/restore without dry_run false) this invocation
+	// received (D-282).
+	TrashRestorePlans []TrashRestorePlan
 	// Services is Home Assistant's service list (GET /api/services), domain
 	// → service names: which domains a homeassistant.turn_on|turn_off|toggle
 	// fans out to (D-211). Nil = not read: the reach is not narrowed.
@@ -353,6 +357,25 @@ type ConfigRmPlan struct {
 	Answered string
 	// Moved is the answer's moved[]: every file and symlink the move takes.
 	Moved []string
+	// PolicyHash is the content hash of the policy the plan was received
+	// under; a plan from another hash authorises nothing (D-72).
+	PolicyHash string
+}
+
+// TrashRestorePlan is one config trash restore dry run: the trash id it was
+// asked for, the path the batch goes back to, and every path the restore
+// writes (D-282).
+type TrashRestorePlan struct {
+	// TrashID is the request body's trash_id, as sent.
+	TrashID string
+	// Path is the answer's path: the batch's original, config-relative path.
+	Path string
+	// Restored is the answer's restored[]: every file and symlink that comes
+	// back.
+	Restored []string
+	// Recreated is the answer's recreated[]: every missing parent directory
+	// the restore creates again.
+	Recreated []string
 	// PolicyHash is the content hash of the policy the plan was received
 	// under; a plan from another hash authorises nothing (D-72).
 	PolicyHash string

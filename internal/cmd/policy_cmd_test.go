@@ -305,7 +305,7 @@ func TestPolicyShowJSONForTheManualExample(t *testing.T) {
 		{"deny", "entity:lock.*", []string{"read", "write"}, all, json.RawMessage(`null`), 16},
 		{"deny", "entity:device_tracker.*/attr/latitude", []string{"read"}, []string{"read"}, json.RawMessage(`null`), 17},
 		// D-110: `write` on a file is edit, the one write verb that applies there.
-		{"deny", "file:**", []string{"write"}, []string{"edit", "delete"}, json.RawMessage(`null`), 18},
+		{"deny", "file:**", []string{"write"}, []string{"edit", "create", "delete"}, json.RawMessage(`null`), 18},
 		{"allow", "entity:*", []string{"read"}, []string{"read"}, json.RawMessage(`null`), 11},
 		{"allow", "entity:light.*", []string{"control"}, []string{"control"}, json.RawMessage(`{"area":["wohnzimmer"],"label":[]}`), 12},
 		{"allow", "automation:pg_*", []string{"read", "edit", "create"}, []string{"read", "edit", "create"}, json.RawMessage(`null`), 13},

@@ -255,6 +255,56 @@
      ],
      "policy_hash": "sha256:policy-b"
     }
+   ],
+   "trash_restore_plans": [
+    {
+     "trash_id": "20261129T143005Z",
+     "path": "appdaemon",
+     "restored": [
+      "appdaemon/apps/apps.yaml",
+      "appdaemon/apps/heating.py"
+     ],
+     "recreated": [],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "trash_id": "20261129T150210Z",
+     "path": "packages/old/x.yaml",
+     "restored": [
+      "packages/old/x.yaml"
+     ],
+     "recreated": [
+      "packages/old"
+     ],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "trash_id": "20261129T160000Z",
+     "path": "hactl/notes.yaml",
+     "restored": [
+      "hactl/notes.yaml"
+     ],
+     "recreated": [],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "trash_id": "20261129T170000Z",
+     "path": "old",
+     "restored": [
+      "old/a/../b.yaml"
+     ],
+     "recreated": [],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "trash_id": "20261129T180000Z",
+     "path": "esphome/archive",
+     "restored": [
+      "esphome/archive/x.yaml"
+     ],
+     "recreated": [],
+     "policy_hash": "sha256:policy-b"
+    }
    ]
   }
  },
@@ -4774,6 +4824,235 @@
    "facts_ref": "house"
   },
   {
+   "id": "companion-trash-restore-dry-run-no-plan",
+   "why": "D-282: a dry run (dry_run absent: the companion's default) writes nothing; with no plan yet it checks nothing, and its answer becomes the plan",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T090000Z"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/restore",
+    "checks": []
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-dry-run-with-plan",
+   "why": "D-282: a dry run after a plan of the same trash_id maps as the restore would: create on the path and every path of restored[]",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T143005Z",
+     "dry_run": true
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/restore",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "file:appdaemon"
+     },
+     {
+      "verb": "create",
+      "resource": "file:appdaemon/apps/apps.yaml"
+     },
+     {
+      "verb": "create",
+      "resource": "file:appdaemon/apps/heating.py"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-confirmed",
+   "why": "D-282: dry_run false after a dry run of the same trash_id under the same policy: that plan, create file:<p> for the path and every restored path",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T143005Z",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/restore",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "file:appdaemon"
+     },
+     {
+      "verb": "create",
+      "resource": "file:appdaemon/apps/apps.yaml"
+     },
+     {
+      "verb": "create",
+      "resource": "file:appdaemon/apps/heating.py"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-recreated",
+   "why": "D-282: a directory the restore recreates is a path it creates",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T150210Z",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/restore",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "file:packages/old"
+     },
+     {
+      "verb": "create",
+      "resource": "file:packages/old/x.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-hactl-builtin",
+   "why": "D-282, D-268: the plan names file:hactl/notes.yaml; the built-in deny on file:hactl/** refuses it under every profile in effect",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T160000Z",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/restore",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "file:hactl/notes.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-no-plan",
+   "why": "D-282: dry_run false with no dry run of this trash_id in this invocation: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T090000Z",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/restore",
+    "refused": true,
+    "reason_contains": "config trash restore without a checked dry run"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-plan-other-policy",
+   "why": "D-72: a dry run received under another policy authorises nothing",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T180000Z",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/restore",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-unaddressable",
+   "why": "D-282, D-67: a restored path the grammar cannot address is refused, never canonicalised",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T170000Z",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/restore",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-dry-run-not-bool",
+   "why": "D-282: a dry_run that is not a JSON boolean is unmappable (the companion answers it 400)",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "trash_id": "20261129T143005Z",
+     "dry_run": "false"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/restore",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-restore-no-trash-id",
+   "why": "a restore without a trash_id names nothing: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/restore",
+    "json": {
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/restore",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
    "id": "companion-read-config-tree",
    "why": "D-267: the walk names paths below the request it cannot name, so read file:<path> and, kind-wide, every file",
    "request": {
@@ -4789,6 +5068,27 @@
       "verb": "read",
       "resource": "file:.hactl_backups/trash/20261129T143005Z/appdaemon"
      },
+     {
+      "verb": "read",
+      "resource": "file:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-read-config-trash",
+   "why": "D-281: the listing names original paths and trash directories the request cannot name, so read, kind-wide, every file",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/trash"
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "companion GET /v1/config/trash",
+    "checks": [
      {
       "verb": "read",
       "resource": "file:*",

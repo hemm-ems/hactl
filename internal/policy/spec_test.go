@@ -359,9 +359,9 @@ func TestRulesListDenyFirstThenAllowInFileOrder(t *testing.T) {
 	want := []policy.Rule{
 		{Effect: policy.Deny, Pattern: "entity:lock.*", Written: []string{"read", "write"}, Verbs: all, Line: 16},
 		{Effect: policy.Deny, Pattern: "entity:device_tracker.*/attr/latitude", Written: []string{"read"}, Verbs: []policy.Verb{policy.Read}, Line: 17},
-		// D-110, D-267: `write` on a file means edit and delete — the write
-		// verbs that apply there.
-		{Effect: policy.Deny, Pattern: "file:**", Written: []string{"write"}, Verbs: []policy.Verb{policy.Edit, policy.Delete}, Line: 18},
+		// D-110, D-267, D-282: `write` on a file means edit, create and
+		// delete — the write verbs that apply there.
+		{Effect: policy.Deny, Pattern: "file:**", Written: []string{"write"}, Verbs: []policy.Verb{policy.Edit, policy.Create, policy.Delete}, Line: 18},
 		{Effect: policy.Allow, Pattern: "entity:*", Written: []string{"read"}, Verbs: []policy.Verb{policy.Read}, Line: 11},
 		{Effect: policy.Allow, Pattern: "entity:light.*", Written: []string{"control"}, Verbs: []policy.Verb{policy.Control},
 			Where: &policy.Where{Area: []string{"wohnzimmer"}}, Line: 12},

@@ -2873,6 +2873,67 @@
    }
   },
   {
+   "id": "config-trash-open",
+   "why": "D-281: the listing is passed through whole where every file is readable",
+   "row": "companion GET /v1/config/trash",
+   "policy": "open",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/trash"
+   },
+   "answer": {
+    "batches": [
+     {
+      "trash_id": "20261129T143005Z",
+      "trash": ".hactl_backups/trash/20261129T143005Z",
+      "moved_at": "2026-11-29T14:30:05+00:00",
+      "path": "appdaemon",
+      "kind": "dir",
+      "files": 2,
+      "bytes": 120,
+      "loaded": false,
+      "validated": false,
+      "occupied": false
+     }
+    ]
+   },
+   "expect": {
+    "answer": {
+     "batches": [
+      {
+       "trash_id": "20261129T143005Z",
+       "trash": ".hactl_backups/trash/20261129T143005Z",
+       "moved_at": "2026-11-29T14:30:05+00:00",
+       "path": "appdaemon",
+       "kind": "dir",
+       "files": 2,
+       "bytes": 120,
+       "loaded": false,
+       "validated": false,
+       "occupied": false
+      }
+     ]
+    },
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "config-trash-any-file-read-denied",
+   "why": "D-281: a row can name any file, so a read deny on any file refuses the listing before it is sent (the kind-wide superset)",
+   "row": "companion GET /v1/config/trash",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/trash"
+   },
+   "expect": {
+    "refused": "deny \"file:secrets.yaml\" [read]"
+   }
+  },
+  {
    "id": "wireguard",
    "why": "wireguard status is read system:wireguard",
    "row": "companion GET /v1/wireguard/status",
