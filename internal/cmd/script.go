@@ -136,14 +136,25 @@ func init() {
 // runScriptCat prints a script's remote YAML config verbatim (pipe-friendly,
 // round-trippable with `script diff -f`). The companion returns the definition
 // as YAML text in resp.Content.
-func runScriptCat(ctx context.Context, w io.Writer, scriptID string) error {
+func runScriptCat(ctx context.Context, w io.Writer, scriptRef string) error {
 	markStructuredOutput()
+	cfg, err := config.Load(flagDir)
+	if err != nil {
+		return err
+	}
 	cc, err := connectCompanion(ctx)
 	if err != nil {
 		return err
 	}
-	resp, err := cc.GetScriptDef(ctx, scriptID)
+	target, err := resolveScriptRef(ctx, cfg, "cat", scriptRef)
 	if err != nil {
+		return err
+	}
+	resp, err := cc.GetScriptDef(ctx, target.Key)
+	if err != nil {
+		if isNotFound(err) {
+			return target.notFound(err)
+		}
 		return fmt.Errorf("fetching script: %w", err)
 	}
 	_, _ = fmt.Fprint(w, resp.Content)
@@ -175,9 +186,9 @@ type scriptRow struct {
 	name    string
 	lastErr string
 	area    string
-	labels        string
-	runs          int
-	errors        int
+	labels  string
+	runs    int
+	errors  int
 }
 
 func runScriptLs(cmd *cobra.Command, w io.Writer) error {
@@ -300,7 +311,7 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 	})
 }
 
-func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
+func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 	cfg, err := config.Load(flagDir)
 	if err != nil {
 		return err
@@ -308,13 +319,17 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
 
 	client := haapi.New(cfg.URL, cfg.Token)
 
-	entityID := scriptID
-	if !strings.HasPrefix(entityID, "script.") {
-		entityID = "script." + scriptID
+	target, err := resolveScriptRef(ctx, cfg, "show", scriptRef)
+	if err != nil {
+		return err
 	}
+	entityID := target.EntityID
 
 	stateData, err := client.GetState(ctx, entityID)
 	if err != nil {
+		if isNotFound(err) {
+			return target.notFound(err)
+		}
 		return fmt.Errorf("fetching script state: %w", err)
 	}
 	var ent scriptEntity
@@ -325,8 +340,13 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
 		return err
 	}
 
+	// H-9 for scripts (D-295): HA files a script's traces under
+	// script.<config key>, not under its entity_id — the two differ once the
+	// entity_id is renamed in the UI, and the trace lookup by entity_id then
+	// answered "traces: none" for a script that had run.
+	traceKey := "script." + target.Key
 	if flagJSON {
-		return renderScriptShowJSON(ctx, w, cfg, ent)
+		return renderScriptShowJSON(ctx, w, cfg, ent, traceKey)
 	}
 
 	_, _ = fmt.Fprintf(w, "%s  state=%s  mode=%s  last_triggered=%s\n",
@@ -341,7 +361,7 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
 		return nil
 	}
 
-	scriptTraces := traces[entityID]
+	scriptTraces := traces[traceKey]
 	if len(scriptTraces) == 0 {
 		_, _ = fmt.Fprintln(w, "traces: none")
 		return nil
@@ -405,7 +425,7 @@ type scriptShowTrace struct {
 // renderScriptShowJSON writes the --json form of `script show`. Nothing
 // precedes it on stdout — no human header line, so the whole of stdout
 // parses strictly as JSON.
-func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, ent scriptEntity) error {
+func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, ent scriptEntity, traceKey string) error {
 	result := scriptShowResult{
 		ID:            strings.TrimPrefix(ent.EntityID, "script."),
 		EntityID:      ent.EntityID,
@@ -419,8 +439,8 @@ func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, 
 	switch {
 	case wsErr != nil:
 		result.TracesError = wsErr.Error()
-	case len(traces[ent.EntityID]) > 0:
-		scriptTraces := traces[ent.EntityID]
+	case len(traces[traceKey]) > 0:
+		scriptTraces := traces[traceKey]
 		idsPath := filepath.Join(cfg.Dir, "cache", "ids.json")
 		reg := ids.NewRegistry(idsPath)
 		if loadErr := reg.Load(); loadErr != nil {
@@ -569,12 +589,20 @@ type scriptConfigCandidate struct {
 	Content string
 }
 
-func runScriptDiff(ctx context.Context, w io.Writer, scriptID string) error {
+func runScriptDiff(ctx context.Context, w io.Writer, scriptRef string) error {
 	if flagScriptFile == "" {
 		return errors.New("--file / -f is required for diff")
 	}
 
-	candidate, err := loadScriptCandidate(flagScriptFile, scriptID)
+	cfg, err := config.Load(flagDir)
+	if err != nil {
+		return err
+	}
+	target, err := resolveScriptRef(ctx, cfg, "diff", scriptRef)
+	if err != nil {
+		return err
+	}
+	candidate, err := loadScriptCandidate(flagScriptFile, target.Key)
 	if err != nil {
 		return err
 	}
@@ -585,6 +613,9 @@ func runScriptDiff(ctx context.Context, w io.Writer, scriptID string) error {
 	}
 	remote, err := cc.GetScriptDef(ctx, candidate.ID)
 	if err != nil {
+		if isNotFound(err) {
+			return target.notFound(err)
+		}
 		return fmt.Errorf("fetching remote script: %w", err)
 	}
 	remoteCandidate, err := normalizeScriptYAML([]byte(remote.Content), candidate.ID)
@@ -605,7 +636,7 @@ func runScriptDiff(ctx context.Context, w io.Writer, scriptID string) error {
 	return nil
 }
 
-func runScriptApply(ctx context.Context, w io.Writer, scriptID string) error {
+func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 	if flagScriptFile == "" {
 		return errors.New("--file / -f is required for apply")
 	}
@@ -615,7 +646,13 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptID string) error {
 		return err
 	}
 
-	candidate, err := loadScriptCandidate(flagScriptFile, scriptID)
+	// Resolved first: the candidate file is checked against the config key,
+	// which is what the companion writes under and the preview prints (D-298).
+	target, err := resolveScriptRef(ctx, cfg, "apply", scriptRef)
+	if err != nil {
+		return err
+	}
+	candidate, err := loadScriptCandidate(flagScriptFile, target.Key)
 	if err != nil {
 		return err
 	}
@@ -626,6 +663,9 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptID string) error {
 	}
 	remote, err := cc.GetScriptDef(ctx, candidate.ID)
 	if err != nil {
+		if isNotFound(err) {
+			return target.notFound(err)
+		}
 		return fmt.Errorf("fetching remote script: %w", err)
 	}
 	remoteCandidate, err := normalizeScriptYAML([]byte(remote.Content), candidate.ID)
@@ -723,7 +763,9 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptID string) error {
 	if reloaded {
 		res = res.text("reload:  ok")
 	}
-	entityID := "script." + candidate.ID
+	// The resolved entity_id: after a rename in the UI, script.<key> is not
+	// the script's entity and its state echo answered 404 (D-295).
+	entityID := target.EntityID
 	if stateData, stateErr := client.GetState(ctx, entityID); stateErr == nil {
 		var ent scriptEntity
 		if jsonErr := json.Unmarshal(stateData, &ent); jsonErr == nil {
@@ -863,12 +905,7 @@ func backupScriptConfig(dir, scriptID, content string) (string, error) {
 		func(stamp string) string { return fmt.Sprintf("%s_script_%s.yaml", stamp, safeID) })
 }
 
-func runScriptRun(ctx context.Context, w io.Writer, scriptID string) error {
-	entityID := scriptID
-	if !strings.HasPrefix(entityID, "script.") {
-		entityID = "script." + scriptID
-	}
-
+func runScriptRun(ctx context.Context, w io.Writer, scriptRef string) error {
 	cfg, err := config.Load(flagDir)
 	if err != nil {
 		return err
@@ -876,10 +913,19 @@ func runScriptRun(ctx context.Context, w io.Writer, scriptID string) error {
 
 	client := haapi.New(cfg.URL, cfg.Token)
 
+	target, err := resolveScriptRef(ctx, cfg, "run", scriptRef)
+	if err != nil {
+		return err
+	}
+	entityID := target.EntityID
+
 	// Verify the script entity exists before calling the service (also in
 	// dry-run, so the preview is truthful about what would run).
 	if _, stateErr := client.GetState(ctx, entityID); stateErr != nil {
-		return fmt.Errorf("script not found: %s", entityID)
+		if isNotFound(stateErr) {
+			return target.notFound(stateErr)
+		}
+		return fmt.Errorf("fetching script state %s: %w", entityID, stateErr)
 	}
 
 	// The policy plan (H-29's command layer): the script.turn_on call this
@@ -894,6 +940,7 @@ func runScriptRun(ctx context.Context, w io.Writer, scriptID string) error {
 
 	if !flagScriptConfirm {
 		return dryRun("execute "+entityID).
+			with("script", target.Key).
 			with("entity_id", entityID).
 			with("via", "script.turn_on").
 			withPolicy(note).
@@ -910,6 +957,7 @@ func runScriptRun(ctx context.Context, w io.Writer, scriptID string) error {
 	// reached anything: a step aimed at a missing entity succeeds silently, and
 	// only HA's log says so (D-131). Exit 0 either way — the script did run.
 	res := done("execute "+entityID).
+		with("script", target.Key).
 		with("entity_id", entityID).
 		with("via", "script.turn_on").
 		text("executed %s", entityID)
@@ -994,7 +1042,7 @@ func runScriptCreate(ctx context.Context, w io.Writer) error {
 	return res.render(w)
 }
 
-func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
+func runScriptDelete(ctx context.Context, w io.Writer, scriptRef string) error {
 	cfg, err := config.Load(flagDir)
 	if err != nil {
 		return err
@@ -1007,16 +1055,22 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
 
 	// Resolve before planning, so the dry run fails exactly where the
 	// confirmed run would rather than describing a delete that cannot happen.
+	target, err := resolveScriptRef(ctx, cfg, "delete", scriptRef)
+	if err != nil {
+		return err
+	}
+	scriptID := target.Key
 	remote, err := cc.GetScriptDef(ctx, scriptID)
 	if err != nil {
 		// A restored ghost has no config for the companion to find, and its
 		// registry entry is ent delete's (D-246).
 		if isNotFound(err) {
-			if entityID := restoredScriptGhost(ctx, cfg, scriptID); entityID != "" {
+			if entityID := restoredScriptGhost(ctx, cfg, target.EntityID); entityID != "" {
 				return ghostRefusal("script", entityID)
 			}
+			return target.notFound(err)
 		}
-		return fmt.Errorf("script %q not found (use 'script ls' to see available scripts): %w", scriptID, err)
+		return fmt.Errorf("fetching script %q: %w", scriptID, err)
 	}
 
 	// Resolve while the entity is still real; afterwards a registry entry is
@@ -1025,7 +1079,12 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
 	// without one it stays the confirmed run's read (D-58).
 	orphan := ""
 	if flagScriptConfirm || policyInEffect() {
-		orphan = registeredEntityID(ctx, cfg, "script."+normalizeScriptID(scriptID))
+		switch {
+		case target.registered:
+			orphan = target.EntityID
+		case !target.registryRead:
+			orphan = registeredEntityID(ctx, cfg, target.EntityID)
+		}
 	}
 	note, err := checkWritePlan(w, !flagScriptConfirm, deletePlan("delete script", policy.KindScript, scriptID, orphan))
 	if err != nil {
@@ -1035,6 +1094,7 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
 	if !flagScriptConfirm {
 		return dryRun("delete script").
 			with("id", remote.ID).
+			withIf(target.matched, "entity_id", target.EntityID).
 			with("bytes", len(remote.Content)).
 			withPolicy(note).
 			render(w)
@@ -1052,11 +1112,11 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptID string) error {
 		render(w)
 }
 
-// restoredScriptGhost returns script.<id> when Home Assistant reports it as a
+// restoredScriptGhost returns entityID when Home Assistant reports it as a
 // restored ghost, and "" otherwise — also when the states cannot be read, in
-// which case the caller's own not-found error stands.
-func restoredScriptGhost(ctx context.Context, cfg *config.Config, scriptID string) string {
-	entityID := "script." + normalizeScriptID(scriptID)
+// which case the caller's own not-found error stands. entityID is the
+// resolved one: after a rename in the UI it is not script.<key>.
+func restoredScriptGhost(ctx context.Context, cfg *config.Config, entityID string) string {
 	states, err := fetchDomainStates(ctx, haapi.New(cfg.URL, cfg.Token), entityID)
 	if err != nil {
 		return ""

@@ -1,0 +1,15 @@
+# tplref — a template reference reaches resolveTemplateRef, so every command
+# accepts every identifier form the family prints: the unique_id as the file
+# holds it, the registry's unique_id and the entity_id (docs/decisions.md
+# D-296, D-298).
+#
+# A VIOLATION surface, autoref's sibling: internal/surfaceaudit.TemplateRefSurface
+# lists the run-entrypoints whose template target never passes through the
+# shared resolver. Its two derivations are the naming convention (a target
+# parameter named tpl…) and the manual's "**Template identifiers:**" sentence.
+# Empty is the goal, and it is empty. Guarded against silently matching nothing
+# by TestTemplateRefExtractorFlagsAnUnresolvedTarget.
+#
+# It was not empty (#220): `tpl delete <entity_id>` sent the entity_id to the
+# companion as a unique_id and reported its 404 as "not found".
+#ceiling 0

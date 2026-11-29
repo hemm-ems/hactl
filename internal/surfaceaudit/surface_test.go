@@ -270,6 +270,25 @@ func TestAutomationRefSurfaceIsClosed(t *testing.T) {
 	runGate(t, s, err)
 }
 
+// TestScriptRefSurfaceIsClosed — every command entrypoint that takes a script
+// reference hands it to resolveScriptRef (D-295, D-298). `script cat` and
+// `script delete` took only the bare config key, `script show` and `script
+// run` only script.<key>, so the entity_id a UI rename leaves and the form
+// `ref scan` prints each failed somewhere (#227).
+func TestScriptRefSurfaceIsClosed(t *testing.T) {
+	s, err := surfaceaudit.ScriptRefSurface(repoRoot(t))
+	runGate(t, s, err)
+}
+
+// TestTemplateRefSurfaceIsClosed — every command entrypoint that takes a
+// template reference hands it to resolveTemplateRef (D-296, D-298): `tpl
+// delete <entity_id>` used to 404 on the companion as an unknown unique_id
+// (#220).
+func TestTemplateRefSurfaceIsClosed(t *testing.T) {
+	s, err := surfaceaudit.TemplateRefSurface(repoRoot(t))
+	runGate(t, s, err)
+}
+
 // TestResultSurfaceIsClosed — every --confirm-gated command declares whether
 // its confirmed OUTCOME is machine-readable.
 //

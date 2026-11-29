@@ -327,6 +327,111 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
 	}
 }
 
+// TestScriptRefExtractorFlagsAnUnresolvedTarget and its template sibling guard
+// the scriptref and tplref violation surfaces as the automation one is
+// guarded: each is legitimately empty, so only a known-bad fixture can tell a
+// healthy gate from an extractor that stopped matching. Each fixture has one
+// entrypoint per derivation that resolves (directly, through a helper hop), one
+// that does not, one promised only by the manual's wrapped span, and one of
+// another family that must not be swept in.
+func TestScriptRefExtractorFlagsAnUnresolvedTarget(t *testing.T) {
+	src := `package cmd
+
+func resolveScriptRef(ctx context.Context, ref string) (int, error) { return 0, nil }
+
+func scriptKeyFor(ctx context.Context, ref string) string {
+	_, _ = resolveScriptRef(ctx, ref)
+	return ref
+}
+
+func runScriptDirect(ctx context.Context, w io.Writer, scriptID string) error {
+	_, _ = resolveScriptRef(ctx, scriptID)
+	return nil
+}
+
+func runScriptViaHelper(ctx context.Context, w io.Writer, scriptRef string) error {
+	_ = scriptKeyFor(ctx, scriptRef)
+	return nil
+}
+
+func runScriptBare(ctx context.Context, w io.Writer, scriptID string) error {
+	return getDef(scriptID)
+}
+
+func runScriptRun(ctx context.Context, w io.Writer, id string) error {
+	return getDef(id) // promised by the manual only
+}
+
+func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
+	return nil // not a script reference; must not be swept in
+}
+`
+	claim := "**Script identifiers:** every command that takes a script — `script\nrun|show` — accepts any of its names.\n"
+	assertRefExtractor(t, surfaceaudit.ScriptRefSurface, src, claim, ":runScriptBare", ":runScriptRun")
+}
+
+func TestTemplateRefExtractorFlagsAnUnresolvedTarget(t *testing.T) {
+	src := `package cmd
+
+func resolveTemplateRef(ctx context.Context, ref string) (int, error) { return 0, nil }
+
+func runTplCat(ctx context.Context, w io.Writer, tplRef string) error {
+	_, _ = resolveTemplateRef(ctx, tplRef)
+	return nil
+}
+
+func runTplBare(ctx context.Context, w io.Writer, tplRef string) error {
+	return getTemplate(tplRef)
+}
+
+func runTplDelete(ctx context.Context, w io.Writer, uniqueID string) error {
+	return getTemplate(uniqueID) // promised by the manual only
+}
+
+func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
+	return nil // not a template reference; must not be swept in
+}
+`
+	claim := "**Template identifiers:** every command that takes a template — `tpl\ncat|delete` — accepts any of its names.\n"
+	assertRefExtractor(t, surfaceaudit.TemplateRefSurface, src, claim, ":runTplBare", ":runTplDelete")
+}
+
+// assertRefExtractor writes src and the manual claim into a fixture tree and
+// requires exactly the want sites (key suffixes) flagged.
+func assertRefExtractor(t *testing.T, derive func(string) (surfaceaudit.Surface, error), src, claim string, want ...string) {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "cmd")
+	docs := filepath.Join(root, "docs")
+	for _, d := range []string{dir, docs} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "thing.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "manual.md"), []byte(claim), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := derive(root)
+	if err != nil {
+		t.Fatalf("deriving: %v", err)
+	}
+	keys := make([]string, 0, len(s.Sites))
+	for _, site := range s.Sites {
+		keys = append(keys, site.Key)
+	}
+	if len(keys) != len(want) {
+		t.Fatalf("want exactly %v flagged, got %v", want, keys)
+	}
+	for i, suffix := range want {
+		if !strings.HasSuffix(keys[i], suffix) {
+			t.Errorf("site %d: want …%s, got %s (all: %v)", i, suffix, keys[i], keys)
+		}
+	}
+}
+
 // TestPreviewExtractorFlagsAHandRolledPlan guards the one violation surface,
 // which is legitimately empty and therefore cannot be guarded by a non-empty
 // check.

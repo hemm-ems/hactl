@@ -57,28 +57,3 @@ func registeredEntityID(ctx context.Context, cfg *config.Config, entityID string
 	}
 	return ""
 }
-
-// templateEntityIDs returns the entity_ids HA registered for a template
-// unique_id. A template entry is addressed by unique_id, not entity_id, and
-// HA derives the entity_id from the entry's `name`, so the only reliable map
-// from one to the other is the registry itself (platform "template").
-func templateEntityIDs(ctx context.Context, cfg *config.Config, uniqueID string) []string {
-	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
-	if err := ws.Connect(ctx); err != nil {
-		slog.Debug("could not read entity registry", "error", err)
-		return nil
-	}
-	defer func() { _ = ws.Close() }()
-	entries, err := ws.EntityRegistryList(ctx)
-	if err != nil {
-		slog.Debug("could not list entity registry", "error", err)
-		return nil
-	}
-	var out []string
-	for _, e := range entries {
-		if e.Platform == "template" && e.UniqueID == uniqueID {
-			out = append(out, e.EntityID)
-		}
-	}
-	return out
-}

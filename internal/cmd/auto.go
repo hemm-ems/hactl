@@ -380,26 +380,24 @@ func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
 	// Resolve the entity. `auto cat`/`diff`/`apply` all key on the config id,
 	// but HA derives entity_id from the alias — so a caller working from
 	// those commands' output may only have the config id, not the entity_id
-	// `show` used to require (#70). Try every interchangeable form first;
-	// fall back to the old bare-prefix guess so a genuinely unknown
-	// reference still 404s usefully instead of silently swallowing the typo.
+	// `show` used to require (#70). Every interchangeable form is tried.
 	//
-	// The fallback is for "the instance answered and holds no such automation"
-	// ONLY. A states fetch that failed ends the command here (H-7): guessing
-	// "automation." + id after an unreadable /api/states produces a 404 that
-	// reads as a caller typo about an instance hactl never read.
-	entityID := autoID
-	var resolvedAuto automationEntity
+	// A states fetch that failed ends the command here (H-7): a not-found
+	// after an unreadable /api/states would read as a caller typo about an
+	// instance hactl never read.
 	a, ok, resolveErr := resolveAutomation(ctx, client, autoID)
 	if resolveErr != nil {
 		return resolveErr
 	}
-	if ok {
-		resolvedAuto = a
-		entityID = a.EntityID
-	} else if !strings.HasPrefix(entityID, "automation.") {
-		entityID = "automation." + autoID
+	if !ok {
+		// A miss is the answer, not a reason to guess: "automation." + the
+		// reference used to be fetched instead, so an alias came back as a 404
+		// on the malformed `automation.IDF Auto Other` and read as HA's own
+		// verdict (#208, D-297).
+		return automationNotFound(ctx, client, autoID, nil)
 	}
+	resolvedAuto := a
+	entityID := a.EntityID
 
 	stateData, err := client.GetState(ctx, entityID)
 	if err != nil {
@@ -447,12 +445,7 @@ func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
 		return nil
 	}
 
-	// H-9: traces are keyed by config id, not entity_id. When the reference did
-	// not resolve to a live automation we have no config id to use, so fall
-	// back to the entity address rather than guessing.
-	if resolvedAuto.EntityID == "" {
-		resolvedAuto = automationEntity{EntityID: entityID}
-	}
+	// H-9: traces are keyed by config id, not entity_id.
 	autoTraces := traces[automationTraceKey(resolvedAuto)]
 
 	if len(autoTraces) == 0 {
@@ -1332,15 +1325,98 @@ func resolveAutomation(ctx context.Context, client *haapi.Client, ref string) (a
 	if err != nil {
 		return automationEntity{}, false, err
 	}
-	for _, a := range autos {
-		if a.EntityID == ref ||
-			a.Attributes.ID == ref ||
-			a.Attributes.FriendlyName == ref ||
-			strings.TrimPrefix(a.EntityID, "automation.") == ref {
-			return a, true, nil
+	res := objectResolution{kind: automationRefKind, ref: ref, cands: automationCandidates(autos)}
+	switch m := matchObjectRef(res.cands, ref); len(m) {
+	case 1:
+		return automationByEntityID(autos, m[0]), true, nil
+	case 0:
+	default:
+		// Two automations answer to this reference (one's alias is the
+		// other's object id, say). The first in state order used to win, so
+		// `auto delete` could plan the deletion of the one nobody meant
+		// (D-298).
+		return automationEntity{}, false, res.ambiguous(m)
+	}
+
+	// The config alias after a rename in the UI (D-297, #208): the state shows
+	// only the new name, but the registry keeps the alias as the entity's
+	// original_name. Read only on a miss, so a hit costs what it always did.
+	// An unreadable registry leaves the miss a miss; the callers that report
+	// one say so through automationNotFound.
+	var row *haapi.EntityRegistryEntry
+	if rows, regErr := readRegistry(ctx, client.WSClient()); regErr == nil {
+		res.cands = automationRegistryCandidates(rows)
+		switch m := matchObjectRef(res.cands, ref); len(m) {
+		case 0:
+		case 1:
+			return automationByEntityID(autos, m[0]), true, nil
+		default:
+			return automationEntity{}, false, res.ambiguous(m)
+		}
+		if r, ok := findEntityRegistryEntry(rows, ref); ok {
+			row = &r
 		}
 	}
-	return automationEntity{}, false, nil
+	return automationEntity{}, false, foreignRefError(automationRefKind, "automation", "show", ref, row)
+}
+
+// automationCandidates is one objectRef per automation state: the config id,
+// the entity_id, its object id and the name (friendly_name).
+func automationCandidates(autos []automationEntity) []objectRef {
+	out := make([]objectRef, 0, len(autos))
+	for _, a := range autos {
+		out = append(out, objectRef{
+			Key:       a.Attributes.ID,
+			EntityIDs: []string{a.EntityID},
+			Names:     nonEmpty(strings.TrimPrefix(a.EntityID, "automation."), a.Attributes.FriendlyName),
+		})
+	}
+	return out
+}
+
+// automationRegistryCandidates is one objectRef per automation registry row,
+// carrying the names a state does not show: the original_name (the config
+// alias, also after a rename in the UI) and the registry name.
+func automationRegistryCandidates(rows []haapi.EntityRegistryEntry) []objectRef {
+	var out []objectRef
+	for _, r := range rows {
+		if r.Platform != "automation" {
+			continue
+		}
+		out = append(out, objectRef{Key: r.UniqueID, EntityIDs: []string{r.EntityID}, Names: nonEmpty(r.OrigName, r.Name)})
+	}
+	return out
+}
+
+// automationByEntityID returns the state of the automation m names, or one
+// built from the registry row when HA holds no state for it.
+func automationByEntityID(autos []automationEntity, m objectRef) automationEntity {
+	for _, a := range autos {
+		if a.EntityID == m.EntityIDs[0] {
+			return a
+		}
+	}
+	return automationEntity{EntityID: m.EntityIDs[0], Attributes: automationAttributes{ID: m.Key}}
+}
+
+// automationNotFound is the not-found for a reference resolveAutomation did
+// not match (D-297, D-298): what was compared, the close spellings, and the
+// registry when it could not be read. It re-reads both sources — a miss is the
+// rare path, and the resolver's three-valued answer stays what every caller
+// already handles.
+func automationNotFound(ctx context.Context, client *haapi.Client, ref string, cause error) error {
+	res := objectResolution{kind: automationRefKind, ref: ref}
+	if autos, err := fetchAutomations(ctx, client); err != nil {
+		res.unread = append(res.unread, "the automation states ("+err.Error()+")")
+	} else {
+		res.cands = automationCandidates(autos)
+	}
+	if rows, err := readRegistry(ctx, client.WSClient()); err != nil {
+		res.unread = append(res.unread, "the entity registry, which holds the config alias after a rename ("+err.Error()+")")
+	} else {
+		res.cands = append(res.cands, automationRegistryCandidates(rows)...)
+	}
+	return res.notFound(cause)
 }
 
 // resolveAutomationConfigID turns any identifier hactl prints for an automation
@@ -1448,7 +1524,10 @@ func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
 		return ghostRefusal("automation", liveEntityID)
 	}
 	if defErr != nil && !hadLiveEntity {
-		return fmt.Errorf("automation %q not found (use 'auto ls' to see available automations): %w", autoID, defErr)
+		if isNotFound(defErr) {
+			return automationNotFound(ctx, restClient, autoID, defErr)
+		}
+		return fmt.Errorf("fetching automation %q: %w", autoID, defErr)
 	}
 
 	// The plan: delete on the config id + the registry cleanup that follows

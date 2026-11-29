@@ -207,7 +207,8 @@ func latestAutomationRun(ctx context.Context, cfg *config.Config, ws *haapi.WSCl
 	}
 	if !ok {
 		return "", "", "", fmt.Errorf(
-			"%q is neither a trace address (trc:<hash>, domain.item_id/run_id) nor an automation on this instance — `auto ls` lists the automations, `auto show <id>` their recent runs", ref)
+			"%q is neither a trace address (trc:<hash>, domain.item_id/run_id) nor an automation on this instance — `auto show <id>` lists an automation's recent runs: %w",
+			ref, automationNotFound(ctx, client, ref, nil))
 	}
 
 	traces, err := ws.TraceList(ctx, "automation")

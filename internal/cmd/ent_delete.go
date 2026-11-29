@@ -257,14 +257,18 @@ func entDeleteVerdict(entityID string, world *entDeleteWorld) string {
 // entDeleteOwnerHint names the delete that owns a live entity.
 func entDeleteOwnerHint(reg haapi.EntityRegistryEntry) string {
 	domain := haapi.EntityIDDomain(reg.EntityID)
-	object := strings.TrimPrefix(reg.EntityID, domain+".")
 	switch {
 	case domain == "automation" && reg.ConfigEntryID == "":
 		return "delete the automation with 'hactl auto delete " + reg.EntityID + "'"
 	case domain == "script" && reg.ConfigEntryID == "":
-		return "delete the script with 'hactl script delete " + object + "'"
+		// The entity_id, which `script delete` resolves to the config key
+		// also after a rename in the UI (D-295); the object id was the key
+		// only until then.
+		return "delete the script with 'hactl script delete " + reg.EntityID + "'"
 	case reg.Platform == "template" && reg.ConfigEntryID == "":
-		return "delete the template entity with 'hactl tpl delete " + reg.UniqueID + "'"
+		// The entity_id, which `tpl delete` resolves (D-296); the registry
+		// unique_id is not the file's for an entity of a block with one.
+		return "delete the template entity with 'hactl tpl delete " + reg.EntityID + "'"
 	case reg.Platform == domain && slices.Contains(helperDomains, domain):
 		return "delete the helper with 'hactl helper delete " + reg.EntityID + "'"
 	case reg.ConfigEntryID != "":

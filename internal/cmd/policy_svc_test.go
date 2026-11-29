@@ -559,12 +559,21 @@ func TestScriptApplyPlanChecksTheReload(t *testing.T) {
 // requests it sent then — no reach question, no live-set or registry read —
 // and no audit log appears. The pinned outputs and request lists were taken
 // from the commands as they were before this family was wired (60a8501).
+//
+// Amended by hand (2026-11-29): the `script` commands resolve their reference
+// through the states and the entity registry with or without a policy
+// (D-295, D-298), so `script run` and `script apply` send `GET /api/states`
+// and read the registry once — the resolver's read, counted in regReads, which
+// the policy layer may not add to — and the `script run` preview names the
+// resolved config key.
 func TestServiceFamilyNoProfileIsByteIdentical(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string // "<file>" is replaced by the script file
 		out  string
 		reqs []string
+		// regReads is the command's own registry reads (the resolver's).
+		regReads int
 	}{
 		{
 			name: "svc call",
@@ -574,22 +583,24 @@ func TestServiceFamilyNoProfileIsByteIdentical(t *testing.T) {
 			reqs: []string{"GET /api/services"},
 		},
 		{
-			name: "script run",
-			args: []string{"script", "run", "morning_renamed"},
-			out:  "dry-run: would execute script.morning_renamed\n  entity_id: script.morning_renamed\n  via:       script.turn_on\nuse --confirm to run it\n",
-			reqs: []string{"GET /api/states/script.morning_renamed"},
+			name:     "script run",
+			args:     []string{"script", "run", "morning_renamed"},
+			out:      "dry-run: would execute script.morning_renamed\n  script:    morning\n  entity_id: script.morning_renamed\n  via:       script.turn_on\nuse --confirm to run it\n",
+			reqs:     []string{"GET /api/states", "GET /api/states/script.morning_renamed"},
+			regReads: 1,
 		},
 		{
 			name: "script apply",
 			args: []string{"script", "apply", "morning", "-f", "<file>"},
 			out: "diff:\n-alias: Old\n+alias: New\n sequence: []\ndry-run: would apply script\n  script:     morning\n" +
 				"  validation: ok (HA validate_config)\nuse --confirm to apply\n",
-			reqs: []string{"GET /v1/config/script", "PUT /v1/config/script"},
+			reqs:     []string{"GET /api/states", "GET /v1/config/script", "PUT /v1/config/script"},
+			regReads: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, body := range []string{"", policyImplicitAllow} {
-				checkNoProfilePreview(t, body, tc.args, tc.out, tc.reqs)
+				checkNoProfilePreview(t, body, tc.args, tc.out, tc.reqs, tc.regReads)
 			}
 		})
 	}
@@ -635,7 +646,7 @@ func init() {
 // checkNoProfilePreview runs one preview of TestServiceFamilyNoProfileIsByteIdentical
 // under policy body ("" = no file) and holds it to the pinned output and
 // requests.
-func checkNoProfilePreview(t *testing.T, body string, template []string, wantOut string, wantReqs []string) {
+func checkNoProfilePreview(t *testing.T, body string, template []string, wantOut string, wantReqs []string, wantRegReads int) {
 	t.Helper()
 	rig := startSvcRig(t, reachOf("light.a"))
 	file := filepath.Join(rig.dir, "morning.yaml")
@@ -659,8 +670,8 @@ func checkNoProfilePreview(t *testing.T, body string, template []string, wantOut
 	if got := rig.requests(); !slices.Equal(got, wantReqs) {
 		t.Errorf("policy %q: requests %q, want %q", body, got, wantReqs)
 	}
-	if n, m := rig.commandCount("extract_from_target"), rig.commandCount("config/entity_registry/list"); n != 0 || m != 0 {
-		t.Errorf("policy %q: asked the reach %d times and read the entity registry %d times", body, n, m)
+	if n, m := rig.commandCount("extract_from_target"), rig.commandCount("config/entity_registry/list"); n != 0 || m != wantRegReads {
+		t.Errorf("policy %q: asked the reach %d times and read the entity registry %d times (the command's own: %d)", body, n, m, wantRegReads)
 	}
 	if _, err := os.Stat(filepath.Join(rig.dir, "cache", enforce.AuditFileName)); err == nil {
 		t.Errorf("policy %q: an audit log was written", body)

@@ -1,0 +1,9 @@
+- sensor:
+    - name: "IDF Tpl Plain"
+      unique_id: "idf_tpl_plain"
+      state: "{{ 1 }}"
+- unique_id: "idf_block"
+  sensor:
+    - name: "IDF Tpl Inner"
+      unique_id: "idf_tpl_inner"
+      state: "{{ 2 }}"
