@@ -269,6 +269,89 @@ func mapRefReplace(c *call) (mapping, error) {
 	return mapping{checks: checks}, err
 }
 
+// mapConfigRm maps DELETE /v1/config/file, config rm's move into the trash
+// (D-267). Only the companion knows what a path holds, so the request is
+// mapped like ref/replace (D-77): a dry run writes nothing and its answer is
+// the plan, and a confirmed move is mapped only through the plan of a dry run
+// of the same ?path in this invocation, under the same policy.
+func mapConfigRm(c *call) (mapping, error) {
+	path, err := c.requiredQuery("path")
+	if err != nil {
+		return mapping{}, err
+	}
+	dry := true
+	switch vs := c.query["dry_run"]; len(vs) {
+	case 0:
+	case 1:
+		dry = !falseParam(vs[0])
+	default:
+		return mapping{}, fmt.Errorf("query parameter %q is given %d times", "dry_run", len(vs))
+	}
+	plan := findConfigRmPlan(c.fact().ConfigRmPlans, c.fact().PolicyHash, path)
+	if dry {
+		m := mapping{fromResponse: true}
+		if plan != nil {
+			checks, cerr := ConfigRmChecks(path, plan.Answered, plan.Moved)
+			if cerr != nil {
+				return mapping{}, cerr
+			}
+			m.checks = checks
+		}
+		return m, nil
+	}
+	if plan == nil {
+		return mapping{}, refuse("config rm without a checked dry run",
+			"no dry run of path %q was received in this invocation", path)
+	}
+	checks, err := ConfigRmChecks(path, plan.Answered, plan.Moved)
+	return mapping{checks: checks}, err
+}
+
+// falseParam is the companion's reading of a boolean query value as false
+// (`parse_bool_param`): 0, false, no or off, whatever the case and the
+// surrounding space. Anything else, unknown values included, keeps the
+// default, which for dry_run is a dry run.
+func falseParam(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "0", "false", "no", "off":
+		return true
+	}
+	return false
+}
+
+// findConfigRmPlan returns the latest config rm dry run of path received
+// under policyHash.
+func findConfigRmPlan(plans []ConfigRmPlan, policyHash, path string) *ConfigRmPlan {
+	for i := len(plans) - 1; i >= 0; i-- {
+		if plans[i].Path == path && plans[i].PolicyHash == policyHash {
+			return &plans[i]
+		}
+	}
+	return nil
+}
+
+// ConfigRmChecks is config rm's plan (D-267): delete file:<p> for the path as
+// requested, as the companion answered it, and every path in moved — a
+// directory's every file and symlink. An empty directory is checked as
+// itself. A path the grammar cannot address (a `.`, `..` or `block` segment,
+// D-67) is an error, never canonicalised: the caller refuses fail-closed.
+// The command plans with the same function over the same answer, so the
+// preview and the request layer agree.
+func ConfigRmChecks(requested, answered string, moved []string) ([]Check, error) {
+	set := newCheckSet()
+	for _, p := range append([]string{requested, answered}, moved...) {
+		if p == "" {
+			continue
+		}
+		ch, err := check(policy.Delete, policy.KindFile, p, "")
+		if err != nil {
+			return nil, err
+		}
+		set.add(ch)
+	}
+	return set.list(), nil
+}
+
 // findPlan returns the latest plan of {oldVal, newVal} checked under the
 // loaded policy's hash; a plan checked under another policy is no plan
 // (D-72, R-7).

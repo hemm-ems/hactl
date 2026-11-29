@@ -2820,6 +2820,59 @@
    }
   },
   {
+   "id": "config-tree-open",
+   "why": "D-267: a walk is passed through whole where every file is readable",
+   "row": "companion GET /v1/config/tree",
+   "policy": "open",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/tree?path=.hactl_backups/trash/20261129T143005Z/appdaemon"
+   },
+   "answer": {
+    "path": ".hactl_backups/trash/20261129T143005Z/appdaemon",
+    "kind": "dir",
+    "files": 2,
+    "bytes": 120,
+    "paths": [
+     ".hactl_backups/trash/20261129T143005Z/appdaemon/apps/apps.yaml",
+     ".hactl_backups/trash/20261129T143005Z/appdaemon/apps/heating.py"
+    ],
+    "truncated": false,
+    "over_cap": false
+   },
+   "expect": {
+    "answer": {
+     "path": ".hactl_backups/trash/20261129T143005Z/appdaemon",
+     "kind": "dir",
+     "files": 2,
+     "bytes": 120,
+     "paths": [
+      ".hactl_backups/trash/20261129T143005Z/appdaemon/apps/apps.yaml",
+      ".hactl_backups/trash/20261129T143005Z/appdaemon/apps/heating.py"
+     ],
+     "truncated": false,
+     "over_cap": false
+    },
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "config-tree-any-file-read-denied",
+   "why": "D-267: the walk can name any file below its path, so a read deny on any file refuses it before it is sent (the kind-wide superset)",
+   "row": "companion GET /v1/config/tree",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/tree?path=.hactl_backups/trash/20261129T143005Z/appdaemon"
+   },
+   "expect": {
+    "refused": "deny \"file:secrets.yaml\" [read]"
+   }
+  },
+  {
    "id": "wireguard",
    "why": "wireguard status is read system:wireguard",
    "row": "companion GET /v1/wireguard/status",

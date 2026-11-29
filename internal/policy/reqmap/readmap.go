@@ -330,6 +330,22 @@ func readConfigFile(c *call) (mapping, error) {
 	return m, nil
 }
 
+// readConfigTree reads file:<path> and, kind-wide, every file (D-267): the
+// answer's `paths` name files below the path that the request cannot name, so
+// the check is a superset, as a resolved config file read is.
+func readConfigTree(c *call) (mapping, error) {
+	path, err := c.requiredQuery("path")
+	if err != nil {
+		return mapping{}, err
+	}
+	ch, err := check(policy.Read, policy.KindFile, path, "")
+	if err != nil {
+		return mapping{}, err
+	}
+	ch.Whole = true
+	return mapping{checks: []Check{ch, kindWide(policy.Read, policy.KindFile, "")}}, nil
+}
+
 // readConfigBlock reads file:<path>/block/<id> as the request names it, and the
 // canonical id the answer carries (an alias or `[n]` addresses the same block).
 func readConfigBlock(c *call) (mapping, error) {

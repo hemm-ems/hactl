@@ -403,6 +403,28 @@ var writeVectors = []vector{
 		disp: reqmap.Write, row: "companion POST /v1/ref/replace",
 	},
 	{
+		name: "a config rm dry run plans from its response (D-267)",
+		req:  comp("DELETE", "/v1/config/file?path=appdaemon", ""),
+		disp: reqmap.Write, row: "companion DELETE /v1/config/file",
+	},
+	{
+		name:    "a confirmed config rm without a dry run of the same path is refused",
+		req:     comp("DELETE", "/v1/config/file?path=appdaemon&dry_run=false", ""),
+		facts:   &reqmap.Facts{ConfigRmPlans: []reqmap.ConfigRmPlan{{Path: "other", Answered: "other"}}},
+		disp:    reqmap.Unmappable,
+		row:     "companion DELETE /v1/config/file",
+		refused: "fail-closed: config rm without a checked dry run",
+	},
+	{
+		name: "a confirmed config rm maps through the dry run of the same path: every moved path",
+		req:  comp("DELETE", "/v1/config/file?path=appdaemon&dry_run=no", ""),
+		facts: &reqmap.Facts{ConfigRmPlans: []reqmap.ConfigRmPlan{
+			{Path: "appdaemon", Answered: "appdaemon", Moved: []string{"appdaemon/a.yaml", "appdaemon/apps/b.py"}},
+		}},
+		disp: reqmap.Write, row: "companion DELETE /v1/config/file",
+		checks: []string{"delete file:appdaemon", "delete file:appdaemon/a.yaml", "delete file:appdaemon/apps/b.py"},
+	},
+	{
 		name:    "a confirmed ref/replace without a checked dry run is refused",
 		req:     comp("POST", "/v1/ref/replace", `{"old":"light.a","new":"light.b","dry_run":false}`),
 		disp:    reqmap.Unmappable,
@@ -663,6 +685,7 @@ var readVectors = []vector{
 	{name: "one raw file", req: comp("GET", "/v1/config/file?path=packages/x.yaml&resolve=false", ""), disp: reqmap.Read, row: "companion GET /v1/config/file", checks: []string{"read file:packages/x.yaml"}, filter: reqmap.FilterConfigFile},
 	{name: "a resolve the companion reads as true", req: comp("GET", "/v1/config/file?path=packages/x.yaml&resolve=true&resolve=false", ""), disp: reqmap.Read, row: "companion GET /v1/config/file", checks: []string{"read file:*", "read file:packages/x.yaml"}, filter: reqmap.FilterConfigFile},
 	{name: "one block", req: comp("GET", "/v1/config/block?path=automations.yaml&id=a1", ""), disp: reqmap.Read, row: "companion GET /v1/config/block", checks: []string{"read file:automations.yaml/block/a1"}, filter: reqmap.FilterConfigBlock},
+	{name: "a tree walk (D-267)", req: comp("GET", "/v1/config/tree?path=appdaemon", ""), disp: reqmap.Read, row: "companion GET /v1/config/tree", checks: []string{"read file:*", "read file:appdaemon"}},
 	{name: "related", req: comp("GET", "/v1/related/entity?entity_id=light.kitchen", ""), disp: reqmap.Read, row: "companion GET /v1/related/entity", checks: []string{"read entity:light.kitchen"}, filter: reqmap.FilterRelated},
 	{name: "ref scan", req: comp("GET", "/v1/ref/scan?target=light.kitchen", ""), disp: reqmap.Read, row: "companion GET /v1/ref/scan", filter: reqmap.FilterRefHits},
 	{name: "ref grep", req: comp("GET", "/v1/ref/grep?term=x", ""), disp: reqmap.Read, row: "companion GET /v1/ref/grep", filter: reqmap.FilterRefHits},

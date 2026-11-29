@@ -148,6 +148,7 @@ var (
 		exempt(compRow("GET", "/v1/config/wiring", Exempt, nil), "a layout probe; the create it asks about is checked on its own row"),
 
 		compRow("POST", "/v1/ref/replace", Write, mapRefReplace),
+		compRow("DELETE", "/v1/config/file", Write, mapConfigRm),
 		compRow("POST", "/v1/config/template", Write, mapTemplateCreate),
 		compRow("DELETE", "/v1/config/template", Write, queryID(policy.Delete, policy.KindTemplate, "")),
 		compRow("PUT", "/v1/config/script", Write, queryID(policy.Edit, policy.KindScript, "config")),
@@ -166,6 +167,7 @@ var (
 		compRow("GET", "/v1/config/files", Read, filtered(FilterFiles)),
 		compRow("GET", "/v1/config/file", Read, readConfigFile),
 		compRow("GET", "/v1/config/block", Read, readConfigBlock),
+		compRow("GET", "/v1/config/tree", Read, readConfigTree),
 		compRow("GET", "/v1/related/entity", Read, readRelated),
 		compRow("GET", "/v1/ref/scan", Read, readRefHits("hits")),
 		compRow("GET", "/v1/ref/grep", Read, readRefHits("hits")),

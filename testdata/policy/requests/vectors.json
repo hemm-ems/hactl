@@ -208,6 +208,53 @@
       }
      ]
     }
+   ],
+   "config_rm_plans": [
+    {
+     "path": "appdaemon",
+     "answered": "appdaemon",
+     "moved": [
+      "appdaemon/apps/apps.yaml",
+      "appdaemon/apps/heating.py"
+     ],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "path": "notebooks/",
+     "answered": "notebooks",
+     "moved": [],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "path": "notebooks",
+     "answered": "notebooks",
+     "moved": [],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "path": "hactl/notes.yaml",
+     "answered": "hactl/notes.yaml",
+     "moved": [
+      "hactl/notes.yaml"
+     ],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "path": "old",
+     "answered": "old",
+     "moved": [
+      "old/a/../b.yaml"
+     ],
+     "policy_hash": "sha256:policy-a"
+    },
+    {
+     "path": "esphome/archive",
+     "answered": "esphome/archive",
+     "moved": [
+      "esphome/archive/x.yaml"
+     ],
+     "policy_hash": "sha256:policy-b"
+    }
    ]
   }
  },
@@ -4476,6 +4523,276 @@
      {
       "verb": "read",
       "resource": "system:logs"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-dry-run-no-plan",
+   "why": "D-267: a dry run (dry_run absent: the companion's default) writes nothing; with no plan yet it checks nothing, and its answer becomes the plan",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=packages/old.yaml"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": []
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-dry-run-with-plan",
+   "why": "D-267: a dry run after a plan of the same path maps as the move would: delete on the path and every path of moved[]",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=appdaemon&dry_run=true"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon/apps/apps.yaml"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon/apps/heating.py"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-confirmed",
+   "why": "D-267: dry_run=false after a dry run of the same ?path under the same policy: that plan",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=appdaemon&dry_run=false"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon/apps/apps.yaml"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon/apps/heating.py"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-confirmed-off",
+   "why": "D-267: the companion reads 0/false/no/off, any case, surrounding space stripped, as false: a confirmed move",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=appdaemon&dry_run=%20OFF%20"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon/apps/apps.yaml"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:appdaemon/apps/heating.py"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-unknown-bool-is-dry-run",
+   "why": "D-267: a value the companion does not read as false keeps its default, a dry run: it writes nothing",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=packages/old.yaml&dry_run=maybe"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": []
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-empty-dir",
+   "why": "D-267: an empty directory moves nothing below it and is checked as itself",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=notebooks&dry_run=false"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "file:notebooks"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-hactl-builtin",
+   "why": "D-267, D-268: the plan names file:hactl/notes.yaml; the built-in deny on file:hactl/** refuses it under every profile in effect",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=hactl/notes.yaml&dry_run=false"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/file",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "file:hactl/notes.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-trailing-slash",
+   "why": "D-267: a path the grammar cannot address (an empty segment) is refused, never canonicalised; config rm drops a trailing / before it sends",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=notebooks/&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/file",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-no-plan",
+   "why": "D-267: dry_run=false with no dry run of this ?path in this invocation: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=packages/old.yaml&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/file",
+    "refused": true,
+    "reason_contains": "config rm without a checked dry run"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-plan-other-policy",
+   "why": "D-72: a dry run received under another policy authorises nothing",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=esphome/archive&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/file",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-unaddressable",
+   "why": "D-267, D-67: a moved path the grammar cannot address is refused, never canonicalised",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=old&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/file",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-dry-run-twice",
+   "why": "D-267: dry_run given twice could be read either way: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?path=appdaemon&dry_run=true&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/file",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-rm-no-path",
+   "why": "a DELETE without ?path names nothing: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/file?dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/file",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-read-config-tree",
+   "why": "D-267: the walk names paths below the request it cannot name, so read file:<path> and, kind-wide, every file",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/tree?path=.hactl_backups/trash/20261129T143005Z/appdaemon"
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "companion GET /v1/config/tree",
+    "checks": [
+     {
+      "verb": "read",
+      "resource": "file:.hactl_backups/trash/20261129T143005Z/appdaemon"
+     },
+     {
+      "verb": "read",
+      "resource": "file:*",
+      "kind_wide": true
      }
     ]
    },
