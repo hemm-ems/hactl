@@ -53,6 +53,7 @@ var unidentifiedWireStructs = map[string]string{
 	"healthResult":          "hactl's own --json output shape for `health`",
 	"dryRunJSON":            "hactl's own --json output shape for dry runs",
 	"planPolicyNote":        "hactl's own --json output shape: an allowed plan's note in a preview",
+	"dashDiffTotals":        "hactl's own --json output shape: `dash save`'s totals detail (D-301)",
 	"policyRefusalJSON":     "hactl's own --json output shape for a policy refusal",
 	"policyRefusalDetails":  "hactl's own --json output shape for a policy refusal",
 	"writeResultJSON":       "hactl's own --json output shape for confirmed writes, dryRunJSON's counterpart",

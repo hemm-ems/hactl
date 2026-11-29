@@ -15,9 +15,11 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/hemm-ems/hactl/internal/config"
+	"github.com/hemm-ems/hactl/internal/dashdiff"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/jsonwalk"
+	"github.com/hemm-ems/hactl/internal/mcpserver"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
@@ -26,6 +28,7 @@ var flagDashView string
 var flagDashRaw bool
 var flagDashYAML bool
 var flagDashFile string
+var flagDashBase string
 var flagDashConfirm bool
 var flagDashTitle string
 var flagDashURLPath string
@@ -153,6 +156,8 @@ func init() {
 	dashReplaceCmd.Flags().BoolVar(&flagDashConfirm, "confirm", false, "actually save (default is dry-run)")
 	dashSaveCmd.Flags().StringVarP(&flagDashFile, "file", "f", "", "JSON config file (default: read from stdin)")
 	dashSaveCmd.Flags().BoolVar(&flagDashConfirm, "confirm", false, "actually save (default is dry-run)")
+	dashSaveCmd.Flags().StringVar(&flagDashBase, "base", "",
+		"refuse unless the stored config still hashes to this base (sha256:<hex>, as `dash show` prints it on stderr)")
 	dashCreateCmd.Flags().StringVar(&flagDashURLPath, "url-path", "", "dashboard URL path (must contain a hyphen)")
 	dashCreateCmd.Flags().StringVar(&flagDashTitle, "title", "", "dashboard title")
 	dashCreateCmd.Flags().StringVar(&flagDashIcon, "icon", "", "dashboard icon (e.g. mdi:view-dashboard)")
@@ -330,6 +335,7 @@ func runDashShow(ctx context.Context, w io.Writer, urlPath string) error {
 		return reportNoStoredConfig(w, urlPath)
 	case dashConfigStored:
 	}
+	printDashboardBase(ctx, urlPath, raw)
 
 	// Raw / JSON / YAML mode: output the machine-readable config.
 	//
@@ -567,25 +573,216 @@ func viewType(t string) string {
 	return t
 }
 
-func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
-	// Read config JSON from file or stdin
-	var data []byte
-	var err error
+// printDashboardBase writes the stale-write guard's base for a stored config
+// to stderr — `# base: sha256:<hex>`, the hash `dash save --base` compares
+// (D-300). Stdout stays the document under --raw, --json and --yaml.
+//
+// The hash is of the config Home Assistant holds, whole. Under a policy
+// profile the answer on stdout may lack the views the profile cannot read, and
+// a hash of that would never match the save's own unfiltered read, so the base
+// comes from the session's read (W-2); when that read fails, no base is printed
+// rather than a wrong one.
+func printDashboardBase(ctx context.Context, urlPath string, raw json.RawMessage) {
+	if sess := policySession; sess != nil {
+		whole, found, err := sess.StoredDashboard(ctx, urlPath)
+		if err != nil || !found {
+			return
+		}
+		raw = whole
+	}
+	if h, err := dashdiff.Hash(raw); err == nil {
+		_, _ = fmt.Fprintf(mcpserver.Stderr(ctx), "# base: %s\n", h)
+	}
+}
+
+// dashSaveBase is what the stale-write guard found, for the preview and the
+// result alike.
+type dashSaveBase struct {
+	current string // the stored config's hash; "" when HA holds none or it could not be read
+	given   string // the caller's --base, normalised; "" when none was given
+	check   string // the stale_check detail
+}
+
+// checkDashSaveBase runs the stale-write guard (D-300): with --base, the
+// stored config must still hash to it, or the save is refused — in the preview
+// and under --confirm alike, so a caller learns of a concurrent edit before it
+// is shown a diff against a config it did not read.
+func checkDashSaveBase(urlPath string, state dashboardConfigState, stored json.RawMessage, readErr error) (dashSaveBase, error) {
+	var b dashSaveBase
+	if state == dashConfigStored {
+		h, err := dashdiff.Hash(stored)
+		if err != nil {
+			return b, fmt.Errorf("hashing the stored config of %s: %w", dashDisplayPath(urlPath), err)
+		}
+		b.current = h
+	}
+	if flagDashBase == "" {
+		b.check = "none (no --base given)"
+		return b, nil
+	}
+	given, err := dashdiff.ParseBase(flagDashBase)
+	if err != nil {
+		return b, err
+	}
+	b.given = given
+	switch state {
+	case dashConfigAbsent:
+		return b, fmt.Errorf("--base names a read of %s, but Home Assistant holds no config for it: "+
+			"there is no stored config the base could be of. Drop --base to save the first config",
+			dashDisplayPath(urlPath))
+	case dashConfigUnclassifiable:
+		return b, fmt.Errorf("cannot check --base: reading the stored config of %s failed: %w",
+			dashDisplayPath(urlPath), readErr)
+	case dashConfigStored:
+	}
+	if given != b.current {
+		return b, fmt.Errorf("refusing to save %s: the stored config changed since the read --base names "+
+			"(base %s, stored now %s) — someone saved it in between, and this save would overwrite their edit. "+
+			"Re-read it with `hactl dash show %s --raw`, re-apply the edit to that, and save with the new base",
+			dashDisplayPath(urlPath), given, b.current, dashShowArg(urlPath))
+	}
+	b.check = "ok (the stored config still hashes to --base)"
+	return b, nil
+}
+
+// dashShowArg is the url_path as `dash show` takes it ("" for the default).
+func dashShowArg(urlPath string) string {
+	if urlPath == "" {
+		return "<url_path>"
+	}
+	return urlPath
+}
+
+// dashDiffSummary is the summary detail: one line in the text form, the
+// counts in the JSON form.
+type dashDiffSummary struct {
+	dashdiff.Summary
+
+	line string
+}
+
+func (s dashDiffSummary) String() string { return s.line }
+
+// dashDiffTotals is the totals detail: `views 2 → 2, …` in the text form,
+// before and after in the JSON form.
+type dashDiffTotals struct {
+	Before dashdiff.Totals `json:"before"`
+	After  dashdiff.Totals `json:"after"`
+	line   string
+}
+
+func (t dashDiffTotals) String() string { return t.line }
+
+// describeJSONKind names a decoded JSON value's kind for an error.
+func describeJSONKind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case []any:
+		return "an array"
+	case string:
+		return "a string"
+	case float64:
+		return "a number"
+	case bool:
+		return "a boolean"
+	default:
+		return "an object"
+	}
+}
+
+// readDashSaveInput reads `dash save`'s config from --file or stdin and
+// judges it before the instance is asked: valid JSON, a JSON object (a
+// Lovelace config — HA's save takes any JSON value, and an array or a string
+// saved there leaves a dashboard the frontend cannot render, D-302), and a
+// well-formed --base.
+func readDashSaveInput() (data []byte, proposed any, err error) {
 	if flagDashFile != "" {
 		data, err = os.ReadFile(filepath.Clean(flagDashFile))
 		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
+			return nil, nil, fmt.Errorf("reading config file: %w", err)
 		}
 	} else {
 		data, err = io.ReadAll(os.Stdin)
 		if err != nil {
-			return fmt.Errorf("reading stdin: %w", err)
+			return nil, nil, fmt.Errorf("reading stdin: %w", err)
 		}
 	}
-
-	// Validate JSON
 	if !json.Valid(data) {
-		return errors.New("invalid JSON in config input")
+		return nil, nil, errors.New("invalid JSON in config input")
+	}
+	if proposed, err = dashdiff.Decode(data); err != nil {
+		return nil, nil, fmt.Errorf("parsing config input: %w", err)
+	}
+	if _, isObject := proposed.(map[string]any); !isObject {
+		return nil, nil, fmt.Errorf("the config input is %s, not a dashboard config: a Lovelace config is a JSON object "+
+			"(`{\"views\": [...]}`, as `hactl dash show <url_path> --raw` prints it); a single view from "+
+			"`dash show --view` is not one either", describeJSONKind(proposed))
+	}
+	if flagDashBase != "" {
+		if _, baseErr := dashdiff.ParseBase(flagDashBase); baseErr != nil {
+			return nil, nil, baseErr
+		}
+	}
+	return data, proposed, nil
+}
+
+// diffDashSave is the structural diff of a save (D-301), or nil when the
+// stored config could not be read. A view the profile may not read is named by
+// index alone (D-302).
+func diffDashSave(urlPath string, state dashboardConfigState, stored json.RawMessage, proposed any) (*dashdiff.Result, error) {
+	if state == dashConfigUnclassifiable {
+		return nil, nil //nolint:nilnil // unreadable: the preview says the diff is unavailable
+	}
+	var storedDoc any
+	if state == dashConfigStored {
+		var err error
+		if storedDoc, err = dashdiff.Decode(stored); err != nil {
+			return nil, fmt.Errorf("parsing the stored config of %s: %w", dashDisplayPath(urlPath), err)
+		}
+	}
+	var opts dashdiff.Options
+	if sess := policySession; sess != nil {
+		opts.Opaque = func(v map[string]any) bool { return !sess.DashboardViewReadable(urlPath, v) }
+	}
+	r := dashdiff.Compare(storedDoc, proposed, opts)
+	return &r, nil
+}
+
+// dashSavePreview is `dash save`'s dry run: the target, the base and the stale
+// check, the summary and totals, then the diff.
+func dashSavePreview(urlPath, title string, size int, state dashboardConfigState, readErr error,
+	base dashSaveBase, diff *dashdiff.Result) *dryRunPlan {
+	baseDetail := base.current
+	switch {
+	case baseDetail != "":
+	case state == dashConfigUnclassifiable:
+		baseDetail = "(unknown: the stored config could not be read)"
+	default:
+		baseDetail = "(none: Home Assistant holds no config for this dashboard)"
+	}
+	plan := dryRun("save dashboard config").
+		with("url_path", dashDisplayPath(urlPath)).
+		with("title", title).
+		with("config_bytes", size).
+		with("base", baseDetail).
+		with("stale_check", base.check)
+	if diff == nil {
+		return plan.with("diff", fmt.Sprintf("unavailable: reading the stored config failed: %v", readErr))
+	}
+	plan.with("summary", dashDiffSummary{Summary: diff.Summary, line: diff.SummaryLine()}).
+		with("totals", dashDiffTotals{Before: diff.Before, After: diff.After, line: diff.TotalsLine()}).
+		withJSONOnly("diff", diff.Changes)
+	if len(diff.Changes) > 0 {
+		plan.withBody(append([]string{"diff:"}, indentLines(diff.Lines())...))
+	}
+	return plan
+}
+
+func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
+	data, proposed, err := readDashSaveInput()
+	if err != nil {
+		return err
 	}
 
 	ws, err := connectWS(ctx)
@@ -619,30 +816,38 @@ func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
 		title = target.Title
 	}
 
+	// The stored config, read always: the diff and the stale-write guard need
+	// it with or without a profile (D-302). Under a profile it is the
+	// session's own unfiltered read (W-2), the one the plan diffs against.
+	state, stored, readErr := storedDashboardConfig(ctx, ws, urlPath)
+	base, err := checkDashSaveBase(urlPath, state, stored, readErr)
+	if err != nil {
+		return err
+	}
+
 	// The plan (D-66 as refined), checked in the preview and again before the
 	// save: per view against the stored config, the dashboard itself for the
 	// rest — against an empty config when Home Assistant holds none (D-126),
 	// for all of it when the config cannot be read. With no profile nothing
-	// is read or checked (D-58).
+	// is checked (D-58).
 	var note *planPolicyNote
 	if policySession != nil {
-		state, stored, _ := storedDashboardConfig(ctx, ws, urlPath) // unreadable: nil, checked whole
+		planStored := stored // unreadable: nil, checked whole
 		if state == dashConfigAbsent {
-			stored = reqmap.EmptyDashboard
+			planStored = reqmap.EmptyDashboard
 		}
-		plan := newWritePlan("save dashboard config").addDashboardSave(urlPath, stored, data)
+		plan := newWritePlan("save dashboard config").addDashboardSave(urlPath, planStored, data)
 		if note, err = checkWritePlan(w, !flagDashConfirm, plan); err != nil {
 			return err
 		}
 	}
 
+	diff, err := diffDashSave(urlPath, state, stored, proposed)
+	if err != nil {
+		return err
+	}
 	if !flagDashConfirm {
-		return dryRun("save dashboard config").
-			with("url_path", dashDisplayPath(urlPath)).
-			with("title", title).
-			with("config_bytes", len(data)).
-			withPolicy(note).
-			render(w)
+		return dashSavePreview(urlPath, title, len(data), state, readErr, base, diff).withPolicy(note).render(w)
 	}
 
 	snapshotDashboardBeforeSave(ctx, ws, urlPath)
@@ -650,12 +855,57 @@ func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
 		return fmt.Errorf("saving dashboard config: %w", err)
 	}
 
-	return done("save dashboard config").
+	res := done("save dashboard config").
 		with("url_path", dashDisplayPath(urlPath)).
 		with("title", title).
 		with("config_bytes", len(data)).
-		text("saved dashboard config for %s", dashDisplayPath(urlPath)).
-		render(w)
+		text("saved dashboard config for %s", dashDisplayPath(urlPath))
+	if diff != nil {
+		res.with("summary", diff.Summary).text("  summary:     %s", diff.SummaryLine())
+	}
+	res.with("stale_check", base.check).text("  stale_check: %s", base.check)
+	readbackDashboardSave(ctx, ws, urlPath, data, res)
+	if base.given == "" {
+		res.warn("no stale check ran: without --base, a change saved to %s since your read would have been "+
+			"overwritten unnoticed. Pass the `# base: …` line `hactl dash show %s --raw` prints on stderr as --base",
+			dashDisplayPath(urlPath), dashShowArg(urlPath))
+	}
+	return res.render(w)
+}
+
+// readbackDashboardSave reads a save back and compares it with what was sent
+// (H-12, D-302): `readback: ok` and the new base, or a warning that says what
+// is not known. A warning and not an error: the save was sent and HA said yes,
+// so exit 1 would read as "nothing happened".
+func readbackDashboardSave(ctx context.Context, ws *haapi.WSClient, urlPath string, sent []byte, res *writeResult) {
+	back, err := ws.DashboardConfigRaw(ctx, urlPath)
+	if err != nil {
+		res.with("readback", "failed").
+			warn("the save was sent and Home Assistant accepted it, but reading it back failed (%v): "+
+				"check it with `hactl dash show %s --raw`", err, dashShowArg(urlPath))
+		return
+	}
+	if h, hashErr := dashdiff.Hash(back); hashErr == nil {
+		res.with("base", h)
+		defer res.text("  base:        %s", h)
+	}
+	if !dashdiff.Equal(back, sent) {
+		res.with("readback", "mismatch").
+			warn("Home Assistant holds a config different from the one sent: something changed it in the "+
+				"moment after the save, or HA altered it on the way in. Compare with `hactl dash show %s --raw`",
+				dashShowArg(urlPath))
+		return
+	}
+	res.with("readback", "ok").text("  readback:    ok (Home Assistant holds exactly the config sent)")
+}
+
+// indentLines indents each line by two spaces.
+func indentLines(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = "  " + l
+	}
+	return out
 }
 
 // dashScanTarget is a dashboard to scan: its display label and WS url_path.

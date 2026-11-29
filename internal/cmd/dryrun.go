@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 )
 
@@ -27,6 +28,10 @@ type dryRunPlan struct {
 	action  string
 	hint    string
 	keys    []string // insertion order, for the text form
+	body    []string // text-only lines after the details (a diff); the JSON form carries the same in details
+	// jsonOnly are details the JSON form carries and the text form does not
+	// print as a `key: value` line — the text says the same in body.
+	jsonOnly map[string]any
 }
 
 // dryRun starts a preview. action completes the sentence "would …", e.g.
@@ -58,6 +63,25 @@ func (p *dryRunPlan) withIf(cond bool, key string, value any) *dryRunPlan {
 	return p
 }
 
+// withBody adds text lines printed after the details and before the hint —
+// a preview's diff. They are text only: a command that adds a body puts the
+// same content in a detail for the JSON form. The hint is kept past the
+// token cap, so a capped diff still ends by saying how to apply it.
+func (p *dryRunPlan) withBody(lines []string) *dryRunPlan {
+	p.body = append(p.body, lines...)
+	return p
+}
+
+// withJSONOnly adds a detail to the JSON form alone, for content the text
+// form renders as body lines instead.
+func (p *dryRunPlan) withJSONOnly(key string, value any) *dryRunPlan {
+	if p.jsonOnly == nil {
+		p.jsonOnly = map[string]any{}
+	}
+	p.jsonOnly[key] = value
+	return p
+}
+
 // withHint replaces the closing line for commands where --confirm does
 // something other than "apply" (e.g. "use --confirm to start").
 func (p *dryRunPlan) withHint(hint string) *dryRunPlan {
@@ -78,12 +102,18 @@ type dryRunJSON struct {
 // render writes the preview as text, or as JSON under --json.
 func (p *dryRunPlan) render(w io.Writer) error {
 	if flagJSON {
+		details := p.details
+		if len(p.jsonOnly) > 0 {
+			details = make(map[string]any, len(p.details)+len(p.jsonOnly))
+			maps.Copy(details, p.details)
+			maps.Copy(details, p.jsonOnly)
+		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(dryRunJSON{
 			DryRun:  true,
 			Action:  p.action,
-			Details: p.details,
+			Details: details,
 			Hint:    p.hint,
 		})
 	}
@@ -122,6 +152,12 @@ func (p *dryRunPlan) render(w io.Writer) error {
 	// `policy: <n> checked, allowed (profile <p>)` (D-70).
 	if policyNote != nil {
 		_, _ = fmt.Fprintf(&b, "  policy: %v\n", *policyNote)
+	}
+	for _, line := range p.body {
+		b.WriteString(line + "\n")
+	}
+	if len(p.body) > 0 {
+		keepPastCap(p.hint)
 	}
 	b.WriteString(p.hint + "\n")
 	_, err := io.WriteString(w, b.String())

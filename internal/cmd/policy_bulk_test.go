@@ -834,7 +834,9 @@ func bulkNoProfileRun(t *testing.T, args []string, body string) string {
 // changed what the commands themselves do, profile or not: `ref replace` and
 // `ent rename` name what they searched, and a confirmed `ref replace` asks the
 // companion for a dry run first, so it can refuse a reference it does not
-// write before its first write — the golden was re-recorded for that.
+// write before its first write — the golden was re-recorded for that. D-302
+// did the same for `dash save`: its preview always reads the stored config for
+// the diff and the stale-write guard, and its --confirm reads the save back.
 func TestBulkWritesWithoutAProfileAreUnchanged(t *testing.T) {
 	want, err := os.ReadFile(bulkNoProfileGolden)
 	if err != nil {

@@ -401,6 +401,9 @@ func truncationHint(cmdPath string) string {
 		return "try --pattern <glob>, --label <l>, or --failing to reduce output"
 	case strings.HasSuffix(cmdPath, " script ls"):
 		return "try --pattern <glob>, --label <l>, or --failing to reduce output"
+	case strings.Contains(cmdPath+" ", " dash save "):
+		// The preview's summary above the cut counts everything (D-301).
+		return "the summary above counts every change; --full shows the whole diff, --json carries every change"
 	case strings.Contains(cmdPath, " ent show"):
 		if flagFull {
 			return "try removing --full to see summary only"
@@ -648,6 +651,7 @@ func resetSubcommandFlags() {
 	flagDashYAML = false
 	flagConfigFileRaw = false
 	flagDashFile = ""
+	flagDashBase = ""
 	flagDashConfirm = false
 	flagDashTitle = ""
 	flagDashURLPath = ""

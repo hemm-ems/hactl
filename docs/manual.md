@@ -1516,7 +1516,8 @@ hactl dash show my-dashboard --view living-room    # single view detail as JSON
 hactl dash show my-dashboard --view living-room --raw  # raw JSON for only that view
 
 hactl dash create --url-path my-dash --title "My Dashboard" --icon mdi:home --confirm
-hactl dash save my-dash --file config.json --confirm  # write full config (dry-run without --confirm)
+hactl dash save my-dash --file config.json --base sha256:<hex>            # dry-run: structural diff against the stored config
+hactl dash save my-dash --file config.json --base sha256:<hex> --confirm  # write; refused if the dashboard changed since that base
 hactl dash delete my-dash --confirm
 
 hactl dash resources                               # list custom card/CSS resources
@@ -1527,7 +1528,60 @@ hactl dash replace sensor.old sensor.new my-dash   # dry-run: rename within one 
 hactl dash replace sensor.old sensor.new my-dash --confirm  # apply
 ```
 
-**LLM round-trip workflow:** `dash show --raw` → modify JSON → `dash save --file`. Config replacement is always full — HA has no partial update API. `--view` scopes inspection output only; do not feed a single-view object to `dash save`.
+**LLM round-trip workflow:** `dash show --raw` (its stderr names the base) → modify JSON → `dash save --file --base <hash>` (preview) → the same line with `--confirm`. The `--confirm` must repeat the preview's words, `--base` included, as for every write. Config replacement is always full — HA has no partial update API. `--view` scopes inspection output only; do not feed a single-view object to `dash save`. The input must be a JSON object (a dashboard config); anything else is refused.
+
+**The `dash save` preview is a structural diff** against the config Home
+Assistant holds now — show it to the user before `--confirm`. It is grouped by
+container, one header per view or card and one line per change under it:
+
+```
+views[2] "Kitchen" › cards[4] "Lights" (entities)
+  - entities: light.old_lamp
+  ~ entities: light.desk (name: "Desk" → "Desk lamp")
+views[3→2] "Garden"
+  - cards[1] "Old stuff" (markdown)
+  + cards[5] (tile light.porch)
+  > cards[0] (vertical-stack) moved to cards[3]
+  ~ title: "Garden" → "Outside"
+```
+
+`-` removed, `+` added, `~` changed, `>` moved (the same item, unchanged, at a
+new position). Views match by `path` (else `title`), entities rows by entity id,
+cards by type plus title or entity (else by position among the cards of the same
+type around them). Nested `cards` (stacks, grids), a sections view's `sections`,
+a conditional card's `card`, `badges` and every `entities` list are walked; any
+other key is compared as a value, maps key by key (`tap_action.action: …`). An
+index is the stored config's; `[3→2]` is an item that shifted because something
+before it went. `summary:` counts views, cards, entities rows and other keys
+added, removed, changed and moved (a card counts as changed when its own keys or
+rows changed, not merely a card nested in it; a view counts as changed when
+anything in it did), and `totals:` gives views, cards and entities rows stored →
+saved. The diff text is capped by `--tokensmax` like any answer; the summary
+above it counts everything, `--full` shows the whole diff, and `--json` carries
+every change in `details.diff` (`where`, `change`, `kind`, `item`, and `from`/`to`
+for a changed value) with the counts in `details.summary`. Under a policy
+profile, a view the profile may not read is named by index alone —
+`views[3] (not readable under this profile)` — never by its content. A dashboard
+with no stored config diffs against an empty one: every view is added.
+
+**Stale-write guard.** Home Assistant's save takes no version: a save made from
+an old read silently replaces whatever was saved since — the household's edit in
+the UI, another agent's save. So hactl hashes the stored config: `dash show`
+prints `# base: sha256:<hex>` to **stderr** (stdout stays the pure document under
+`--raw`, `--json` and `--yaml`; the hash is the whole dashboard's, with `--view`
+too), and the `dash save` preview prints the same hash as `base:`. Pass it back
+as `--base sha256:<hex>` (the bare hex is accepted too): when the stored config
+no longer hashes to it, the save is refused at exit 1, preview and `--confirm`
+alike, naming both hashes — re-read with `dash show --raw`, re-apply the edit,
+and save with the new base. Without `--base` the save goes ahead and its result
+warns that no stale check ran. A dashboard with no stored config has no base, and
+`--base` on it is refused. The check compares the read the save makes just
+before writing; a write landing in the moment between is not caught.
+
+**`dash save --confirm` reads the save back** from Home Assistant and compares
+it with what was sent (`readback: ok`); a difference or a failed read is a
+warning, never a silent pass. The result carries `base:` of the saved config,
+ready for the next `--base`.
 
 **`dash show` reports what Home Assistant holds, for any dashboard.** With a
 stored config you get the views summary; the same holds when configuration.yaml
