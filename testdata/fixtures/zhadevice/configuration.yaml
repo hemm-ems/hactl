@@ -1,0 +1,28 @@
+# ZHA-device fixture (#226 `device delete` through zha.remove, D-289..D-293).
+#
+# There is no Zigbee radio in CI, so ZHA can never load here. What this
+# fixture CAN show against a real Home Assistant: a ZHA config entry whose
+# radio is unreachable (a socket:// path to a closed port: ZHA's setup fails
+# fast with ConfigEntryNotReady and skips the serial firmware probe, HA
+# 2026.11.2 zha/__init__.py async_setup_entry), the seeded ZHA device it owns,
+# that device's identifiers as config/device_registry/list sends them, and
+# HA's own answer to zha.remove while ZHA has no gateway. A removal ZHA
+# performs needs a radio and stays unobserved (D-292).
+#
+# A fixture of its own: ZHA retries its setup in the background, which would
+# disturb any other rig.
+
+homeassistant:
+  name: ZHA Device Fixture
+  latitude: 52.0
+  longitude: 13.0
+  elevation: 0
+  unit_system: metric
+  time_zone: UTC
+  country: DE
+  currency: EUR
+
+default_config:
+
+logger:
+  default: warning

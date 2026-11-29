@@ -420,6 +420,7 @@ func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
 			"manufacturer": device.Manufacturer,
 			"model":        device.Model,
 			"sw_version":   device.SWVersion,
+			"identifiers":  nonNilIdentifiers(device.Identifiers),
 			"entities":     deviceEntityRows(entities, rc),
 		}
 		enc := json.NewEncoder(w)
@@ -440,6 +441,9 @@ func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
 	if device.SWVersion != "" {
 		_, _ = fmt.Fprintf(w, "sw_version: %s\n", device.SWVersion)
 	}
+	// The integration's own names for the device (D-293): a ZHA device's
+	// IEEE address is the one zha.remove takes.
+	_, _ = fmt.Fprintf(w, "identifiers: %s\n", formatIdentifiers(device.Identifiers))
 	_, _ = fmt.Fprintf(w, "entities: %d\n", len(entities))
 
 	if len(entities) == 0 {
@@ -458,6 +462,14 @@ func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
 		Compact:  true,
 		MoreHint: "use --full or --top N to see more entities",
 	})
+}
+
+// nonNilIdentifiers renders a device without identifiers as [], not null.
+func nonNilIdentifiers(ids [][]string) [][]string {
+	if ids == nil {
+		return [][]string{}
+	}
+	return ids
 }
 
 func fetchDeviceRegistryContext(ctx context.Context, ws *haapi.WSClient) (*deviceRegistryContext, error) {

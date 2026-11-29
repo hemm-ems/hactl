@@ -282,3 +282,4 @@ water_heater.turn_off = exempt: target-only — a target; fields: none — none 
 water_heater.turn_on = exempt: target-only — a target; fields: none — none names an entity by another name
 weather.get_forecasts = exempt: target-only — a target; fields: type — none names an entity by another name
 zone.reload = exempt: target-only — no target; fields: none — none names an entity by another name
+zha.remove = proven: TestZHARemoveIsTheDeviceDeleteItIs

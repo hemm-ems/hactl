@@ -1699,6 +1699,56 @@ func TestRunDeviceShow(t *testing.T) {
 	}
 }
 
+// TestRunDeviceShowIdentifiers — D-293: device show prints the device's
+// identifiers, so a ZHA device's IEEE address (what zha.remove takes) is
+// visible, in text and JSON; a device without any says none / [].
+func TestRunDeviceShowIdentifiers(t *testing.T) {
+	ts := startCmdServer(t, map[string]any{
+		"config/device_registry/list": []map[string]any{
+			{"id": "zbulb", "name": "Zigbee bulb", "labels": []string{},
+				"identifiers": [][]string{{"zha", "00:0d:6f:00:0a:90:69:e8"}, {"other", "x1"}}},
+			{"id": "bare", "name": "Bare", "labels": []string{}},
+		},
+		"config/entity_registry/list": []map[string]any{},
+		"config/area_registry/list":   []map[string]any{},
+		"config/label_registry/list":  []map[string]any{},
+	}, nil)
+	withFlagDir(t, ts.dir)
+	oldJSON := flagJSON
+	t.Cleanup(func() { flagJSON = oldJSON })
+
+	for ref, want := range map[string]string{
+		"zbulb": "identifiers: other x1, zha 00:0d:6f:00:0a:90:69:e8\n",
+		"bare":  "identifiers: none\n",
+	} {
+		flagJSON = false
+		var buf bytes.Buffer
+		if err := runDeviceShow(context.Background(), &buf, ref); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("%s: text missing %q:\n%s", ref, want, buf.String())
+		}
+	}
+	flagJSON = true
+	for ref, want := range map[string]string{
+		"zbulb": `[["zha","00:0d:6f:00:0a:90:69:e8"],["other","x1"]]`,
+		"bare":  `[]`,
+	} {
+		var buf bytes.Buffer
+		if err := runDeviceShow(context.Background(), &buf, ref); err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := json.Marshal(m["identifiers"]); string(got) != want {
+			t.Errorf("%s: identifiers = %s, want %s", ref, got, want)
+		}
+	}
+}
+
 // --- runConfigFlowStart (HTTP) ---
 
 func TestRunConfigFlowStart(t *testing.T) {

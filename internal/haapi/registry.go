@@ -132,4 +132,9 @@ type DeviceRegistryEntry struct {
 	ParentDeviceID string `json:"parent_device_id"`
 	ViaDeviceID    string `json:"via_device_id"`
 	DisabledBy     string `json:"disabled_by"`
+	// Identifiers are the integration's own names for the device, as
+	// [domain, id] pairs (HA's DeviceEntry.identifiers, a set of str
+	// tuples, sent as a list of two-element lists). A ZHA device's is
+	// ["zha", "<ieee>"], the IEEE address `zha.remove` takes (D-289).
+	Identifiers [][]string `json:"identifiers"`
 }

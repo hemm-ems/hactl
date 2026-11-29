@@ -31,7 +31,12 @@ import (
 //	hubsw    via strip, entry ks             -> HA clears its via link
 //	lamp     demo entry (supports false)
 //	node     esphome entry (supports false)
-//	zbulb    zha entry (supports false)
+//	zcoord   zha entry (supports false), the coordinator: zbulb is via it
+//	zbulb    zha entry (supports false), ieee 00:0d:6f:00:0a:90:69:e8
+//	  light.zbulb         entry zha1          -> removed with it
+//	zgroup   zha entry, a ZHA group device (zha1_group_0x0002)
+//	zbare    zha entry, no identifier at all
+//	znode    zwave_js entry (supports false; known, not wired: D-290)
 //	orphan   no config entry at all
 //	ghostent an entry id HA's list does not hold
 //
@@ -51,7 +56,25 @@ type deviceDeleteRig struct {
 	grepBody  func(term string) string
 	grepTerms []string
 	dashboard any
+
+	// The ZHA side (D-290, D-292): every zha.remove body, the status the
+	// service answers (0 = 200), the entry's state, and how many device
+	// registry reads after the call still show zbulb (-1: it never goes).
+	zhaCalls  []map[string]any
+	zhaStatus int
+	zhaState  string
+	zhaLinger int
+	zhaGone   bool
 }
+
+func (r *deviceDeleteRig) zhaRemoves() []map[string]any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]map[string]any(nil), r.zhaCalls...)
+}
+
+// zbulbIEEE is the rig's Zigbee bulb's address, as ZHA registers it.
+const zbulbIEEE = "00:0d:6f:00:0a:90:69:e8"
 
 func (r *deviceDeleteRig) terms() []string {
 	r.mu.Lock()
@@ -75,6 +98,7 @@ func ddDevice(id, name, entry string, extra ...string) map[string]any {
 	d := map[string]any{
 		"id": id, "name": name, "area_id": nil, "labels": []string{},
 		"config_entry_id": entry, "config_subentry_id": nil, "config_entries": []string{},
+		"identifiers": [][]string{},
 	}
 	if entry != "" {
 		d["config_entries"] = []string{entry}
@@ -85,6 +109,72 @@ func ddDevice(id, name, entry string, extra ...string) map[string]any {
 		d[extra[i]] = extra[i+1]
 	}
 	return d
+}
+
+// ddZHADevice is a ZHA device row whose identifier is ieee (none for "").
+func ddZHADevice(id, name, ieee string, extra ...string) map[string]any {
+	d := ddDevice(id, name, "zha1", extra...)
+	if ieee != "" {
+		d["identifiers"] = [][]string{{"zha", ieee}}
+	}
+	return d
+}
+
+// gone reports whether a removal took the device or entity id from the
+// registries.
+func (r *deviceDeleteRig) gone(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch id {
+	case "zbulb", "light.zbulb":
+		return r.zhaGone
+	case "strip", "outlet1", "switch.strip_main", "switch.outlet_1", "switch.outlet_off":
+		return r.removed
+	}
+	return false
+}
+
+// stateGoneLocked reports whether a removal took id's state (r.mu held).
+func (r *deviceDeleteRig) stateGoneLocked(id string) bool {
+	switch id {
+	case "sensor.strip_tpl", "light.demo_lamp":
+		return false
+	case "light.zbulb":
+		return r.zhaGone
+	}
+	return r.removed
+}
+
+// zhaRegistryRead counts one device registry read after zha.remove: zbulb
+// goes once zhaLinger reads have still shown it.
+func (r *deviceDeleteRig) zhaRegistryRead() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.zhaCalls) == 0 || r.zhaGone || r.zhaLinger < 0 {
+		return
+	}
+	if r.zhaLinger == 0 {
+		r.zhaGone = true
+		return
+	}
+	r.zhaLinger--
+}
+
+// zhaRemove is the rig's /api/services/zha/remove: it records the body and
+// answers zhaStatus, or HA's [] of changed states.
+func (r *deviceDeleteRig) zhaRemove(w http.ResponseWriter, req *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(req.Body).Decode(&body)
+	r.mu.Lock()
+	r.zhaCalls = append(r.zhaCalls, body)
+	status := r.zhaStatus
+	r.mu.Unlock()
+	if status != 0 {
+		http.Error(w, `{"message":"boom"}`, status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = fmt.Fprint(w, `[]`)
 }
 
 func ddEntity(id, device, entry string, disabled bool) map[string]any {
@@ -118,14 +208,14 @@ func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
 			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[],"searched":`+refSearchedAll+`}`, term)
 		},
 		dashboard: dashboardConfigWith("light.elsewhere"),
+		zhaState:  "loaded",
 	}
-	gone := func(id string) bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return r.removed && (id == "strip" || id == "outlet1" || id == "switch.strip_main" || id == "switch.outlet_1" || id == "switch.outlet_off")
-	}
+	r.states["light.zbulb"], r.changed["light.zbulb"] = "unavailable", old
+	gone := r.gone
+
 	ws := map[string]any{
 		"config/device_registry/list": wsAnswer(func(map[string]any) any {
+			r.zhaRegistryRead()
 			var out []any
 			for _, d := range []map[string]any{
 				ddDevice("strip", "Power strip", "ks"),
@@ -133,7 +223,11 @@ func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
 				ddDevice("hubsw", "Hub switch", "ks", "via_device_id", "strip"),
 				ddDevice("lamp", "Demo lamp", "demo"),
 				ddDevice("node", "Garage node", "esp"),
-				ddDevice("zbulb", "Zigbee bulb", "zha1"),
+				ddZHADevice("zcoord", "Coordinator", "00:12:4b:00:1c:a1:b2:c3"),
+				ddZHADevice("zbulb", "Zigbee bulb", zbulbIEEE, "via_device_id", "zcoord"),
+				ddZHADevice("zgroup", "Zigbee group", "zha1_group_0x0002"),
+				ddZHADevice("zbare", "Bare Zigbee", ""),
+				ddDevice("znode", "Z-Wave node", "zw1"),
 				ddDevice("orphan", "Orphan", ""),
 				ddDevice("ghostent", "Ghost entry", "nope"),
 			} {
@@ -151,6 +245,7 @@ func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
 				ddEntity("switch.outlet_1", "outlet1", "ks", false),
 				ddEntity("switch.outlet_off", "outlet1", "ks", true),
 				ddEntity("light.demo_lamp", "lamp", "demo", false),
+				ddEntity("light.zbulb", "zbulb", "zha1", false),
 			} {
 				id, _ := e["entity_id"].(string)
 				if gone(id) {
@@ -190,25 +285,33 @@ func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
 		r.restHits[p]++
 		r.mu.Unlock()
 	}
-	entries := `[` +
-		`{"entry_id":"ks","domain":"kitchen_sink","title":"Kitchen Sink","state":"loaded","source":"import","supports_remove_device":true},` +
-		`{"entry_id":"demo","domain":"demo","title":"Demo","state":"loaded","source":"import","supports_remove_device":false},` +
-		`{"entry_id":"tpl","domain":"template","title":"Tpl","state":"loaded","source":"user","supports_remove_device":false},` +
-		`{"entry_id":"esp","domain":"esphome","title":"garage","state":"loaded","source":"user","supports_remove_device":false},` +
-		`{"entry_id":"zha1","domain":"zha","title":"ZHA","state":"loaded","source":"user","supports_remove_device":false}]`
+	entries := func(zhaState string) string {
+		return `[` +
+			`{"entry_id":"ks","domain":"kitchen_sink","title":"Kitchen Sink","state":"loaded","source":"import","supports_remove_device":true},` +
+			`{"entry_id":"demo","domain":"demo","title":"Demo","state":"loaded","source":"import","supports_remove_device":false},` +
+			`{"entry_id":"tpl","domain":"template","title":"Tpl","state":"loaded","source":"user","supports_remove_device":false},` +
+			`{"entry_id":"esp","domain":"esphome","title":"garage","state":"loaded","source":"user","supports_remove_device":false},` +
+			`{"entry_id":"zw1","domain":"zwave_js","title":"Z-Wave","state":"loaded","source":"user","supports_remove_device":false},` +
+			`{"entry_id":"zha1","domain":"zha","title":"ZHA","state":"` + zhaState + `","source":"user","supports_remove_device":false}]`
+	}
+	entriesFor := func() string {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return entries(r.zhaState)
+	}
 	httpH := map[string]http.HandlerFunc{
 		"/api/config/config_entries/entry": func(w http.ResponseWriter, _ *http.Request) {
 			hit("/api/config/config_entries/entry")
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, entries)
+			_, _ = fmt.Fprint(w, entriesFor())
 		},
 		"/api/states": func(w http.ResponseWriter, _ *http.Request) {
 			hit("/api/states")
 			r.mu.Lock()
 			var rows []map[string]any
-			for _, id := range []string{"switch.strip_main", "sensor.strip_tpl", "switch.outlet_1", "light.demo_lamp"} {
+			for _, id := range []string{"switch.strip_main", "sensor.strip_tpl", "switch.outlet_1", "light.demo_lamp", "light.zbulb"} {
 				st := r.states[id]
-				if st == "" || (r.removed && id != "sensor.strip_tpl" && id != "light.demo_lamp") {
+				if st == "" || r.stateGoneLocked(id) {
 					continue
 				}
 				lc := r.changed[id]
@@ -229,7 +332,9 @@ func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, body)
 		},
-		"/api/error_log": func(w http.ResponseWriter, _ *http.Request) {},
+		"/api/error_log":           func(w http.ResponseWriter, _ *http.Request) {},
+		"/api/services/zha/remove": r.zhaRemove,
+
 		"/v1/ref/grep": func(w http.ResponseWriter, req *http.Request) {
 			term := req.URL.Query().Get("term")
 			r.mu.Lock()
@@ -309,7 +414,10 @@ func TestDeviceDeleteDryRunRefusesWhatHAWould(t *testing.T) {
 	}{
 		{"lamp", []string{`its integration, demo, has no device removal`, `"Config entry does not support device removal"`, "hactl config delete demo"}},
 		{"node", []string{"ESPHome node is its own config entry", "hactl config delete esp"}},
-		{"zbulb", []string{"hactl svc call zha.remove"}},
+		{"zgroup", []string{`device "Zigbee group" (zgroup) is a ZHA group`, "ZHA's group settings"}},
+		{"zbare", []string{`carries no single IEEE address among its identifiers (none)`}},
+		{"zcoord", []string{"is the ZHA coordinator", "1 ZHA device(s) are reached through it"}},
+		{"znode", []string{`its integration, zwave_js, has no device removal`, "zwave_js/remove_failed_node", "does not send either yet"}},
 	} {
 		for _, confirm := range []bool{false, true} {
 			withDeviceDeleteFlags(t, confirm, "", true, false)

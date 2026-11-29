@@ -453,15 +453,22 @@ type needs struct {
 // mappedServicePath reports whether a `/api/services/<domain>/<service>`
 // path calls a mapped service (D-184).
 func mappedServicePath(p string) bool {
+	n := servicePathName(p)
+	return n != "" && reqmap.ServiceClassOf(strings.ToLower(n)) == reqmap.ServiceMapped
+}
+
+// servicePathName is `<domain>.<service>` of a /api/services/<domain>/<service>
+// path, "" for any other.
+func servicePathName(p string) string {
 	rest, ok := strings.CutPrefix(p, "/api/services/")
 	if !ok {
-		return false
+		return ""
 	}
 	domain, service, ok := strings.Cut(rest, "/")
 	if !ok {
-		return false
+		return ""
 	}
-	return reqmap.ServiceClassOf(strings.ToLower(domain)+"."+strings.ToLower(service)) == reqmap.ServiceMapped
+	return domain + "." + service
 }
 
 // homeassistantFanOutPath reports whether a path calls
@@ -492,7 +499,7 @@ func needsOf(row string, req reqmap.Request) needs {
 		// entity's (D-107). A config entry reload names the entities it
 		// resets from them: only a complete read (D-200).
 		return needs{live: true, reach: true, registries: true,
-			cascade:  strings.EqualFold(req.Path, "/api/services/homeassistant/reload_config_entry"),
+			cascade:  reqmap.ServiceNeedsCompleteRegistries(servicePathName(req.Path)),
 			services: homeassistantFanOutPath(req.Path)}
 	case "rest POST /api/template":
 		// What a template reads is resolved against the live states (a
