@@ -144,7 +144,7 @@ func TestE2EDeviceDeleteBlockedByAReference(t *testing.T) {
 	}
 
 	out, err := runHactlE2E(t, "device", "delete", deviceID, "--ignore-idle", "--force-refs", "--json")
-	if err != nil || !strings.Contains(out, `"references": "1 found in the config files and`) {
+	if err != nil || !strings.Contains(out, `"references": "1 found in the config files, esphome/, the helpers' options, the energy configuration`) {
 		t.Errorf("--force-refs preview: %v\n%s", err, out)
 	}
 	out, err = runHactlE2E(t, "device", "delete", deviceID, "--ignore-idle", "--force-refs", "--confirm")

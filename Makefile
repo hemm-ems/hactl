@@ -227,10 +227,12 @@ hooks-check:
 # a green suite reported as a red build. That is the same defect as the
 # ceilings removed from TestE2EEntRelatedCompanionGraphCLI — a number small
 # enough to detect load is a number that fails on someone else's load.
-# The job-level `timeout-minutes: 10` in ci.yml is the real backstop for a wedged
+# 900s went the same way on 2026-11-29 (PR #233: HA prev ran past it, every test
+# passing, SIGQUIT in the teardown), so test-int is 1500s.
+# The job-level `timeout-minutes` in ci.yml / the release workflows (30) is the real backstop for a wedged
 # tier; these numbers exist so a genuinely hung test dumps its goroutines first.
 test-int:
-	go test ./... -tags=integration -count=1 -timeout 900s
+	go test ./... -tags=integration -count=1 -timeout 1500s
 
 test-companion:
 	go test -tags=companion -v -count=1 -timeout 900s ./internal/companiontest/...

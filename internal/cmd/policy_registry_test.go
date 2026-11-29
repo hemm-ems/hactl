@@ -269,7 +269,7 @@ func registryCases() []registryCase {
 			allowedB: `"entity:light.b/registry/labels": [edit]`,
 		},
 		{
-			name: "config delete", args: []string{"config", "delete", "e1"}, confirm: true,
+			name: "config delete", args: []string{"config", "delete", "e1", "--allow-partial"}, confirm: true,
 			plan: []string{
 				"delete config_entry:e1", "delete entity:light.a", "delete entity:light.b",
 				"delete device:d1", "delete device:d2",
@@ -573,7 +573,12 @@ func TestRegistryFamilyWithoutAProfileAsksNothingMore(t *testing.T) {
 		{[]string{"floor", "delete", "ground"}, map[string]int{"config/floor_registry/list": 1}, nil},
 		{[]string{"label", "delete", "night"}, map[string]int{"config/label_registry/list": 1}, nil},
 		{[]string{"area", "create", "Garden"}, map[string]int{}, nil},
-		{[]string{"config", "delete", "e1"}, map[string]int{}, []string{"GET /api/config/config_entries/entry"}},
+		// config delete's own preview reads (D-286): the registries once, and the
+		// reference search's sources — none of them the policy's.
+		{[]string{"config", "delete", "e1", "--allow-partial"}, map[string]int{
+			"config/device_registry/list": 1, "config/entity_registry/list": 1, "energy/get_prefs": 1,
+			"lovelace/dashboards/list": 1, "supervisor/api": 1,
+		}, []string{"GET /api/config/config_entries/entry"}},
 		{[]string{"config", "flow-step", "cf1"}, map[string]int{}, []string{"GET /api/config/config_entries/flow/cf1"}},
 		{[]string{"ent", "set-area", "light.a", "attic"}, map[string]int{"config/area_registry/list": 1, "config/entity_registry/list": 1}, nil},
 	}
@@ -628,7 +633,7 @@ func init() {
 		{"floor create", []string{"floor", "create", "Cellar", "--level", "-1", "--confirm"}},
 		{"floor delete", []string{"floor", "delete", "ground", "--confirm"}},
 		{"label delete", []string{"label", "delete", "night", "--confirm"}},
-		{"config delete", []string{"config", "delete", "e1", "--confirm"}},
+		{"config delete", []string{"config", "delete", "e1", "--allow-partial", "--confirm"}},
 		{"config options", []string{"config", "options", "e1", "--confirm"}},
 		{"config flow-start", []string{"config", "flow-start", "hue", "--confirm"}},
 		{"config flow-step", []string{"config", "flow-step", "cf1", "--data", `{"host":"x"}`, "--confirm"}},

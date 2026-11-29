@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/haapi"
@@ -175,14 +176,24 @@ func TestConfigFlowCreateDeleteRoundTrip(t *testing.T) {
 		t.Errorf("HA stored state %v, want loaded", entry["state"])
 	}
 
+	// --- this tier has no companion: the reference search is partial, and
+	// the delete refuses until --allow-partial (D-284, D-286) ---
+	if out, err := runHactlDirErr(t, inst.Dir(), "config", "delete", entryID, "--confirm"); err == nil ||
+		!strings.Contains(err.Error(), "--allow-partial") {
+		t.Errorf("a partial search did not refuse the delete: %v\n%s", err, out)
+	}
+	if !configEntryExists(ctx, t, inst, entryID) {
+		t.Fatal("the refused delete removed the entry from HA")
+	}
+
 	// --- delete dry-run leaves the entry in place ---
-	runHactlDir(t, inst.Dir(), "config", "delete", entryID)
+	runHactlDir(t, inst.Dir(), "config", "delete", entryID, "--allow-partial")
 	if !configEntryExists(ctx, t, inst, entryID) {
 		t.Fatal("dry-run delete removed the entry from HA")
 	}
 
 	// --- delete --confirm removes it from HA's own list ---
-	runHactlDir(t, inst.Dir(), "config", "delete", entryID, "--confirm")
+	runHactlDir(t, inst.Dir(), "config", "delete", entryID, "--allow-partial", "--confirm")
 	if configEntryExists(ctx, t, inst, entryID) {
 		t.Fatal("delete --confirm did not reach HA: entry is still listed")
 	}

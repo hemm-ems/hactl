@@ -221,7 +221,7 @@ var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys
 		"same reasoning as its sibling line",
 	"internal/cmd/flow.go:flowIDOf:v": "best-effort flow_id salvage for cleanup; callers handle " +
 		"an empty id",
-	"internal/cmd/flow.go:runConfigDelete:haAnswer": "the delete already succeeded when this runs; " +
+	"internal/cmd/config_delete.go:configDeleteReadback:haAnswer": "the delete already succeeded when this runs; " +
 		"the anonymous struct carries HA's single `require_restart` boolean into the result document, " +
 		"and false is the answer HA gives for the common case, so a zero decode is a legitimate value " +
 		"rather than a missing one — the identity of the thing deleted comes from the config entry " +

@@ -57,7 +57,7 @@ func newEntDeleteRig(t *testing.T, withCompanion bool) *entDeleteRig {
 	t.Helper()
 	r := &entDeleteRig{t: t, dashboard: wsErrorResponse{Code: "config_not_found", Message: "No config found."}}
 	r.grepBody = func(term string) string {
-		return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[]}`, term)
+		return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[],"searched":`+refSearchedAll+`}`, term)
 	}
 	ws := map[string]any{
 		"config/entity_registry/list": wsAnswer(func(map[string]any) any {
@@ -257,7 +257,7 @@ func TestEntDeleteRemovesARestoredGhost(t *testing.T) {
 		t.Fatalf("preview: %v\n%s", err, out)
 	}
 	for _, want := range []string{"dry-run: would delete entity", "automation.old_x:", "delete", "deleting:",
-		"none found in the config files and 1 of 1 dashboard(s)", "not_searched:", "undo:", "tombstone"} {
+		"none found in " + refSearchedWords + " and 1 of 1 dashboard(s)", "not_searched:", "undo:", "tombstone"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("preview lacks %q:\n%s", want, out)
 		}
@@ -466,7 +466,7 @@ func TestEntDeleteReferenceBlocksUnlessForced(t *testing.T) {
 	r := newEntDeleteRig(t, true).ghost("sensor.dash_ref", "template", "").ghost("sensor.cfg_ref", "template", "")
 	r.dashboard = dashboardConfigWith("sensor.dash_ref")
 	r.grepBody = func(term string) string {
-		return fmt.Sprintf(`{"term":%q,"regex":true,"total":1,"truncated":false,"sources":[],"hits":[
+		return fmt.Sprintf(`{"term":%q,"regex":true,"total":1,"truncated":false,"sources":[],"searched":`+refSearchedAll+`,"hits":[
 			{"location":"automations.yaml","path":"[3].triggers[0].entity_id","key":"entity_id","kind":"value","matched_value":"sensor.cfg_ref"}]}`, term)
 	}
 	for _, tc := range []struct{ id, where string }{
@@ -508,7 +508,7 @@ func TestEntDeleteRefusesAPartialSearch(t *testing.T) {
 		}
 		r.assertNothingRemoved("no companion")
 		out, err = r.run("sensor.g", "--allow-partial")
-		if err != nil || !strings.Contains(out, "only 1 of 1 dashboard(s) (config files unread") {
+		if err != nil || !strings.Contains(out, "only the energy configuration (none set up) and 1 of 1 dashboard(s) (config files unread") {
 			t.Errorf("--allow-partial preview: %v\n%s", err, out)
 		}
 		if out, err = r.run("sensor.g", "--allow-partial", "--confirm"); err != nil {

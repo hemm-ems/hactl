@@ -115,7 +115,7 @@ func partialReaders(files []srcFile) (scopeProducers, skippedRoutes map[string]b
 // scopeTypes are the bookkeeping types a partial read is recorded in. They are
 // named here rather than derived because they ARE the derivation's root: a type
 // whose whole purpose is "what this read actually covered".
-var scopeTypes = map[string]bool{"dashboardScanScope": true, "sweepScope": true}
+var scopeTypes = map[string]bool{"dashboardScanScope": true, "entityRefs": true, "sweepScope": true}
 
 // returnsScope reports whether fn hands a scope back to its caller.
 func returnsScope(fn *ast.FuncDecl) bool {

@@ -346,7 +346,7 @@ func deviceDeletePreview(plan *deviceDeletePlan) *dryRunPlan {
 		with("via_unlinked", nonNil(plan.via)).
 		with("references", entityRefSummary(plan.refs, len(plan.removal.Entities), "the remove takes no entity",
 			"the entities listed as removed leave them dangling")).
-		with("not_searched", refSearchNotSearched).
+		with("not_searched", plan.refs.notSearched()).
 		with("idle_check", plan.idleNote).
 		with("undo", "none: Home Assistant keeps a tombstone, so the device comes back if the integration reports it again").
 		withHint("use --confirm to remove the device")

@@ -1,0 +1,267 @@
+//go:build companion
+
+package companiontest
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hemm-ems/hactl/internal/haapi"
+)
+
+// ============================================================================
+// The delete checks' reference search over every source (#217, #228, #229;
+// D-284..D-287), through the real companion: a helper's options, an ESPHome
+// node file and the energy configuration each block `ent delete` of a ghost;
+// a helper's options block `device delete`; `ref scan` lists an energy row;
+// `ref validate` reports a reference to a real restored ghost as `ghost`.
+// Each reference is written the way it is in a real house — the helper and
+// the energy configuration by HA's own APIs, the node file into /config.
+// ============================================================================
+
+// waitForRefusal re-runs args until the output contains want — HA saves
+// core.config_entries about a second after a flow ends (its debounced save),
+// and the companion reads the file — and fails with the last output if it
+// never does.
+func waitForRefusal(t *testing.T, want string, args ...string) string {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		out, err := runHactlE2E(t, args...)
+		if err != nil && strings.Contains(out, want) {
+			return out
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%v never refused naming %q: err=%v\n%s", args, want, err, out)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+// waitEntriesForget registers a cleanup that, once the helper entries created
+// after it are deleted (cleanups run last-in first-out), waits until the
+// companion no longer finds entityID in any entry's options: HA saves
+// core.config_entries about a second after a delete too, and the next test
+// in the tier must not inherit the stale reference.
+func waitEntriesForget(t *testing.T, entityID string) {
+	t.Helper()
+	t.Cleanup(func() {
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			// Not runHactlE2E: its t.Context() is cancelled in a cleanup.
+			cmd := exec.CommandContext(context.Background(), hactlBin, //nolint:gosec // binary built from source in TestMain
+				"--dir", instanceDir, "ref", "scan", entityID, "--json", "--tokensmax", "0")
+			cmd.Env = append(os.Environ(), "HACTL_MANUAL_MODE=off")
+			stdout, err := cmd.Output()
+			var rows []struct {
+				Source string `json:"source"`
+			}
+			if err == nil && json.Unmarshal(stdout, &rows) == nil &&
+				!slices.ContainsFunc(rows, func(r struct {
+					Source string `json:"source"`
+				}) bool {
+					return r.Source == "entries"
+				}) {
+				return
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		t.Errorf("cleanup: the companion still finds %s in a config entry's options", entityID)
+	})
+}
+
+// TestE2EEntDeleteBlockedByAHelperOption — a template helper whose state
+// template names a ghost script blocks `ent delete` of it, naming the config
+// entry; --force-refs deletes it (D-284).
+func TestE2EEntDeleteBlockedByAHelperOption(t *testing.T) {
+	const key = "e2e_ghost_optref"
+	const ghost = "script." + key
+	makeGhostScript(t, key)
+	assertNoGhostCleanup(t, ghost)
+	waitEntriesForget(t, ghost)
+	refSrcFlow(t, "template", map[string]any{"next_step_id": "sensor"},
+		map[string]any{"name": "e2e optref reader", "state": "{{ states('" + ghost + "') }}"})
+
+	out := waitForRefusal(t, `(template "e2e optref reader")`, "ent", "delete", ghost)
+	t.Logf("ent delete %s (helper option), preview:\n%s", ghost, out)
+	if !strings.Contains(out, "still referenced") || !strings.Contains(out, "--force-refs") {
+		t.Errorf("the refusal does not say why or how past it:\n%s", out)
+	}
+	if out, err := runHactlE2E(t, "ent", "delete", "--confirm", ghost); err == nil || !strings.Contains(out, "config_entry:") {
+		t.Errorf("--confirm was not blocked: %v\n%s", err, out)
+	}
+	if !registryHas(t, ghost) {
+		t.Fatalf("%s left the registry although the delete was blocked", ghost)
+	}
+	if out, err := runHactlE2E(t, "ent", "delete", "--confirm", "--force-refs", ghost); err != nil ||
+		!strings.Contains(out, "deleted registry entry "+ghost) {
+		t.Fatalf("--force-refs: %v\n%s", err, out)
+	}
+	assertNoGhost(t, ghost)
+}
+
+// TestE2EEntDeleteBlockedByAnESPHomeNode — an ESPHome node file that imports a
+// ghost's state blocks `ent delete` of it, naming the file (D-284).
+func TestE2EEntDeleteBlockedByAnESPHomeNode(t *testing.T) {
+	const key = "e2e_ghost_espref"
+	const ghost = "script." + key
+	const dir = "esphome/e2e_delrefs"
+	makeGhostScript(t, key)
+	assertNoGhostCleanup(t, ghost)
+	node := "esphome:\n  name: e2e-delrefs\nbinary_sensor:\n  - platform: homeassistant\n    id: g\n    entity_id: " + ghost + "\n"
+	cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "hactl-companion-test-ha", "sh", "-c",
+		"mkdir -p /config/"+dir+" && cat > /config/"+dir+"/node.yaml")
+	cmd.Stdin = strings.NewReader(node)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: writing the node file: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.Background(), "docker", "exec", "hactl-companion-test-ha", "rm", "-rf", "/config/"+dir).Run()
+	})
+
+	out, err := runHactlE2E(t, "ent", "delete", "--confirm", ghost)
+	t.Logf("ent delete --confirm %s (esphome), err=%v:\n%s", ghost, err, out)
+	if err == nil || !strings.Contains(out, dir+"/node.yaml") || !strings.Contains(out, "--force-refs") {
+		t.Fatalf("an ESPHome reference did not block the delete: %v\n%s", err, out)
+	}
+	if !registryHas(t, ghost) {
+		t.Fatalf("%s left the registry although the delete was blocked", ghost)
+	}
+}
+
+// saveEnergyPrefs saves an energy configuration through HA's own API and
+// restores the one before it on cleanup (or an empty one: energy/save_prefs
+// has no delete, so "never set up" cannot come back).
+func saveEnergyPrefs(t *testing.T, prefs map[string]any) {
+	t.Helper()
+	ws := haapi.NewWSClient(haURL, haToken)
+	if err := ws.Connect(t.Context()); err != nil {
+		t.Fatalf("fixture: connecting to HA: %v", err)
+	}
+	before, err := ws.EnergyPrefsDocument(t.Context())
+	_ = ws.Close()
+	restore := map[string]any{"energy_sources": []any{}, "device_consumption": []any{}, "device_consumption_water": []any{}}
+	if err == nil {
+		for k := range restore {
+			if v, ok := before[k]; ok && v != nil {
+				restore[k] = v
+			}
+		}
+	}
+	haWSCommand(t, "energy/save_prefs", prefs)
+	t.Cleanup(func() { haWSCommand(t, "energy/save_prefs", restore) })
+}
+
+// TestE2EEntDeleteBlockedByAnEnergyPref — #228: an energy configuration that
+// names a ghost blocks `ent delete` of it with the energy path, and `ref scan`
+// lists the row (D-285).
+func TestE2EEntDeleteBlockedByAnEnergyPref(t *testing.T) {
+	const key = "e2e_ghost_energyref"
+	const ghost = "script." + key
+	makeGhostScript(t, key)
+	assertNoGhostCleanup(t, ghost)
+	saveEnergyPrefs(t, map[string]any{"device_consumption": []any{map[string]any{"stat_consumption": ghost}}})
+
+	const where = "energy: device_consumption[0].stat_consumption"
+	for _, extra := range [][]string{nil, {"--confirm"}} {
+		out, err := runHactlE2E(t, append([]string{"ent", "delete", ghost}, extra...)...)
+		t.Logf("ent delete %s %v (energy), err=%v:\n%s", ghost, extra, err, out)
+		if err == nil || !strings.Contains(out, where) || !strings.Contains(out, "--force-refs") {
+			t.Errorf("%v: an energy reference did not block the delete: %v\n%s", extra, err, out)
+		}
+	}
+	if !registryHas(t, ghost) {
+		t.Fatalf("%s left the registry although the delete was blocked", ghost)
+	}
+
+	stdout, stderr, err := runHactlE2EStreams(t, "ref", "scan", ghost, "--json", "--tokensmax", "0")
+	if err != nil {
+		t.Fatalf("ref scan --json: %v\n%s\n%s", err, stdout, stderr)
+	}
+	var rows []map[string]any
+	if jsonErr := json.Unmarshal([]byte(stdout), &rows); jsonErr != nil {
+		t.Fatalf("ref scan --json is not an array: %v\n%s", jsonErr, stdout)
+	}
+	found := false
+	for _, r := range rows {
+		if r["source"] == "energy" && r["path"] == "device_consumption[0].stat_consumption" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("ref scan %s lists no energy row: %v", ghost, rows)
+	}
+	if text, _ := runHactlE2E(t, "ref", "scan", ghost); !strings.Contains(text, " · energy") {
+		t.Errorf("ref scan's header does not name the energy configuration:\n%s", text)
+	}
+}
+
+// TestE2EDeviceDeleteBlockedByAHelperOption — a min_max helper over the
+// sensor of a removable device blocks `device delete`, naming the entry; the
+// preview with --force-refs counts the hit in the widened scope (D-284).
+func TestE2EDeviceDeleteBlockedByAHelperOption(t *testing.T) {
+	deviceID, entityID := scrapeDevice(t)
+	waitEntriesForget(t, entityID)
+	refSrcFlow(t, "min_max", map[string]any{"name": "e2e devdel optref",
+		"entity_ids": []string{entityID}, "type": "max", "round_digits": 2})
+
+	out := waitForRefusal(t, `(min_max "e2e devdel optref")`, "device", "delete", deviceID, "--ignore-idle")
+	t.Logf("device delete (helper option):\n%s", out)
+	if !strings.Contains(out, entityID+" in 1 place(s)") || !strings.Contains(out, "--force-refs") {
+		t.Errorf("the refusal does not name the entity and the way past it:\n%s", out)
+	}
+	if !registryHas(t, entityID) {
+		t.Fatalf("%s left the registry although the delete was blocked", entityID)
+	}
+	out, err := runHactlE2E(t, "device", "delete", deviceID, "--ignore-idle", "--force-refs", "--json")
+	if err != nil || !strings.Contains(out, `"references": "1 found in the config files, esphome/, the helpers' options, the energy configuration`) {
+		t.Errorf("--force-refs preview: %v\n%s", err, out)
+	}
+}
+
+// TestE2ERefValidateReportsAGhost — #229 / D-287: an automation that calls a
+// real restored ghost is a `ghost` row in `ref validate`, which --ghosts=false
+// counts as live.
+func TestE2ERefValidateReportsAGhost(t *testing.T) {
+	const ghostID = "e2e_validate_ghost"
+	const ghost = "automation." + ghostID
+	makeGhostAutomation(t, ghostID, "E2E Validate Ghost")
+	assertNoGhostCleanup(t, ghost)
+	const autoID = "e2e_validate_ghost_caller"
+	content := "id: " + autoID + "\nalias: E2E Validate Ghost Caller\nmode: single\n" +
+		"triggers:\n  - trigger: time\n    at: \"05:40:00\"\nactions:\n  - action: automation.trigger\n    target:\n      entity_id: " + ghost + "\n"
+	if out, err := runHactlE2E(t, "auto", "create", "--confirm", "-f", writeTempYAML(t, autoID+".yaml", content)); err != nil {
+		t.Fatalf("auto create: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _, _ = runHactlE2E(t, "auto", "delete", "--confirm", autoID) })
+
+	status := func(args ...string) any {
+		t.Helper()
+		stdout, stderr, err := runHactlE2EStreams(t, append([]string{"ref", "validate", "--json", "--tokensmax", "0"}, args...)...)
+		if err != nil {
+			t.Fatalf("ref validate --json %v: %v\n%s\n%s", args, err, stdout, stderr)
+		}
+		var rows []map[string]any
+		if jsonErr := json.Unmarshal([]byte(stdout), &rows); jsonErr != nil {
+			t.Fatalf("ref validate --json is not an array: %v\n%s", jsonErr, stdout)
+		}
+		for _, r := range rows {
+			if r["entity"] == ghost {
+				return r["status"]
+			}
+		}
+		return nil
+	}
+	if got := status(); got != "ghost" {
+		t.Errorf("ref validate: %s has status %v, want ghost", ghost, got)
+	}
+	if got := status("--ghosts=false"); got != nil {
+		t.Errorf("ref validate --ghosts=false: %s is a row (%v), want it counted as live", ghost, got)
+	}
+}

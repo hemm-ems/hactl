@@ -1731,6 +1731,12 @@ func renameScopeDetail(scope sweepScope) string {
 	if scope.dash.partial() {
 		parts = append(parts, strings.Join(scope.dash.unscanned, "; "))
 	}
+	if scope.energyErr != nil {
+		parts = append(parts, "energy configuration: "+scope.energyErr.Error())
+	}
+	if scope.entriesErr != nil {
+		parts = append(parts, "config entries: "+scope.entriesErr.Error())
+	}
 	return strings.Join(parts, "; ")
 }
 

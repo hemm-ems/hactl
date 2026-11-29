@@ -430,3 +430,13 @@ func TestPolicyConfigGrepSendsNoSources(t *testing.T) {
 		t.Errorf("policyConfigGrep's requests carried `sources`: %v", sent)
 	}
 }
+
+// refSearchedAll is a current companion's `searched` for a grep over every
+// source (D-263, D-284): helper entries only, as the grep route reads them.
+const refSearchedAll = `[{"source":"config","files":3,"present":true},` +
+	`{"source":"esphome","files":1,"present":true},` +
+	`{"source":"entries","entries":2,"present":true,"scope":"helpers"}]`
+
+// refSearchedWords is how entityRefScope names refSearchedAll's companion half
+// on an instance without an energy configuration.
+const refSearchedWords = "the config files, esphome/, the helpers' options, the energy configuration (none set up)"

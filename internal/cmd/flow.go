@@ -76,8 +76,14 @@ var flagConfigConfirm bool
 var configDeleteCmd = &cobra.Command{
 	Use:   "delete <entry_id>",
 	Short: "Delete a config entry (dry-run by default)",
-	Long:  "Delete a config entry by ID. Dry-run by default — use --confirm to apply.",
-	Args:  takes(1),
+	Long: "Delete a config entry by ID, and with it every device it owns and every entity it provides. " +
+		"Dry-run by default — use --confirm to apply. The dry run lists what goes (devices_removed, " +
+		"entities_removed) and what stays without its device (entities_detached), the entry's state, and " +
+		"runs ent delete's reference search over the entities it removes — the config files, ESPHome node " +
+		"files and helpers' options (companion), the energy configuration and every dashboard: a reference " +
+		"blocks the delete unless --force-refs, and a search that could not read everything (no companion, " +
+		"an unread file, dashboard or energy configuration) refuses unless --allow-partial.",
+	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigDelete(cmd.Context(), cmd.OutOrStdout(), args[0])
 	},
@@ -171,6 +177,11 @@ func init() {
 	configShowCmd.Flags().BoolVar(&flagConfigProbeOptions, "probe-options-flow", false,
 		"when no diagnostics platform exists, probe a transient options flow to read current values (starts then immediately aborts a flow; requires the entry to support options)")
 	configDeleteCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually delete (default is dry-run)")
+	configDeleteCmd.Flags().BoolVar(&flagConfigDeleteForceRefs, "force-refs", false,
+		"delete even when something still references an entity the delete removes (the references dangle)")
+	configDeleteCmd.Flags().BoolVar(&flagConfigDeleteAllowPartial, "allow-partial", false,
+		"delete even when the reference search could not read every source (no companion, an unread "+
+			"config file, dashboard or energy configuration)")
 	configOptionsCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually start the options flow (default is dry-run)")
 	configFlowStartCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually start the config flow (default is dry-run)")
 	configFlowStepCmd.Flags().StringVar(&flagFlowData, "data", "{}", "JSON data to submit to the flow step")
@@ -672,67 +683,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-func runConfigDelete(ctx context.Context, w io.Writer, entryID string) error {
-	cfg, err := config.Load(flagDir)
-	if err != nil {
-		return err
-	}
-	client := haapi.New(cfg.URL, cfg.Token)
-
-	// Resolve before planning: deleting a config entry removes every entity
-	// it owns, so a preview naming an entry HA does not have is a plan for a
-	// removal that cannot be reviewed.
-	entry, err := resolveConfigEntry(ctx, client, entryID)
-	if err != nil {
-		return err
-	}
-
-	// The plan (H-29): the entry, and every device and entity whose registry
-	// row names it — the cascade as a deliberate superset (a device of other
-	// entries too is checked), enumerated from the registries exactly as the
-	// request layer maps the delete; a device list that does not say which
-	// entries a device belongs to makes it every device and entity (D-76,
-	// D-88).
-	plan := newWritePlan("delete config entry").addRequestMapping(ctx, configEntryDeleteRequest(entryID))
-	note, err := checkWritePlan(w, !flagConfigConfirm, plan)
-	if err != nil {
-		return err
-	}
-
-	if !flagConfigConfirm {
-		return dryRun("delete config entry").
-			with("entry_id", entry.EntryID).
-			with("domain", entry.Domain).
-			with("title", entry.Title).
-			withPolicy(note).
-			render(w)
-	}
-
-	data, err := client.DeleteConfigEntry(ctx, entryID)
-	if err != nil {
-		return fmt.Errorf("deleting config entry: %w", err)
-	}
-
-	// HA's own answer is carried, not echoed. Echoing it made this the one
-	// write whose --json document had no `dry_run`, no `action` and no `ok`:
-	// valid JSON that a caller still could not tell from a preview, from an
-	// error, or from another command's output. `require_restart` is the one
-	// field HA sends and it is the one thing the caller has to act on, so it
-	// keeps its name inside the result.
-	res := done("delete config entry").
-		with("entry_id", entry.EntryID).
-		with("domain", entry.Domain).
-		with("title", entry.Title).
-		text("deleted config entry %q", entryID)
-	var haAnswer struct {
-		RequireRestart bool `json:"require_restart"`
-	}
-	if json.Unmarshal(data, &haAnswer) == nil {
-		res = res.with("require_restart", haAnswer.RequireRestart)
-	}
-	return res.render(w)
 }
 
 func runConfigOptions(ctx context.Context, w io.Writer, entryID string) error {

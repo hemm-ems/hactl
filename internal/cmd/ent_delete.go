@@ -60,10 +60,6 @@ const entDeleteUndo = "none through hactl. HA keeps a tombstone: if an integrati
 	"unique_id again, the entity comes back with its entity_id, area, labels and name (a tombstone " +
 	"without a config entry is purged after 30 days); the recorder history stays"
 
-// refSearchNotSearched names what the reference search cannot see (D-248),
-// for every command that runs it (`ent delete`, `device delete` — D-255).
-const refSearchNotSearched = "config-entry options, UI helpers' own config, sources outside /config (ESPHome)"
-
 var entDeleteCmd = &cobra.Command{
 	Use:   "delete [entity_id...]",
 	Short: "Remove the registry entry of a restored ghost entity (dry-run by default)",
@@ -381,13 +377,54 @@ func entDeleteRefuseNamed(rows []entDeleteRow, hint string) error {
 type entityRefs struct {
 	hits  map[string][]string // entity_id → "<location>: <path>"
 	scope sweepScope
+	// coverage is what the companion said it searched, merged over every
+	// chunk; nil searched when it said nothing (an older companion, D-284).
+	coverage searchCoverage
+	// asked is whether the companion answered at all.
+	asked bool
+	// energyOff: the instance has no energy configuration (D-285) — nothing
+	// there to search, which is not an unread source.
+	energyOff bool
 }
 
-// searchEntityReferences searches the config files and every dashboard for
-// the given entity ids at once (D-248): one word-bounded alternation per chunk
-// of ids through the companion, and one walk of every dashboard. It returns
-// the scope to its caller, which refuses on it. `ent delete` and `device
-// delete` (D-255) both search through it.
+// refSearchKinds is every kind of place the reference search reads (D-284,
+// D-285, D-288). TestEveryReferenceReaderCoversEverySource holds every command
+// that searches for references to this list, with a fixture per kind: a kind
+// added here and not to one reader fails that test, not a user's delete.
+var refSearchKinds = []string{
+	companion.RefSourceConfig, companion.RefSourceESPHome, companion.RefSourceEntries, "energy", "dashboard",
+}
+
+// notSearched names what the search cannot see, from what it searched: the
+// companion's own blind spots and, against an older companion, the sources it
+// does not read at all (D-284).
+func (r entityRefs) notSearched() string {
+	c := r.coverage
+	if !r.asked {
+		// The config half went unread; `references` says so. What a full
+		// search would not see either is still worth naming.
+		c = searchCoverage{searched: []companion.SearchedSource{
+			{Source: companion.RefSourceConfig, Present: true},
+			{Source: companion.RefSourceESPHome, Present: true},
+			{Source: companion.RefSourceEntries, Present: true, Scope: companion.SearchedScopeHelpers},
+		}}
+	}
+	return strings.TrimPrefix(c.notSearchedWords(), "not searched: ")
+}
+
+// searchEntityReferences is the reference search (D-248, D-284, D-285): one
+// search for every command that must know whether anything still names the
+// entities it removes — `ent delete`, `device delete` (D-255), `config delete`
+// (D-286), `stats clear` (D-258). It searches, for all the ids at once:
+//
+//   - through the companion, one word-bounded alternation per chunk of ids
+//     over the config files, the ESPHome node files and the helpers' options
+//     (refSearchSources, D-284);
+//   - the energy configuration, every string under any key that IS an id
+//     (D-285);
+//   - every dashboard, in one walk.
+//
+// It returns the scope to its caller, which refuses on it.
 func searchEntityReferences(ctx context.Context, s entityRefSources, ids []string) entityRefs {
 	out := entityRefs{hits: map[string][]string{}}
 	if len(ids) == 0 {
@@ -405,31 +442,8 @@ func searchEntityReferences(ctx context.Context, s entityRefSources, ids []strin
 		}
 	}
 
-	// Config half.
-	if s.cc == nil {
-		out.scope.configErr = s.ccErr
-	} else {
-		var truncated []string
-		for _, term := range entDeleteGrepTerms(ids) {
-			// The route default, on purpose (D-263 (g)): widening the delete
-			// check is an open decision, so it searches what it searched.
-			r, err := s.cc.RefGrep(ctx, term, true, false, nil)
-			if err != nil {
-				out.scope.configErr = fmt.Errorf("companion ref grep: %w", err)
-				break
-			}
-			out.scope.configSkipped = append(out.scope.configSkipped, unreadConfigFiles(r.Skipped)...)
-			if r.Truncated {
-				truncated = append(truncated, fmt.Sprintf("%d of %d hits", len(r.Hits), r.Total))
-			}
-			for _, h := range r.Hits {
-				attribute(h.Location+": "+h.Path, h.MatchedValue, h.Key, h.Path)
-			}
-		}
-		if out.scope.configErr == nil && len(truncated) > 0 {
-			out.scope.configErr = fmt.Errorf("the companion returned only %s", strings.Join(truncated, ", "))
-		}
-	}
+	searchConfigReferences(ctx, s, ids, &out, attribute)
+	searchEnergyReferences(ctx, s, ids, &out)
 
 	// Dashboard half.
 	dashboards, err := s.ws.DashboardList(ctx)
@@ -440,10 +454,81 @@ func searchEntityReferences(ctx context.Context, s entityRefSources, ids []strin
 	anyID := regexp.MustCompile(`(?i)\b(?:` + entDeleteAlternation(ids) + `)\b`)
 	matches, dashScope := matchDashboards(ctx, s.ws, dashboardScanTargets(dashboards), anyID.MatchString)
 	out.scope.dash = dashScope
+	out.coverage.dashboards = dashScope.scanned
 	for _, m := range matches {
 		attribute("dashboard "+m.dashboard+": "+m.path, m.value)
 	}
 	return out
+}
+
+// searchConfigReferences is the companion half: every source it has (D-284,
+// amending D-263 (g)). A chunk answered without `searched` comes from a
+// companion older than the parameter, which read the config files alone; the
+// whole search then reports that reach (coverage nil), not a partial one.
+func searchConfigReferences(ctx context.Context, s entityRefSources, ids []string, out *entityRefs,
+	attribute func(where string, texts ...string)) {
+	if s.cc == nil {
+		out.scope.configErr = s.ccErr
+		return
+	}
+	var truncated []string
+	var searched []companion.SearchedSource
+	older := false
+	for _, term := range entDeleteGrepTerms(ids) {
+		r, err := s.cc.RefGrep(ctx, term, true, false, refSearchSources)
+		if err != nil {
+			out.scope.configErr = fmt.Errorf("companion ref grep: %w", err)
+			return
+		}
+		if r.Searched == nil {
+			older = true
+		} else if searched == nil {
+			searched = r.Searched
+		}
+		out.scope.configSkipped = append(out.scope.configSkipped, unreadConfigFiles(r.Skipped)...)
+		if r.Truncated {
+			truncated = append(truncated, fmt.Sprintf("%d of %d hits", len(r.Hits), r.Total))
+		}
+		for _, h := range r.Hits {
+			ref := companion.EntryRef{Source: h.Source, EntryID: h.EntryID, Domain: h.Domain, Title: h.Title}
+			attribute(hitLocationText(h.Location, ref)+": "+h.Path, h.MatchedValue, h.Key, h.Path)
+		}
+	}
+	if len(truncated) > 0 {
+		out.scope.configErr = fmt.Errorf("the companion returned only %s", strings.Join(truncated, ", "))
+		return
+	}
+	out.asked = true
+	if !older {
+		out.coverage.searched = searched
+	}
+}
+
+// searchEnergyReferences is the energy half (D-285, moved here from `stats
+// clear`, D-258): every string of the energy configuration that IS one of the
+// ids — under any key, so `stat_rate`, `stat_soc`, `included_in_stat` and keys
+// a later HA adds are covered alike. No configuration, or no energy
+// integration at all, is nothing to search; any other failure is an unread
+// source.
+func searchEnergyReferences(ctx context.Context, s entityRefSources, ids []string, out *entityRefs) {
+	doc, err := s.ws.EnergyPrefsDocument(ctx)
+	switch {
+	case isEnergyAbsent(err):
+		out.energyOff = true
+		return
+	case err != nil:
+		out.scope.energyErr = err
+		return
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	walkEnergyStrings(doc, "", func(path, value string) {
+		if want[value] {
+			out.hits[value] = append(out.hits[value], "energy: "+path)
+		}
+	})
 }
 
 func entDeleteAlternation(ids []string) string {
@@ -591,7 +676,7 @@ func entDeletePreview(w io.Writer, rows []entDeleteRow, refs entityRefs, note *p
 		with("keeping", len(rows)-deleting).
 		with("references", entityRefSummary(refs, deleting, "nothing would be deleted",
 			"the entities listed as delete leave them dangling")).
-		with("not_searched", refSearchNotSearched).
+		with("not_searched", refs.notSearched()).
 		with("undo", entDeleteUndo).
 		withPolicy(note).
 		withHint("use --confirm to remove the registry entries listed as delete").
@@ -671,19 +756,61 @@ func entityRefSummary(refs entityRefs, searched int, idle, forced string) string
 	for _, w := range refs.hits {
 		found += len(w)
 	}
-	scope := fmt.Sprintf("%d of %d dashboard(s)", refs.scope.dash.scanned, refs.scope.dash.total())
-	if refs.scope.configReason() == nil {
-		scope = "the config files and " + scope
-	} else {
-		scope = "only " + scope + " (config files unread: " + refs.scope.configReason().Error() + ")"
-	}
 	if searched == 0 {
 		return "none searched — " + idle
 	}
+	scope := entityRefScope(refs)
 	if found == 0 {
 		return "none found in " + scope
 	}
 	return fmt.Sprintf("%d found in %s (--force-refs: %s)", found, scope, forced)
+}
+
+// entityRefScope is what the search read, in words: "the config files,
+// esphome/, the helpers' options, the energy configuration and 3 of 3
+// dashboard(s)" — or "only …" with what went unread, or the older companion's
+// reach (D-284).
+func entityRefScope(refs entityRefs) string {
+	var parts, unread, notes []string
+	switch reason := refs.scope.configReason(); {
+	case reason != nil:
+		unread = append(unread, "config files unread: "+reason.Error())
+	case !refs.coverage.reported():
+		parts = append(parts, "the config files")
+		notes = append(notes, "esphome/ and config-entry options not searched: "+olderCompanionNote)
+	default:
+		parts = append(parts, "the config files")
+		if _, ok := refs.coverage.has(companion.RefSourceESPHome); ok {
+			parts = append(parts, "esphome/")
+		}
+		if e, ok := refs.coverage.has(companion.RefSourceEntries); ok {
+			if e.Scope == companion.SearchedScopeHelpers {
+				parts = append(parts, "the helpers' options")
+			} else {
+				parts = append(parts, "the config entries' options")
+			}
+		}
+	}
+	switch {
+	case refs.scope.energyErr != nil:
+		unread = append(unread, "energy configuration unread: "+refs.scope.energyErr.Error())
+	case refs.energyOff:
+		parts = append(parts, "the energy configuration (none set up)")
+	default:
+		parts = append(parts, "the energy configuration")
+	}
+	words := fmt.Sprintf("%d of %d dashboard(s)", refs.scope.dash.scanned, refs.scope.dash.total())
+	if len(parts) > 0 {
+		words = strings.Join(parts, ", ") + " and " + words
+	}
+	if len(unread) > 0 {
+		words = "only " + words
+		notes = append(unread, notes...)
+	}
+	if len(notes) > 0 {
+		words += " (" + strings.Join(notes, "; ") + ")"
+	}
+	return words
 }
 
 // entDeleteLeftBehind reads the registry and the states back until every

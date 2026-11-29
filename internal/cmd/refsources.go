@@ -8,12 +8,12 @@ import (
 )
 
 // refSearchSources is what the user-facing search and rename commands — grep,
-// ref scan, ref replace, ent rename — ask the companion to search (D-263): the
-// include graph, the ESPHome node files and the options of config entries.
+// ref scan, ref replace, ent rename — and the delete commands' reference
+// search (searchEntityReferences, D-284) ask the companion to search (D-263):
+// the include graph, the ESPHome node files and the options of config entries.
 //
-// Two callers stay on the route default and must not use this:
-// policyConfigGrep (D-186, its verdicts cannot move) and searchEntityReferences
-// (the delete commands' reference check, D-248/D-255/D-258).
+// One caller stays on the route default and must not use this:
+// policyConfigGrep (D-186, its verdicts cannot move).
 var refSearchSources = companion.RefSourcesAll
 
 // olderCompanionNote is what an answer without `searched` adds: a companion
@@ -27,6 +27,10 @@ const olderCompanionNote = "the companion does not report which sources it searc
 type searchCoverage struct {
 	searched   []companion.SearchedSource
 	dashboards int
+	// energy is the energy half's words for a search that reads it (ref scan,
+	// D-285): "energy", "energy none" or "energy unread"; "" when the search
+	// does not read it (grep).
+	energy string
 }
 
 // reported reports whether the companion said what it searched.
@@ -54,6 +58,9 @@ func (c searchCoverage) searchedWords() string {
 		parts = append(parts, searchedSourceWords(s))
 	}
 	parts = append(parts, fmt.Sprintf("dashboards %d", c.dashboards))
+	if c.energy != "" {
+		parts = append(parts, c.energy)
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -111,7 +118,11 @@ func (c searchCoverage) notSearchedWords() string {
 // headerLine is the `searched:` line above a search's hits.
 func (c searchCoverage) headerLine() string {
 	if !c.reported() {
-		return "searched: " + searchedScope + " (" + notSearchedScope + "; " + olderCompanionNote + ")"
+		line := "searched: " + searchedScope
+		if c.energy != "" {
+			line += " · " + c.energy
+		}
+		return line + " (" + notSearchedScope + "; " + olderCompanionNote + ")"
 	}
 	return "searched: " + c.searchedWords()
 }
