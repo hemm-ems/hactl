@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/hemm-ems/hactl/internal/policy"
 )
@@ -95,6 +96,49 @@ func mapEntityRegistryRemove(c *call) (mapping, error) {
 	}
 	ch, err := check(policy.Delete, policy.KindEntity, id, "")
 	return mapping{checks: []Check{ch}}, err
+}
+
+// mapClearStatistics is `delete entity:<id>/stats` for each statistic id
+// (D-262). An external statistic (`domain:name`) has no entity and no address
+// in the policy grammar: the request is refused, never mapped onto an entity
+// it is not (D-257). A time range (start_time/end_time) clears part of the
+// same statistics and maps the same way.
+func mapClearStatistics(c *call) (mapping, error) {
+	raw, ok := c.req.Params["statistic_ids"]
+	if !ok || raw == nil {
+		return mapping{}, fmt.Errorf("parameter %q is missing", "statistic_ids")
+	}
+	var ids []string
+	switch list := raw.(type) {
+	case []any:
+		for _, v := range list {
+			s, isStr := v.(string)
+			if !isStr {
+				return mapping{}, fmt.Errorf("a statistic id is a %T, not a string", v)
+			}
+			ids = append(ids, s)
+		}
+	case []string:
+		ids = list
+	default:
+		return mapping{}, fmt.Errorf("statistic_ids is a %T, not a list", raw)
+	}
+	if len(ids) == 0 {
+		return mapping{}, errors.New("statistic_ids is empty")
+	}
+	var m mapping
+	for _, id := range ids {
+		if strings.Contains(id, ":") {
+			return mapping{}, refuse("no address", "an external statistic (%s) has no address in the policy grammar, "+
+				"so no profile can allow clearing it", id)
+		}
+		ch, err := check(policy.Delete, policy.KindEntity, id, "stats")
+		if err != nil {
+			return mapping{}, err
+		}
+		m.checks = append(m.checks, ch)
+	}
+	return m, nil
 }
 
 func mapDeviceRegistryUpdate(c *call) (mapping, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -427,10 +428,8 @@ func (f *answerFilter) apply(resp []byte) ([]byte, error) {
 		return f.list(resp, "", f.traceRow)
 	case reqmap.FilterTrace:
 		return f.object(resp, f.traceRun)
-	case reqmap.FilterStatisticIDs:
-		return f.list(resp, "", f.statisticRow)
-	case reqmap.FilterStatistics:
-		return f.statistics(resp)
+	case reqmap.FilterStatisticIDs, reqmap.FilterStatistics, reqmap.FilterStatisticIssues:
+		return f.recorderStatistics(resp)
 	case reqmap.FilterEnergyPrefs:
 		return f.object(resp, f.energyPrefs)
 	case reqmap.FilterConfigEntries:
@@ -471,6 +470,19 @@ func (f *answerFilter) apply(resp []byte) ([]byte, error) {
 		return f.serviceCall(resp)
 	}
 	return nil, fmt.Errorf("no filter for answers of kind %q", f.spec.Kind)
+}
+
+// recorderStatistics filters the three recorder statistics answers: the id
+// list, the rows, and the validation issues — each per `read entity:<id>/stats`.
+func (f *answerFilter) recorderStatistics(resp []byte) ([]byte, error) {
+	switch f.spec.Kind {
+	case reqmap.FilterStatisticIDs:
+		return f.list(resp, "", f.statisticRow)
+	case reqmap.FilterStatistics:
+		return f.statistics(resp)
+	default:
+		return f.statisticIssues(resp)
+	}
 }
 
 // --- generic shapes -----------------------------------------------------------
@@ -1245,6 +1257,27 @@ func (f *answerFilter) statistics(resp []byte) ([]byte, error) {
 			delete(m, id)
 			f.hidden += n
 			f.anon += n
+			changed = true
+		}
+	}
+	if !changed {
+		return resp, nil
+	}
+	return marshal(m)
+}
+
+// statisticIssues filters recorder/validate_statistics, a map keyed by
+// statistic id: an id the profile may not read is dropped with its issues,
+// counted once by its address as a listing row is.
+func (f *answerFilter) statisticIssues(resp []byte) ([]byte, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(resp, &m); err != nil {
+		return nil, fmt.Errorf("the answer is not an object: %w", err)
+	}
+	changed := false
+	for _, id := range slices.Sorted(maps.Keys(m)) {
+		if !f.statisticReadable(id) {
+			delete(m, id)
 			changed = true
 		}
 	}

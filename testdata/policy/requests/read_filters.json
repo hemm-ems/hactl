@@ -987,6 +987,59 @@
    }
   },
   {
+   "id": "stat-issues",
+   "why": "validate_statistics (stats ls): the answer's keys by entity:<statistic_id>/stats, a denied one hidden with its issues and counted once",
+   "row": "ws recorder/validate_statistics",
+   "policy": "reader",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/validate_statistics"
+    }
+   },
+   "answer": {
+    "sensor.energy": [
+     {
+      "type": "no_state",
+      "data": {
+       "statistic_id": "sensor.energy"
+      }
+     }
+    ],
+    "sensor.power": [
+     {
+      "type": "no_state",
+      "data": {
+       "statistic_id": "sensor.power"
+      }
+     },
+     {
+      "type": "units_changed",
+      "data": {
+       "statistic_id": "sensor.power",
+       "state_unit": "W",
+       "metadata_unit": "kW",
+       "supported_unit": "W, kW"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "answer": {
+     "sensor.energy": [
+      {
+       "type": "no_state",
+       "data": {
+        "statistic_id": "sensor.energy"
+       }
+      }
+     ]
+    },
+    "hidden": 1,
+    "masked": 0
+   }
+  },
+  {
    "id": "energy-prefs",
    "why": "each source by the statistics it names (D-142): a denied or external one hides its source; legacy grid flows item by item. Each hidden source, flow and device is a row the listing does not show and counts: four here, three of them behind sensor.power",
    "row": "ws energy/get_prefs",

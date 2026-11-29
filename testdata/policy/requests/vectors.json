@@ -739,6 +739,55 @@
    "facts_ref": "house"
   },
   {
+   "id": "ws-clear-statistics",
+   "why": "stats clear (D-262): delete entity:<id>/stats for each id the request names",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/clear_statistics",
+     "statistic_ids": [
+      "sensor.old_meter",
+      "sensor.old_temp"
+     ]
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws recorder/clear_statistics",
+    "checks": [
+     {
+      "verb": "delete",
+      "resource": "entity:sensor.old_meter/stats"
+     },
+     {
+      "verb": "delete",
+      "resource": "entity:sensor.old_temp/stats"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-clear-statistics-external",
+   "why": "an external statistic has no address (D-257): the whole request is refused, never mapped onto an entity",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/clear_statistics",
+     "statistic_ids": [
+      "sensor.old_meter",
+      "tibber:price"
+     ]
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws recorder/clear_statistics",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
    "id": "ws-devreg-fields",
    "why": "area_id, labels, name_by_user, field by field",
    "request": {
@@ -1727,6 +1776,23 @@
     "row": "ws recorder/list_statistic_ids",
     "checks": [],
     "filter": "statistic_ids"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-read-recorder-validate_statistics",
+   "why": "a read (W-2): what it names itself is checked before it is sent, its answer filtered before any command decodes it",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/validate_statistics"
+    }
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "ws recorder/validate_statistics",
+    "checks": [],
+    "filter": "statistic_issues"
    },
    "facts_ref": "house"
   },

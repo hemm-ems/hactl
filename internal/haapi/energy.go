@@ -96,3 +96,25 @@ func (ws *WSClient) EnergyGetPrefs(ctx context.Context) (*EnergyPreferences, err
 	}
 	return &prefs, nil
 }
+
+// EnergyPrefsDocument reads the Energy dashboard configuration whole, as the
+// generic document HA sent. `stats clear` walks every string in it for a
+// statistic id (#200): HA stores statistics under more keys than
+// EnergyPreferences types (stat_rate_*, stat_soc, stat_cost, included_in_stat,
+// device_consumption_water, …), and a reference under a key hactl does not
+// know must still keep the statistic. Unconfigured is the same error
+// EnergyGetPrefs answers.
+func (ws *WSClient) EnergyPrefsDocument(ctx context.Context) (map[string]any, error) {
+	result, err := ws.sendCommand(ctx, "energy/get_prefs", nil)
+	if err != nil {
+		return nil, err
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(result, &doc); err != nil {
+		return nil, fmt.Errorf("parsing energy preferences: %w", err)
+	}
+	if doc == nil {
+		return nil, fmt.Errorf("parsing energy preferences: HA answered %s, not an object", result)
+	}
+	return doc, nil
+}

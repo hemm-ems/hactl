@@ -104,6 +104,8 @@ var (
 		wsRow("recorder/get_statistics_metadata", Read, readStatistics(FilterStatisticIDs)),
 		wsRow("recorder/statistics_during_period", Read, readStatistics(FilterStatistics)),
 		wsRow("recorder/list_statistic_ids", Read, filtered(FilterStatisticIDs)),
+		wsRow("recorder/validate_statistics", Read, filtered(FilterStatisticIssues)),
+		wsRow("recorder/clear_statistics", Write, mapClearStatistics),
 		wsRow("energy/get_prefs", Read, filtered(FilterEnergyPrefs)),
 	}, helperCollectionRows())...)
 

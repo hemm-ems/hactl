@@ -52,6 +52,9 @@ func TestMain(m *testing.M) {
 	if policyEnforceHA != nil {
 		policyEnforceHA.Stop()
 	}
+	if statsHA != nil {
+		statsHA.Stop()
+	}
 	if setupBinDir != "" {
 		_ = os.RemoveAll(setupBinDir)
 	}

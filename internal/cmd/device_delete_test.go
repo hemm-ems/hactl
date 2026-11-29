@@ -719,7 +719,7 @@ func TestForceRefsIsHonouredByEveryCommandThatOffersIt(t *testing.T) {
 		}
 	})
 	sort.Strings(offering)
-	if want := []string{"hactl device delete", "hactl ent delete"}; !slices.Equal(offering, want) {
+	if want := []string{"hactl device delete", "hactl ent delete", "hactl stats clear"}; !slices.Equal(offering, want) {
 		t.Fatalf("--force-refs is offered by %v, want %v — a new command offering it proves its meaning here", offering, want)
 	}
 
@@ -743,6 +743,21 @@ func TestForceRefsIsHonouredByEveryCommandThatOffersIt(t *testing.T) {
 			t.Errorf("without --force-refs: %v\n%s", err, out)
 		}
 		if out, err := runPolicyCLI(t, rig.dir, "device", "delete", "strip", "--ignore-idle", "--force-refs", "--confirm"); err != nil {
+			t.Errorf("with --force-refs: %v\n%s", err, out)
+		}
+	})
+	t.Run("stats clear", func(t *testing.T) {
+		r := newStatsRig(t, true).gone("sensor.grid_import")
+		r.energy = gridEnergyPrefs()
+		if out, err := r.run("clear", "sensor.grid_import", "--confirm"); err == nil || !strings.Contains(err.Error(), "--force-refs") {
+			t.Errorf("named, without --force-refs: %v\n%s", err, out)
+		}
+		if out, err := r.run("clear", "--orphaned", "--confirm"); err != nil || !strings.Contains(out, "kept sensor.grid_import") {
+			t.Errorf("--orphaned, without --force-refs: %v\n%s", err, out)
+		}
+		r.assertNothingCleared("without --force-refs")
+		if out, err := r.run("clear", "--orphaned", "--force-refs", "--confirm"); err != nil ||
+			!strings.Contains(out, "cleared sensor.grid_import") {
 			t.Errorf("with --force-refs: %v\n%s", err, out)
 		}
 	})

@@ -294,7 +294,7 @@ var manualSample = map[string]string{
 	"entity:<id>/state":                 "entity:light.x/state",
 	"/attr/<name>":                      "entity:light.x/attr/brightness",
 	"/history":                          "entity:light.x/history",
-	"/stats":                            "entity:light.x/stats",
+	"entity:<id>/stats":                 "entity:sensor.x/stats",
 	"automation:<id>/trace":             "automation:a1/trace",
 	"script:<id>/trace":                 "script:s1/trace",
 	"helper:<domain>/<id>/config":       "helper:input_boolean/h1/config",

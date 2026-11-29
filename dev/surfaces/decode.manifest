@@ -79,6 +79,7 @@ internal/policy/enforce/readfilter.go:(*answerFilter).refHits = proven: TestRead
 internal/policy/enforce/readfilter.go:(*answerFilter).serviceCall = proven: TestAShownAnswerFilterNeverFailsTheWrite
 internal/policy/enforce/readfilter.go:(*answerFilter).serviceDomain = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:(*answerFilter).statistics = proven: TestReadFilterRefusesAnAnswerItCannotRead
+internal/policy/enforce/readfilter.go:(*answerFilter).statisticIssues = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:decodeRow = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:(*answerFilter).maskState = exempt: decodes a state's attributes only to mask them by name; attributes that are no object are masked whole (`<denied>`), so a decode that yields nothing never shows an unchecked value
 internal/policy/enforce/readfilter.go:stringField = exempt: reads one string field of a row to address it; absent, null or not a string answers "no address", and a row without one is hidden (D-141), never shown unchecked

@@ -148,6 +148,10 @@ var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys
 	// The agent's own audit log, local: a line that decodes to nothing is
 	// shown as an empty line, never as a Home Assistant answer.
 	"internal/cmd/agent.go:lastAuditLine:l": "hactl's own audit log line, read back for `agent ls`; no wire, no Home Assistant answer",
+	// A generic document walked for strings, never rendered as an answer.
+	"internal/haapi/energy.go:EnergyPrefsDocument:doc": "decodes into map[string]any, which `stats clear` only walks for " +
+		"statistic ids (#200); a null answer is refused right after the decode, and the unconfigured case is HA's WS error " +
+		"(\"No prefs\") before it — the typed EnergyPreferences decode beside it is the one that renders",
 	// The policy gate's own reads (H-29). Each fails closed on its own terms:
 	// an absent referenced_entities is an error, never an empty reach; an
 	// absent config_entries makes the answer incomplete; an outgoing message
@@ -273,6 +277,9 @@ var identityFieldEvidence = map[string]string{
 	"StatisticMetadata.statistic_id": "oracle 2026-10-29 (HA 2026.10.4, TestOracleStatisticsMetadataNamesOnlyKnownIds): " +
 		"recorder/get_statistics_metadata answers one element per KNOWN id, each carrying the id it describes; " +
 		"an unknown id is absent from the list, never present with a blank id",
+	"StatisticIssue.type": "oracle 2026-11-29 (HA 2026.11.2, TestOracleValidateStatisticsShape): every issue " +
+		"recorder/validate_statistics answers is an object whose type is a non-empty string (no_state for a statistic " +
+		"whose sensor is gone); an id it reports nothing for is absent from the answer (observed for an external statistic), not present with a blank issue",
 	"StatisticRow.start": "oracle 2026-10-29 (HA 2026.10.4, TestOracleStatisticsRowsMatchHA): every " +
 		"recorder/statistics_during_period row carries start as epoch milliseconds — it is the period the " +
 		"row aggregates, so a row without one is not a row; an empty window is an absent key, not a blank row",

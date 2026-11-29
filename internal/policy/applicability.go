@@ -40,6 +40,8 @@ type applicableRow struct {
 var applicability = []applicableRow{
 	{kind: KindEntity, verbs: []Verb{Control, Create, Delete}, show: "entity:<id>"},
 	{kind: KindEntity, sub: []string{"registry", "*"}, verbs: []Verb{Edit}, show: "entity:<id>/registry/<field>"},
+	// delete on an entity's statistics is `stats clear` (D-262).
+	{kind: KindEntity, sub: []string{"stats"}, verbs: []Verb{Delete}, show: "entity:<id>/stats"},
 	{kind: KindDevice, verbs: []Verb{Delete}, show: "device:<id>"},
 	{kind: KindDevice, sub: []string{"registry", "*"}, verbs: []Verb{Edit}, show: "device:<id>/registry/<field>"},
 	{kind: KindArea, verbs: []Verb{Edit, Create, Delete}, show: "area:<id>"},

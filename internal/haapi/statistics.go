@@ -3,6 +3,7 @@ package haapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -141,4 +142,57 @@ func (ws *WSClient) ListStatisticIDs(ctx context.Context) ([]StatisticMetadata, 
 		return nil, err
 	}
 	return meta, nil
+}
+
+// StatisticIssue is one finding of recorder/validate_statistics: a type
+// (`no_state`, `units_changed`, `entity_no_longer_recorded`, …) and the data
+// HA attaches to it, usually `{statistic_id: …}` plus type-specific keys.
+// The data is kept whole — hactl renders the type and passes the rest on.
+type StatisticIssue struct {
+	Data map[string]any `json:"data"`
+	Type string         `json:"type"`
+}
+
+// Identity reports the issue type — an issue without one says nothing.
+func (i *StatisticIssue) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "type", Value: &i.Type}}
+}
+
+// ValidateStatistics returns HA's own statistics validation (`stats ls`,
+// #200): an object keyed by statistic id, each value the list of issues for
+// that id. Only recorder-source statistics are validated, so an external
+// statistic (`domain:name`) is never named (HA source:
+// components/sensor/recorder.py validate_statistics; wire shape pinned by
+// TestOracleValidateStatisticsShape).
+func (ws *WSClient) ValidateStatistics(ctx context.Context) (map[string][]StatisticIssue, error) {
+	result, err := ws.sendCommand(ctx, "recorder/validate_statistics", nil)
+	if err != nil {
+		return nil, err
+	}
+	var byID map[string][]StatisticIssue
+	if err := json.Unmarshal(result, &byID); err != nil {
+		return nil, fmt.Errorf("parsing statistics validation: %w", err)
+	}
+	if err := degeneracy.Check("recorder/validate_statistics", &byID); err != nil {
+		return nil, err
+	}
+	return byID, nil
+}
+
+// ClearStatistics asks HA's recorder to delete every row and the metadata of
+// the given statistics. HA queues the job and answers once it ran, or after
+// 10 s with error code `timeout` while the job stays queued (HA source:
+// components/recorder/websocket_api.py ws_clear_statistics) — so neither a
+// success nor a timeout is proof of what is gone; the caller reads the
+// metadata back (TestOracleClearStatisticsResultAndAbsence).
+func (ws *WSClient) ClearStatistics(ctx context.Context, ids []string) error {
+	_, err := ws.sendCommand(ctx, "recorder/clear_statistics", map[string]any{"statistic_ids": ids})
+	return err
+}
+
+// IsClearStatisticsTimeout reports whether err is HA's "still queued" answer
+// to recorder/clear_statistics: not a failure, an unconfirmed success.
+func IsClearStatisticsTimeout(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Code == "timeout"
 }

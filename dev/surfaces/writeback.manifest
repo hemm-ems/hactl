@@ -138,6 +138,12 @@ hactl ent rename = proven: TestE2EEntRenameCLI
 # ent delete (one registry remove per ghost): the Docker test reads the
 # registry and the states back over HA's own API (registryHas, haStateOf).
 hactl ent delete = proven: TestE2EEntDeleteRemovesAGhost
+
+# stats clear: the Docker test reads HA's own statistics metadata, rows and
+# validation over raw WS after the confirmed run (gone), and that the kept
+# energy-referenced and disabled-entity statistics are still there.
+hactl stats clear = proven: TestStatsClearOrphanedRoundTrip
+
 #
 # config flow-start/flow-step/delete: read HA's own config-entry list over REST
 # after each step, with the entry's title and state as witnesses. flow-start's

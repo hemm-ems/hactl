@@ -201,7 +201,7 @@ func TestVerbNotApplicableFindings(t *testing.T) {
 		{CodeVerbNotApplicable, "p", `allow "area:*" [control edit]`, 8,
 			`"control" does not apply at area:* — no command asks for it there, so the rule decides nothing for it (no command asks for control on any area)`},
 		{CodeVerbNotApplicable, "p", `allow "entity:*/registry/labels" [delete]`, 9,
-			`"delete" does not apply at entity:*/registry/labels — no command asks for it there, so the rule decides nothing for it (delete on entity is checked at: entity:<id>)`},
+			`"delete" does not apply at entity:*/registry/labels — no command asks for it there, so the rule decides nothing for it (delete on entity is checked at: entity:<id>, entity:<id>/stats)`},
 		{CodeVerbNotApplicable, "p", `allow "entity:*/state" [control]`, 10,
 			`"control" does not apply at entity:*/state — no command asks for it there, so the rule decides nothing for it (control on entity is checked at: entity:<id>)`},
 		{CodeVerbNotApplicable, "p", `deny "entity:*/state" [read control edit]`, 12,

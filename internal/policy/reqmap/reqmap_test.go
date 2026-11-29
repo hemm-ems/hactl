@@ -146,6 +146,24 @@ var writeVectors = []vector{
 		checks: []string{"delete entity:automation.x"},
 	},
 	{
+		name: "clear statistics is delete entity:<id>/stats for each id (D-262)",
+		req:  ws("recorder/clear_statistics", map[string]any{"statistic_ids": []any{"sensor.old_meter", "sensor.old_temp"}}),
+		disp: reqmap.Write, row: "ws recorder/clear_statistics",
+		checks: []string{"delete entity:sensor.old_meter/stats", "delete entity:sensor.old_temp/stats"},
+	},
+	{
+		name: "clearing an external statistic is refused: it has no address (D-257)",
+		req:  ws("recorder/clear_statistics", map[string]any{"statistic_ids": []any{"sensor.old_meter", "tibber:price"}}),
+		disp: reqmap.Unmappable, row: "ws recorder/clear_statistics",
+		refused: "fail-closed: no address",
+	},
+	{
+		name: "a clear naming no statistic is unmappable",
+		req:  ws("recorder/clear_statistics", map[string]any{"statistic_ids": []any{}}),
+		disp: reqmap.Unmappable, row: "ws recorder/clear_statistics",
+		refused: "fail-closed: unmappable request",
+	},
+	{
 		name: "device registry update maps area_id, labels, name_by_user",
 		req:  ws("config/device_registry/update", map[string]any{"device_id": "dev1", "area_id": "kitchen", "labels": []any{}, "name_by_user": "x"}),
 		disp: reqmap.Write, row: "ws config/device_registry/update",
@@ -615,6 +633,7 @@ var readVectors = []vector{
 	{name: "statistics metadata skips external statistics", req: ws("recorder/get_statistics_metadata", map[string]any{"statistic_ids": []any{"sensor.power", "tibber:price"}}), disp: reqmap.Read, row: "ws recorder/get_statistics_metadata", checks: []string{"read entity:sensor.power/stats"}, filter: reqmap.FilterStatisticIDs},
 	{name: "statistics during period", req: ws("recorder/statistics_during_period", map[string]any{"statistic_ids": []any{"sensor.power"}}), disp: reqmap.Read, row: "ws recorder/statistics_during_period", checks: []string{"read entity:sensor.power/stats"}, filter: reqmap.FilterStatistics},
 	{name: "statistic ids", req: ws("recorder/list_statistic_ids", nil), disp: reqmap.Read, row: "ws recorder/list_statistic_ids", filter: reqmap.FilterStatisticIDs},
+	{name: "statistics validation", req: ws("recorder/validate_statistics", nil), disp: reqmap.Read, row: "ws recorder/validate_statistics", filter: reqmap.FilterStatisticIssues},
 	{name: "energy prefs", req: ws("energy/get_prefs", nil), disp: reqmap.Read, row: "ws energy/get_prefs", filter: reqmap.FilterEnergyPrefs},
 
 	{name: "flow handlers", req: rest("GET", "/api/config/config_entries/flow_handlers", ""), disp: reqmap.Exempt, row: "rest GET /api/config/config_entries/flow_handlers"},
