@@ -1,7 +1,7 @@
 {
  "about": "Read-filter vectors for W-2 (manual \"Enforcement (reads)\", D-138..D-147). One or more per read row of dev/surfaces/policy.manifest. A request goes in under a named policy; it is refused before it is sent (expect.refused names the deciding rule), or its answer goes through the session's filter and comes out as expect.answer (compared as JSON), with expect.hidden things dropped and expect.masked parts reading <denied> — counted as the rows the listing does not show: a thing several answers build into one row (an entity's state and registry row) once, by its address; an occurrence (a logbook row, a history or statistics point, a trace, a search hit, an energy source) each time. `files` are config files the filter may read for a hit's typed owner.",
  "policies": {
-  "reader": "version: 1\nactive: reader\nprofiles:\n  reader:\n    deny:\n      \"entity:lock.*\": [read]\n      \"entity:sensor.temp/attr/secret\": [read]\n      \"entity:sensor.temp/registry/labels\": [read]\n      \"entity:sensor.temp/registry/area_id\": [read]\n      \"entity:light.kitchen/state\": [read]\n      \"entity:light.kitchen/history\": [read]\n      \"entity:sensor.power/stats\": [read]\n      \"entity:zone.home/attr/latitude\": [read]\n      \"device:dev_lock\": [read]\n      \"device:dev_hue1/registry/name_by_user\": [read]\n      \"area:vault\": [read]\n      \"label:secret\": [read]\n      \"floor:basement\": [read]\n      \"dashboard:private\": [read]\n      \"dashboard:main/views/secret\": [read]\n      \"automation:prod_*\": [read]\n      \"script:wipe\": [read]\n      \"template:tpl_secret\": [read]\n      \"helper:input_boolean/alarm\": [read]\n      \"config_entry:01ZWAVE\": [read]\n      \"config_entry:01HUEENTRY/options\": [read]\n      \"service:lock.*\": [read]\n      \"file:secrets.yaml\": [read]\n      \"file:template.yaml/block/tpl_secret\": [read]\n      \"system:logs\": [read]\n      \"system:wireguard\": [read]\n      \"system:check_config\": [read]\n",
+  "reader": "version: 1\nactive: reader\nprofiles:\n  reader:\n    deny:\n      \"entity:lock.*\": [read]\n      \"entity:sensor.temp/attr/secret\": [read]\n      \"entity:sensor.temp/registry/labels\": [read]\n      \"entity:sensor.temp/registry/area_id\": [read]\n      \"entity:light.kitchen/state\": [read]\n      \"entity:light.kitchen/history\": [read]\n      \"entity:sensor.power/stats\": [read]\n      \"entity:zone.home/attr/latitude\": [read]\n      \"device:dev_lock\": [read]\n      \"device:dev_hue1/registry/name_by_user\": [read]\n      \"area:vault\": [read]\n      \"label:secret\": [read]\n      \"floor:basement\": [read]\n      \"dashboard:private\": [read]\n      \"dashboard:main/views/secret\": [read]\n      \"automation:prod_*\": [read]\n      \"script:wipe\": [read]\n      \"template:tpl_secret\": [read]\n      \"helper:input_boolean/alarm\": [read]\n      \"config_entry:01ZWAVE\": [read]\n      \"config_entry:01HUEENTRY/options\": [read]\n      \"service:lock.*\": [read]\n      \"file:secrets.yaml\": [read]\n      \"file:esphome/garage.yaml\": [read]\n      \"file:template.yaml/block/tpl_secret\": [read]\n      \"system:logs\": [read]\n      \"system:wireguard\": [read]\n      \"system:check_config\": [read]\n",
   "templater": "version: 1\nactive: reader\nprofiles:\n  reader:\n    deny:\n      \"entity:lock.*\": [read]\n      \"entity:sensor.temp/attr/secret\": [read]\n      \"entity:sensor.temp/registry/labels\": [read]\n      \"entity:sensor.temp/registry/area_id\": [read]\n      \"entity:light.kitchen/state\": [read]\n      \"entity:light.kitchen/history\": [read]\n      \"entity:sensor.power/stats\": [read]\n      \"entity:zone.home/attr/latitude\": [read]\n      \"device:dev_lock\": [read]\n      \"device:dev_hue1/registry/name_by_user\": [read]\n      \"area:vault\": [read]\n      \"label:secret\": [read]\n      \"floor:basement\": [read]\n      \"dashboard:private\": [read]\n      \"dashboard:main/views/secret\": [read]\n      \"automation:prod_*\": [read]\n      \"script:wipe\": [read]\n      \"template:tpl_secret\": [read]\n      \"helper:input_boolean/alarm\": [read]\n      \"config_entry:01ZWAVE\": [read]\n      \"config_entry:01HUEENTRY/options\": [read]\n      \"service:lock.*\": [read]\n      \"file:secrets.yaml\": [read]\n      \"file:template.yaml/block/tpl_secret\": [read]\n      \"system:logs\": [read]\n      \"system:wireguard\": [read]\n      \"system:check_config\": [read]\n    allow:\n      \"system:template\": [read]\n",
   "open": "version: 1\nactive: open\nprofiles:\n  open:\n    deny:\n      \"entity:lock.*\": [control]\n",
   "blind": "version: 1\nactive: blind\nprofiles:\n  blind:\n    default: deny\n",
@@ -2148,6 +2148,396 @@
        "location": "automations.yaml",
        "key_hits": 0,
        "value_hits": 1
+      }
+     ]
+    },
+    "hidden": 2,
+    "masked": 0
+   }
+  },
+  {
+   "id": "ref-scan-sources-entries",
+   "why": "D-263 (f): an entries hit by read config_entry:<entry_id>/options — a deny on the entry and one on its options each hide it, another entry's hit stays; `searched` names no resource and passes as sent",
+   "row": "companion GET /v1/ref/scan",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/ref/scan?target=light.desk&sources=config%2Cesphome%2Centries"
+   },
+   "answer": {
+    "target": "light.desk",
+    "hits": [
+     {
+      "location": "automations.yaml",
+      "path": "[0].triggers[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "config"
+     },
+     {
+      "location": "automations.yaml",
+      "path": "[1].triggers[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "config"
+     },
+     {
+      "location": "config_entry:01ZWAVE",
+      "path": "options.lock_entity",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01ZWAVE",
+      "domain": "zwave_js",
+      "title": "Z-Wave"
+     },
+     {
+      "location": "config_entry:01HUEENTRY",
+      "path": "options.light",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01HUEENTRY",
+      "domain": "hue",
+      "title": "Hue"
+     },
+     {
+      "location": "config_entry:01GROUP",
+      "path": "options.entities[0]",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01GROUP",
+      "domain": "group",
+      "title": "Desk lights"
+     }
+    ],
+    "searched": [
+     {
+      "source": "config",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "esphome",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "entries",
+      "entries": 4,
+      "present": true,
+      "scope": "all"
+     }
+    ]
+   },
+   "files": {
+    "automations.yaml": "- id: prod_heating\n  triggers:\n  - trigger: state\n    entity_id: light.desk\n- id: morning_light\n  triggers:\n  - trigger: state\n    entity_id: light.desk\n"
+   },
+   "expect": {
+    "answer": {
+     "target": "light.desk",
+     "hits": [
+      {
+       "location": "automations.yaml",
+       "path": "[1].triggers[0].entity_id",
+       "matched_value": "light.desk",
+       "source": "config"
+      },
+      {
+       "location": "config_entry:01GROUP",
+       "path": "options.entities[0]",
+       "matched_value": "light.desk",
+       "source": "entries",
+       "entry_id": "01GROUP",
+       "domain": "group",
+       "title": "Desk lights"
+      }
+     ],
+     "searched": [
+      {
+       "source": "config",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "esphome",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "entries",
+       "entries": 4,
+       "present": true,
+       "scope": "all"
+      }
+     ]
+    },
+    "hidden": 3,
+    "masked": 0
+   }
+  },
+  {
+   "id": "ref-scan-sources-esphome",
+   "why": "D-263 (f): an esphome hit by read file:<location> alone — no typed owner lives in a node file, so a profile that denies automation owners still keeps a node hit no fetched file places, and a denied node file hides its hit",
+   "row": "companion GET /v1/ref/scan",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/ref/scan?target=light.desk&sources=config%2Cesphome%2Centries"
+   },
+   "answer": {
+    "target": "light.desk",
+    "hits": [
+     {
+      "location": "esphome/kitchen.yaml",
+      "path": "sensor[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "esphome"
+     },
+     {
+      "location": "esphome/garage.yaml",
+      "path": "binary_sensor[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "esphome"
+     }
+    ],
+    "searched": [
+     {
+      "source": "config",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "esphome",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "entries",
+      "entries": 4,
+      "present": true,
+      "scope": "all"
+     }
+    ]
+   },
+   "expect": {
+    "answer": {
+     "target": "light.desk",
+     "hits": [
+      {
+       "location": "esphome/kitchen.yaml",
+       "path": "sensor[0].entity_id",
+       "matched_value": "light.desk",
+       "source": "esphome"
+      }
+     ],
+     "searched": [
+      {
+       "source": "config",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "esphome",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "entries",
+       "entries": 4,
+       "present": true,
+       "scope": "all"
+      }
+     ]
+    },
+    "hidden": 1,
+    "masked": 0
+   }
+  },
+  {
+   "id": "ref-grep-sources-entries-esphome",
+   "why": "D-263 (f): grep's entries and esphome hits as ref/scan's, and each `sources` row by the same rule as its hits — a hidden entry's or node file's row is dropped and the total lowered",
+   "row": "companion GET /v1/ref/grep",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/ref/grep?term=light.desk&sources=config%2Cesphome%2Centries"
+   },
+   "answer": {
+    "term": "light.desk",
+    "hits": [
+     {
+      "location": "automations.yaml",
+      "path": "[1].triggers[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "config",
+      "kind": "value",
+      "key": "entity_id"
+     },
+     {
+      "location": "config_entry:01GROUP",
+      "path": "options.entities[0]",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01GROUP",
+      "domain": "group",
+      "title": "Desk lights",
+      "kind": "value",
+      "key": "entity_id"
+     },
+     {
+      "location": "config_entry:01HUEENTRY",
+      "path": "options.light",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01HUEENTRY",
+      "domain": "hue",
+      "title": "Hue",
+      "kind": "value",
+      "key": "entity_id"
+     },
+     {
+      "location": "esphome/kitchen.yaml",
+      "path": "sensor[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "esphome",
+      "kind": "value",
+      "key": "entity_id"
+     },
+     {
+      "location": "esphome/garage.yaml",
+      "path": "binary_sensor[0].entity_id",
+      "matched_value": "light.desk",
+      "source": "esphome",
+      "kind": "value",
+      "key": "entity_id"
+     }
+    ],
+    "total": 5,
+    "truncated": false,
+    "sources": [
+     {
+      "source": "config",
+      "location": "automations.yaml",
+      "key_hits": 0,
+      "value_hits": 1
+     },
+     {
+      "source": "entries",
+      "location": "config_entry:01GROUP",
+      "key_hits": 0,
+      "value_hits": 1
+     },
+     {
+      "source": "entries",
+      "location": "config_entry:01HUEENTRY",
+      "key_hits": 0,
+      "value_hits": 1
+     },
+     {
+      "source": "esphome",
+      "location": "esphome/kitchen.yaml",
+      "key_hits": 0,
+      "value_hits": 1
+     },
+     {
+      "source": "esphome",
+      "location": "esphome/garage.yaml",
+      "key_hits": 0,
+      "value_hits": 1
+     }
+    ],
+    "searched": [
+     {
+      "source": "config",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "esphome",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "entries",
+      "entries": 3,
+      "present": true,
+      "scope": "helpers"
+     }
+    ]
+   },
+   "files": {
+    "automations.yaml": "- id: prod_heating\n  triggers:\n  - trigger: state\n    entity_id: light.desk\n- id: morning_light\n  triggers:\n  - trigger: state\n    entity_id: light.desk\n"
+   },
+   "expect": {
+    "answer": {
+     "term": "light.desk",
+     "hits": [
+      {
+       "location": "automations.yaml",
+       "path": "[1].triggers[0].entity_id",
+       "matched_value": "light.desk",
+       "source": "config",
+       "kind": "value",
+       "key": "entity_id"
+      },
+      {
+       "location": "config_entry:01GROUP",
+       "path": "options.entities[0]",
+       "matched_value": "light.desk",
+       "source": "entries",
+       "entry_id": "01GROUP",
+       "domain": "group",
+       "title": "Desk lights",
+       "kind": "value",
+       "key": "entity_id"
+      },
+      {
+       "location": "esphome/kitchen.yaml",
+       "path": "sensor[0].entity_id",
+       "matched_value": "light.desk",
+       "source": "esphome",
+       "kind": "value",
+       "key": "entity_id"
+      }
+     ],
+     "total": 3,
+     "truncated": false,
+     "sources": [
+      {
+       "source": "config",
+       "location": "automations.yaml",
+       "key_hits": 0,
+       "value_hits": 1
+      },
+      {
+       "source": "entries",
+       "location": "config_entry:01GROUP",
+       "key_hits": 0,
+       "value_hits": 1
+      },
+      {
+       "source": "esphome",
+       "location": "esphome/kitchen.yaml",
+       "key_hits": 0,
+       "value_hits": 1
+      }
+     ],
+     "searched": [
+      {
+       "source": "config",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "esphome",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "entries",
+       "entries": 3,
+       "present": true,
+       "scope": "helpers"
       }
      ]
     },

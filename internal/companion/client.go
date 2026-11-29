@@ -192,12 +192,17 @@ func (c *Client) RelatedEntity(ctx context.Context, entityID string, stale bool)
 }
 
 // RefScan calls GET /v1/ref/scan?target=<target> and returns every literal
-// reference to target across the config file !include graph.
-func (c *Client) RefScan(ctx context.Context, target string) (*RefScanResponse, error) {
+// reference to target across the config file !include graph — and, with
+// sources, across the other sources it names (D-263).
+//
+// An older companion ignores `sources` and answers over the include graph
+// alone, without `searched`: the caller tells the two apart by Searched == nil.
+func (c *Client) RefScan(ctx context.Context, target string, sources RefSources) (*RefScanResponse, error) {
 	if err := RefTargetError(target); err != nil {
 		return nil, err
 	}
 	q := url.Values{"target": {target}}
+	sources.addTo(q)
 	data, err := c.doGet(ctx, "/v1/ref/scan", q)
 	if err != nil {
 		return nil, err
@@ -216,8 +221,12 @@ func (c *Client) RefScan(ctx context.Context, target string) (*RefScanResponse, 
 // two engines' common subset is the command's job (validateGrepTerm), done
 // before anything is contacted; the companion refuses the same inputs with a
 // 400 on its own, which reaches the caller as an *haapi.HTTPStatusError.
-func (c *Client) RefGrep(ctx context.Context, term string, regex, caseSensitive bool) (*RefGrepResponse, error) {
+//
+// sources as RefScan; over entries, grep reads the helper domains alone (the
+// companion's GREP_ENTRY_DOMAINS, `searched[].scope: helpers`).
+func (c *Client) RefGrep(ctx context.Context, term string, regex, caseSensitive bool, sources RefSources) (*RefGrepResponse, error) {
 	q := url.Values{"term": {term}}
+	sources.addTo(q)
 	if regex {
 		q.Set("regex", "true")
 	}
@@ -230,6 +239,17 @@ func (c *Client) RefGrep(ctx context.Context, term string, regex, caseSensitive 
 	}
 	var r RefGrepResponse
 	return &r, decodeResponse("/v1/ref/grep", data, &r)
+}
+
+// param is the wire form: comma-separated, as the companion reads it.
+func (s RefSources) param() string { return strings.Join(s, ",") }
+
+// addTo sets `sources` on q, or leaves q alone for nil (the route default and
+// the pre-sources answer, byte for byte).
+func (s RefSources) addTo(q url.Values) {
+	if len(s) > 0 {
+		q.Set("sources", s.param())
+	}
 }
 
 // RefEntities calls GET /v1/ref/entities and returns every entity_id-shaped
@@ -247,7 +267,10 @@ func (c *Client) RefEntities(ctx context.Context) (*RefEntitiesResponse, error) 
 // RefReplace calls POST /v1/ref/replace to rewrite oldVal to newVal across the
 // config file !include graph. With dryRun the companion reports the changes
 // without writing; otherwise it rewrites each owning file.
-func (c *Client) RefReplace(ctx context.Context, oldVal, newVal string, dryRun bool) (*RefReplaceResponse, error) {
+//
+// sources widens what is searched, never what is written (companion C-19): a
+// hit outside the config source comes back in Unwritable and stays as it is.
+func (c *Client) RefReplace(ctx context.Context, oldVal, newVal string, dryRun bool, sources RefSources) (*RefReplaceResponse, error) {
 	// Both sides take the rule. The old value is the pattern, so a target that
 	// is not a whole token matches the interior of every id in the tree — `ref
 	// replace . X` planned 2747 rewrites of real config files. The new value is
@@ -259,7 +282,11 @@ func (c *Client) RefReplace(ctx context.Context, oldVal, newVal string, dryRun b
 	if err := RefTargetError(newVal); err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]any{"old": oldVal, "new": newVal, "dry_run": dryRun})
+	req := map[string]any{"old": oldVal, "new": newVal, "dry_run": dryRun}
+	if len(sources) > 0 {
+		req["sources"] = sources.param()
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, fmt.Errorf("encoding ref replace body: %w", err)
 	}

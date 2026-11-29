@@ -104,6 +104,13 @@ hactl auto delete <id> --confirm            # delete + reload
 hactl helper delete <id> --confirm
 hactl helper delete input_boolean.<id> --confirm   # a storage (UI) helper: backed up first, no companion
 ```
+Before deleting a helper, find what still points at it — a deleted id leaves every reference dangling, and the delete itself does not look everywhere:
+```
+hactl ref scan input_boolean.<id>    # config files, ESPHome node files, config-entry options, dashboards
+hactl ent related input_boolean.<id> # entities whose config entry names it (a group, min/max or template helper made in the UI)
+```
+`ref scan` names what it searched; what it cannot see (an ESPHome id built by substitution, a `bayesian` helper's observations) is listed under References.
+
 The preview names what would go (the alias, the domain, the entity_id). Deleting also removes the entity's registry entry, so the id does not linger as an `unavailable` ghost — see "Ghost entities". An automation or script whose config is already gone is a ghost: `auto delete` and `script delete` refuse it in the preview and name `hactl ent delete <entity_id>`, which removes what is left.
 
 ### "Organize entities with labels"
@@ -420,8 +427,17 @@ rewritten in the same pass. Only registry entities can be renamed. If the
 rewrite half fails after the registry half succeeded, the error names the
 completed half and the idempotent remediation (`ref replace <old> <new>
 --confirm`). Requires hactl-companion; `--allow-partial` mirrors `ref
-replace`. Under `--json`, the dry run is one plan object; a confirmed run
-returns the reference report (registry success is the exit code).
+replace`. It searches what `ref replace` searches, ESPHome node files and
+config-entry options included, and writes what `ref replace` writes: a
+reference in an ESPHome node or a helper's options is counted apart in the
+preview (`references` is what the rename rewrites, `unwritable_references` and
+`unwritable` what it found and cannot write) and refuses the run without
+`--allow-partial` — a confirmed run refuses **before the registry update**, so
+nothing is renamed. With `--allow-partial` the registry entry and the config
+and dashboard references are renamed, and the others are reported
+`skipped: <reason>` for you to change by hand. Under `--json`, the dry run is
+one plan object; a confirmed run returns the reference report (registry success
+is the exit code).
 
 `ent delete` removes the registry entry of a **restored ghost** (see "Ghost
 entities") and nothing else: an entity HA reports `unavailable` with
@@ -1175,24 +1191,43 @@ hactl grep balkony --json                   # one document: per-source counts + 
 hactl grep balkony --allow-partial --json   # answer from what could be read when a source is unavailable
 ```
 
-Requires hactl-companion — it reads the config half. `grep` answers "where does
-this **term** appear?" in one read-only call: every string value and every
-mapping key in the YAML config files (following `!include`, the same files `ref
-scan` reads) and every string value in every dashboard. It has no `--confirm`
-and never writes; to rename an id everywhere use `ref replace`, on the exact id.
+Requires hactl-companion — it reads every source but the dashboards. `grep`
+answers "where does this **term** appear?" in one read-only call: every string
+value and every mapping key in the YAML config files (following `!include`, the
+same files `ref scan` reads), in the ESPHome node files and in the options of
+helpers made in the UI, and every string value in every dashboard. It has no
+`--confirm` and never writes; to rename an id everywhere use `ref replace`, on
+the exact id.
 
-**What it searches.** Config files: string values and mapping keys (a key hit is
-where a script or YAML helper is *defined* — `licht_an:` under `script:` — which
-no value holds), reported with `kind` `key` or `value`. Dashboards: string
-values only (dashboard keys are card schema, never your words). Not searched:
-numbers and booleans, `!secret`/`!input` values, files nothing includes
-(esphome, blueprints, custom_components), config-entry options (where helpers
-and integrations set up in the UI keep their settings), and entity display
-names, registry data or states — for display names use the name search under
-"Filtering & discovery". `config files` lists more than `grep` searches: an
-ESPHome node's YAML is listed and readable there (`config file
-esphome/<node>.yaml`), but nothing includes it, so `grep` and `ref` never see
-it (D-50).
+**What it searches** (D-50, D-263) — four sources, each named in the answer with
+its count:
+
+- `config`: the config files Home Assistant loads — `configuration.yaml` and
+  everything it includes. String values and mapping keys (a key hit is where a
+  script or YAML helper is *defined* — `licht_an:` under `script:` — which no
+  value holds), reported with `kind` `key` or `value`.
+- `esphome`: every node file under `esphome/` (`esphome/<node>.yaml` and the
+  packages beside it; `.esphome/` and `secrets.yaml` are not read). Nothing
+  includes these, so Home Assistant never loads them — the ESPHome add-on
+  compiles them into firmware — but they name entity ids (`homeassistant`
+  sensors, `on_…` actions), and a rename must know about them.
+- `entries`: the `options` of each config entry of a **helper** domain — the
+  helpers made in the UI (`group`, `min_max`, `template`, `threshold`,
+  `utility_meter`, `derivative`, `statistics`, … — 17 domains), which keep their
+  members and source entities there. Other integrations' entries are not read
+  by `grep` (their options are settings, not your words); `ref scan` reads every
+  entry's options. A hit's location is `config_entry:<entry_id>`, its path
+  starts with `options.`, and the row names the helper's domain and title.
+- `dashboard`: string values only (dashboard keys are card schema, never your
+  words).
+
+Not searched: numbers and booleans, `!secret`/`!input` values, blueprints and
+custom_components, config-entry `data` and subentries (a `bayesian` helper's
+observations live in subentries, so its watched entities are not found), and
+entity display names, registry data or states — for display names use the name
+search under "Filtering & discovery". An ESPHome id built by substitution
+(`${name}_temp`) is not the id it becomes, so a search for the id does not find
+it.
 
 **Matching.** A substring, case-insensitive by default, by the simple Unicode
 lowercase on both halves: `küche` finds `Küche` and `KÜCHE`, `istanbul` finds
@@ -1234,9 +1269,11 @@ length-limited; a pattern the companion cannot finish within its deadline
 (catastrophic backtracking) is refused with its message.
 
 **Output.** The answer opens with one line naming the term, the mode and the
-counts, then a summary with one row per source (`config` file or `dashboard`)
-and its exact `keys`/`values` hit counts — always complete, so you can see where
-the hits are before reading any. The hit rows follow (`source`, `location`,
+counts per source (`config files 2, esphome 1, entries 1, dashboards 3`), then a
+`searched:` line with what was read (`searched: config 142 files · esphome 23
+files · entries 61 helper entries · dashboards 9`), then a summary with one row
+per file, entry or dashboard and its exact `keys`/`values` hit counts — always
+complete, so you can see where the hits are before reading any. The hit rows follow (`source`, `location`,
 `path`, `key` = the enclosing mapping key such as `alias`, `entity` or
 `value_template`, `value`), capped by `--top` with `…+N more`; long values are
 shortened in the table and whole under `--json`/`--full`. Narrow a noisy term
@@ -1244,15 +1281,27 @@ rather than raising the caps: the per-source counts say where to look next. Each
 half returns at most **1,000** hit rows; beyond that the answer says
 `truncated` and gives that half's exact total — never a silently short list.
 `--json` is one object: `term`, `regex`, `case_sensitive`, `total`,
-`truncated`, `config` and `dashboards` (each `{total, truncated}`), `sources`
-(`{source, location, key_hits, value_hits}`), `hits` (`{source, location, path,
-key, kind, value}`), `partial` and `unread`.
+`truncated`, `config` (every companion source together) and `dashboards` (each
+`{total, returned, truncated}`), `sources` (`{source, location, key_hits,
+value_hits}`), `hits` (`{source, location, path, key, kind, value}`, plus
+`entry_id`, `domain` and `title` on an `entries` hit), `searched` (`{source,
+files|entries|dashboards, present, scope?}` — `present: false` is a source the
+instance does not have, such as no `esphome/` directory: a complete zero),
+`partial` and `unread`. `source` is `config`, `esphome`, `entries` or
+`dashboard`; there is no flag to narrow the sources — filter the rows.
 
-**A miss** reads `no hit for "<term>" in the config files Home Assistant loads
-(configuration.yaml and everything it includes) or any dashboard (…; not
-searched: …)` — a verified negative for that substring (or pattern) over both
-halves, and only over them: the line names the sources it did not search. After
-a partial sweep it reads `… in what could be searched` instead.
+**A miss** reads `no hit for "<term>" in config 142 files · esphome 23 files ·
+entries 61 helper entries · dashboards 9 (…; not searched: …)` — a verified
+negative for that substring (or pattern) over exactly what it names, and the
+line names what it did not search. After a partial sweep it reads `… in what
+could be searched` instead.
+
+**An older companion** (before the `sources` parameter) searches the include
+graph alone and does not say what it covered. hactl then says `the config files
+Home Assistant loads (configuration.yaml and everything it includes) or any
+dashboard`, names esphome and config-entry options as not searched, and adds
+`the companion does not report which sources it searched (an older version)`;
+`--json` has no `searched`. Update the add-on to search the other sources.
 
 **Partial sweeps** follow the `ref scan` rule (see References): an unread config
 file or dashboard is named in a `partial sweep: …` line above the answer;
@@ -1281,22 +1330,32 @@ hactl ref replace sensor.old sensor.new --confirm --allow-partial  # apply even 
 
 Requires hactl-companion — it is what reads the config directory. `ref` is the
 whole-instance version of `dash grep`/`dash replace`: YAML config files
-(following `!include`) **and** every dashboard in one pass. It reads the same
-sources as `grep` and misses the same ones: ESPHome node YAML, blueprints,
-custom_components, config-entry options (a template, group or min/max helper
-made in the UI names its source entities there), the registry and states. So
-before deleting or renaming an entity, also run `ent related <entity_id>`: it
-lists entities whose config entry names this one (`config-entry-reference`).
-A miss says which sources it covered and which it did not. `scan` finds
+(following `!include`), ESPHome node files, the options of config entries
+**and** every dashboard in one pass (D-263). `scan` and `replace` read the same
+sources as `grep`, with one difference: they read the options of **every**
+config entry, not only helpers', because an id is never noise. They miss what
+`grep` misses: ids an ESPHome node builds by substitution, config-entry `data`
+and subentries (a `bayesian` helper's observations), blueprints,
+custom_components, the registry and states. So before deleting or renaming an
+entity, also run `ent related <entity_id>`: it lists entities whose config
+entry names this one (`config-entry-reference`), which is how Home Assistant
+itself tracks a helper's sources. `scan` says what it searched above its table
+(`searched: config 142 files · esphome 23 files · entries 61 entries ·
+dashboards 9`), and a miss says the same and what it did not search; an older
+companion that does not report its sources gets the include-graph wording and
+says so, as in `grep`. `scan` finds
 references to an exact id, not free-text terms (a term inside values is
 `grep`, above; display names are the name search under "Filtering &
 discovery") — but its two halves do not match
 identically: dashboards match whole string values (exactly like `dash grep`),
 config files match the id as a word-bounded token, so `scan` **does** find an
 id inside a config-file template string (`{{ states('sensor.wp_vl') }}`) while
-never finding one inside a dashboard's. Reports `source` (`config` |
-`dashboard`), `location` (file name or dashboard), and `path`
-(`[1].trigger[0].entity_id`).
+never finding one inside a dashboard's. ESPHome files and entry options match
+like config files. Reports `source` (`config` | `esphome` | `entries` |
+`dashboard`), `location` (file name, `config_entry:<entry_id>` — shown with the
+helper's domain and title in text — or dashboard), and `path`
+(`[1].trigger[0].entity_id`, `options.entity_ids[0]`). `--json` is the bare
+array of these rows; filter on `source` to narrow it.
 
 **The target must be a whole token**: it has to start and end on a letter, digit
 or underscore, because the config half matches it with a word boundary at each
@@ -1382,6 +1441,22 @@ references in **YAML-mode dashboards**, which HA's API cannot write — under
 `--allow-partial` those are reported `skipped: yaml-mode` and everything else
 is renamed. A confirmed run is idempotent, so re-running after a partial
 failure is safe.
+
+**What `replace` finds but does not write** (D-263, companion C-19): a
+reference in an **ESPHome node file** (the change only takes effect after a
+reflash, and a node file is firmware source, not config Home Assistant reloads)
+or in a **config entry's options** (an entry changes through its options flow,
+`hactl config options <entry_id>`, never by editing `.storage`). Both are
+reported, never written. They refuse the run like YAML-mode dashboards do:
+without `--allow-partial` the preview shows the plan and then refuses, and a
+confirmed run refuses before writing anything, naming each reference and why —
+`esphome/livingroom.yaml at sensor[0].entity_id: esphome (reflash needed)`,
+`config_entry:01J… (min_max "Living room avg") at options.entity_ids[0]: config
+entry 01J… (use the options flow)`. Under `--allow-partial` they are rows with
+status `skipped: <reason>`, and the preview counts them apart from what it would
+rename: `dry-run: would rename "sensor.old" → "sensor.new" (5 occurrence(s));
+not written: 2 (esphome 1, entries 1)`. Rename them by hand: edit and reflash
+the node, step through the helper's options flow.
 
 ### Logs & custom components
 
@@ -1823,7 +1898,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 
 These checks run for `auto create`, `auto apply`, `auto rollback` (the backup it restores), `script create`, `script apply` and `tpl create`, in the plan and again on the companion write that carries the candidate. They run only while the profile denies anything (D-218): a profile with no deny rule and no `default: deny` checks no candidate, so nothing above refuses it — a templated target, an unparsable template and a blueprint hactl cannot expand are written as they are — and starts (D-207) are decided the same way. A denial names the resolved entity, never a registry uuid. A profile may switch this off with `indirect: unchecked` (D-135); `policy show` then says so on its own line (`indirect: unchecked (line N) — what written automations, scripts and templates would do is not checked`, `"indirect": "unchecked"` in `--json`), and the guardrail no longer covers what written automations do.
 
-**Not covered** (guardrail, D-51). What Home Assistant does on its own after an allowed write, beyond what hactl can enumerate from its registries, is not checked: the companion reloads a domain after writing it, and an automation firing on its own trigger does whatever it does. What the agent starts is checked (a script run, `automation.trigger`, D-207); what Home Assistant runs on its own is not. (Deleting a label, area, floor or config entry *is* checked against its current holders, above.) A typed write is checked as its type (`automation:x/config`), not also as the file it lands in (`file:automations.yaml`); a `ref replace` change hactl cannot place in an automation, script or template entry is checked as its file only. Created automations, scripts, helpers and templates are checked as what they are, not as the entities Home Assistant mints for them. A template allowed `system:template` (`tpl eval`, or a written one) can read any state. Reloading scenes and restarting or stopping Home Assistant drop the scenes and groups made at run time, unchecked (D-199). A value an existing automation's template computed from a state shows in its trace only while its config reads nothing the profile denies (D-196, D-208). What a write command prints about the thing it changes is read unfiltered (D-82, D-182): its name, title and current values in the preview and the result (`ent set-label`'s current labels, `helper delete`'s domain, a delete's title), the `auto apply`/`script apply` diff of the stored config, the files, YAML paths and views `ref replace`, `ent rename` and `dash replace` would rewrite, and the current options a `config options`/`config flow-step`/`config flow-inspect` form shows — a profile that denies reading a thing but allows writing it shows that thing in the write's output. A refusal's report and its `where not met` reason name the resources it checked and an entity's live area and labels. Which of several things exists can be told apart past the read rules (D-183): `helper show`/`helper cat` and `config block … <alias|[n]>` refuse a denied thing that exists and say `not found` for a missing one, and a write command's preview tells a missing target from an existing one whatever `read` says. Cross-checking typed and file writes and the built-in deny on `file:hactl/**` (E-8) come in a later version. What a *written* automation, script or template would do *is* checked (above), and so is what an existing one does when the agent starts it (D-207); what it does when Home Assistant runs it on its own trigger is not — except that a registry edit putting an entity where one of them looks is (D-186, D-212). A blueprint file edited after an automation was built from it is not re-checked (D-185). A device whose entity is read-denied is still listed and shown with its own name, and a group's, light group's or scene's `entity_id` attribute lists its members' ids unmasked (D-183); a refusal names every entity it denied, also one the profile may not read that a call's area or label reaches (D-187).
+**Not covered** (guardrail, D-51). What Home Assistant does on its own after an allowed write, beyond what hactl can enumerate from its registries, is not checked: the companion reloads a domain after writing it, and an automation firing on its own trigger does whatever it does. What the agent starts is checked (a script run, `automation.trigger`, D-207); what Home Assistant runs on its own is not. (Deleting a label, area, floor or config entry *is* checked against its current holders, above.) A typed write is checked as its type (`automation:x/config`), not also as the file it lands in (`file:automations.yaml`); a `ref replace` change hactl cannot place in an automation, script or template entry is checked as its file only. Created automations, scripts, helpers and templates are checked as what they are, not as the entities Home Assistant mints for them. A template allowed `system:template` (`tpl eval`, or a written one) can read any state. Reloading scenes and restarting or stopping Home Assistant drop the scenes and groups made at run time, unchecked (D-199). A value an existing automation's template computed from a state shows in its trace only while its config reads nothing the profile denies (D-196, D-208). What a write command prints about the thing it changes is read unfiltered (D-82, D-182): its name, title and current values in the preview and the result (`ent set-label`'s current labels, `helper delete`'s domain, a delete's title), the `auto apply`/`script apply` diff of the stored config, the files, YAML paths and views `ref replace`, `ent rename` and `dash replace` would rewrite (and the ESPHome files and config entries they found and do not write, D-263), and the current options a `config options`/`config flow-step`/`config flow-inspect` form shows — a profile that denies reading a thing but allows writing it shows that thing in the write's output. A refusal's report and its `where not met` reason name the resources it checked and an entity's live area and labels. Which of several things exists can be told apart past the read rules (D-183): `helper show`/`helper cat` and `config block … <alias|[n]>` refuse a denied thing that exists and say `not found` for a missing one, and a write command's preview tells a missing target from an existing one whatever `read` says. Cross-checking typed and file writes and the built-in deny on `file:hactl/**` (E-8) come in a later version. What a *written* automation, script or template would do *is* checked (above), and so is what an existing one does when the agent starts it (D-207); what it does when Home Assistant runs it on its own trigger is not — except that a registry edit putting an entity where one of them looks is (D-186, D-212). A blueprint file edited after an automation was built from it is not re-checked (D-185). A device whose entity is read-denied is still listed and shown with its own name, and a group's, light group's or scene's `entity_id` attribute lists its members' ids unmasked (D-183); a refusal names every entity it denied, also one the profile may not read that a call's area or label reaches (D-187).
 
 **MCP.** `hactl mcp` checks in this order (D-72): a server started without `--allow-writes` refuses every write command first (its own error, no policy involved); then a broken `policy.yaml` refuses (D-60); then the policy decides, exactly as on the CLI. `--allow-writes` permits writes in general; the policy decides which. The policy is read on every tool call, from the pinned instance (D-64), and nothing one call checked is trusted by the next.
 
@@ -1855,7 +1930,7 @@ While a profile is in effect, **what a command reads is filtered before the comm
 | automation, script, template config; traces | `read automation:<id>` (`script:`, `template:`); `…/trace` — inside a trace (`trace show`, `--full` and `--json` alike) every state of an entity the profile may not read is `<denied>` and every `entity_id` naming one reads `<denied>` (D-196); when the trace's own config reads something the profile denies (a template read, a compared value — or a construct hactl cannot name the reads of while the profile denies some read), every leaf value of each step's `changed_variables` and `result` reads `<denied>` too, keys and nesting kept (D-208) — a profile that denies no read, and a trace whose config reads nothing denied, are unchanged |
 | dashboards, a dashboard's views | `read dashboard:<u>`; a denied view is dropped from the config, counted |
 | config files and blocks | `read file:<path>` as one body: a denied block refuses the file, and so does every automation, script or template entity in it whose config the profile may not read (D-217) |
-| `grep` and `ref scan` hits | `read file:<path>`, plus the typed owner a hit lies in |
+| `grep` and `ref scan` hits | config: `read file:<path>`, plus the typed owner a hit lies in; esphome: `read file:<path>` alone; entries: `read config_entry:<entry_id>/options` (D-263) |
 | config entries, flows | `read config_entry:<id>` |
 | logs, repairs | `read system:logs` |
 | logbook (`changes`) | each row by `read entity:<e>`; a row without an entity is shown, unless the profile reads nothing at all (D-214); the row's context (`context_entity_id`, its name, state and message) masked without `read entity:<context>` (D-196) |

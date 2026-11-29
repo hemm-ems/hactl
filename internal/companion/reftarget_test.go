@@ -42,7 +42,7 @@ func TestRefRoutesRefuseATargetThatIsNotAWholeToken(t *testing.T) {
 	refused := []string{".", "-", "..", "[", "{{", "'sensor.x'", "sensor.x.", ".turn_on", " sensor.x"}
 	for _, target := range refused {
 		t.Run("scan_"+target, func(t *testing.T) {
-			_, err := c.RefScan(context.Background(), target)
+			_, err := c.RefScan(context.Background(), target, nil)
 			var bad *InvalidRefTargetError
 			if !errors.As(err, &bad) {
 				t.Fatalf("target %q is not a whole token and must be refused, got %v", target, err)
@@ -57,13 +57,13 @@ func TestRefRoutesRefuseATargetThatIsNotAWholeToken(t *testing.T) {
 			}
 		})
 		t.Run("replace_"+target, func(t *testing.T) {
-			_, err := c.RefReplace(context.Background(), target, "sensor.new", true)
+			_, err := c.RefReplace(context.Background(), target, "sensor.new", true, nil)
 			if !errors.As(err, new(*InvalidRefTargetError)) {
 				t.Fatalf("replacing %q must be refused before the wire, got %v", target, err)
 			}
 			// The replacement side takes the same rule: `ref replace sensor.x .`
 			// would write a bare dot into every position the id held.
-			_, err = c.RefReplace(context.Background(), "sensor.old", target, true)
+			_, err = c.RefReplace(context.Background(), "sensor.old", target, true, nil)
 			if !errors.As(err, new(*InvalidRefTargetError)) {
 				t.Fatalf("renaming TO %q must be refused before the wire, got %v", target, err)
 			}
@@ -73,7 +73,7 @@ func TestRefRoutesRefuseATargetThatIsNotAWholeToken(t *testing.T) {
 	accepted := []string{"sensor.x", "a", "input_boolean.pg_core_flag_a", "Wozi TV", "3f8a_id", "sensor.a-b"}
 	for _, target := range accepted {
 		t.Run("accepted_"+target, func(t *testing.T) {
-			if _, err := c.RefScan(context.Background(), target); err != nil {
+			if _, err := c.RefScan(context.Background(), target, nil); err != nil {
 				t.Fatalf("target %q starts and ends on a word character and must be accepted: %v", target, err)
 			}
 		})
