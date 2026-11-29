@@ -596,7 +596,7 @@ hactl device ls --pattern '*heat*'        # glob/substring on device ID or name
 hactl device ls --area basement           # filter by area name or ID
 hactl device ls --label heat_pump         # filter by label name or ID
 hactl device ls --dead 7d                 # only devices whose entities were all dead for 7 days (+ undecided)
-hactl device show summt_heizung           # device profile + registered entities
+hactl device show summt_heizung           # device profile, identifiers + registered entities
 hactl device set-area summt_heizung basement            # dry-run (device by ID or name)
 hactl device set-area summt_heizung basement --confirm  # place the device in the area
 hactl device set-area summt_heizung --clear --confirm   # remove the device's own area
@@ -651,12 +651,14 @@ this order, so the first refusal that applies is the one you see (a policy
 denial comes before all three):
 
 - **when the integration cannot remove single devices** (its config entry's
-  `supports_remove_device` is false — `demo`, ESPHome and ZHA among them). The
+  `supports_remove_device` is false — `demo` and ESPHome among them) and has
+  no removal of its own that `device delete` sends (ZHA's is; see below). The
   refusal quotes Home Assistant (`Config entry does not support device
   removal`) and names the alternative: for ESPHome, remove the node's config
-  entry (`hactl config delete <entry_id>`); for ZHA, `hactl svc call zha.remove
-  --data '{"ieee":"…"}'`; otherwise remove the whole integration (`config
-  delete`) or use the integration's own UI.
+  entry (`hactl config delete <entry_id>`); for Z-Wave JS, Xiaomi Aqara and
+  Guardian it names the integration's own removal, which `device delete` does
+  not send yet (and which, sent by hand, skips these checks); otherwise remove
+  the whole integration (`config delete`) or use the integration's own UI.
 - **when something still references an entity it would remove.** It runs
   `ent delete`'s reference search (config files, ESPHome node files, helpers'
   options, the energy configuration, every dashboard) for each entity in
@@ -678,6 +680,36 @@ denial comes before all three):
 One refusal cannot be foreseen: the integration may still say no when asked
 (`Failed to remove device entry, rejected by integration`). Nothing is removed
 then, and the error says so verbatim.
+
+**A ZHA (Zigbee) device goes through ZHA.** ZHA has no registry removal, so
+Home Assistant refuses `config/device_registry/remove` for it; ZHA removes a
+device with its own action, `zha.remove`, which asks the device to leave the
+network, forgets it, and then has Home Assistant drop it from the registry —
+the same registry removal, so the same child devices and entities go with it.
+`device delete` sends that action for a ZHA device, behind the same preview
+and the same three refusals. The preview adds the call it will make
+(`removal: zha.remove (ieee <ieee>)`; the IEEE address is the device's `zha`
+identifier, which `device show` prints) and its own undo: **re-pair the
+device** — when it joins again, Home Assistant restores its old id, name, area
+and labels from the registry's tombstone. It also refuses, before anything is
+sent, what ZHA would refuse or silently ignore: a ZHA group (remove the group
+in ZHA's settings instead), a device without an IEEE address, the coordinator
+(every other ZHA device is linked via it; ZHA never removes it), and a ZHA
+config entry that is not loaded (Home Assistant answers `ZHA is not loaded, so
+this action cannot be performed`).
+
+The policy checks it as what it is: the call (`control service:zha.remove`)
+and the device delete it causes, cascade included — so a profile that forbids
+either refuses it. `--confirm` sends `zha.remove` **once and never retries
+it**; a 5xx answer may still have reached ZHA, and the error says to check
+`device ls` before sending it again. ZHA answers before Home Assistant removes
+the device from the registry, so hactl then reads the registries for up to
+**30 s** until the device and the entities it takes are gone. Gone: the result
+says `status: removed` and warns about anything left behind, as above. Still
+there after 30 s: the result says `status: requested` — **requested, not yet
+gone (check `hactl device ls`)** — and the command exits 1; it never reports a
+removal it did not see. ZHA also answers without an error for an address its
+gateway does not know, which is why the registry, not the answer, decides.
 
 **There is no undo.** Home Assistant keeps a tombstone of the device: if the
 integration reports the same device again — rediscovery, a reload, an MQTT
@@ -2204,7 +2236,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `ref replace <old> <new>` | `edit file:<path>` for every config file the rewrite touches + `edit automation:{id}/config` / `script:{key}/config` / `template:{uid}/config` for every automation, script or template entity a change lies in (a changed `id:` or `unique_id:` is a rename: + `create` on the new id) + `edit dashboard:<u>[/views/<v>]` for every dashboard it rewrites — all or nothing, so one denied entry in a file refuses the whole replace |
 | `dash save`, `dash replace` | `edit` per changed view, `create`/`delete` per added/removed view, `edit dashboard:<u>` for the rest — against an empty config when Home Assistant holds none (D-126), as the whole dashboard when the stored config cannot be read or a save changes nothing (it is still sent, D-180) |
 | `dash create`, `dash delete` | `create` / `delete dashboard:<url_path>` |
-| `device delete <x>` | `delete device:{x}` + `delete device:{c}` for each child device + `delete entity:{e}` for each entity Home Assistant removes with them (the device's own config entry and subentry); an entity it only detaches is not in the plan; registries hactl could not read make it every device and entity |
+| `device delete <x>` | `delete device:{x}` + `delete device:{c}` for each child device + `delete entity:{e}` for each entity Home Assistant removes with them (the device's own config entry and subentry); an entity it only detaches is not in the plan; registries hactl could not read make it every device and entity. A ZHA device, removed through `zha.remove`: the same plan + `control service:zha.remove` (D-291) |
 | `ent delete <x>…` | `delete entity:{x}` for each ghost the run deletes (a refused one is not checked) |
 | `stats clear <id>…`, `stats clear --orphaned` | `delete entity:{id}/stats` for each statistic the run clears — named ids before anything else is decided, `--orphaned` for the ones its verdicts clear; an external statistic (`domain:name`) has no address and is refused under every profile (`fail-closed: no address`, D-257) |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
@@ -2221,7 +2253,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 
 **Service calls: the service itself** (E-2). `control service:<domain>.<service>` is checked on every service call, with or without a target — the ones you type (`svc call homeassistant.restart`) and the ones hactl sends itself (`script.turn_on` for `script run`, `script.reload` for `script apply`). The service check is never skipped because the entity checks passed. It is decided like any resource (D-52, D-73): under `default: deny` a service needs an allow (`"service:light.*": [control]`); a profile without `default: deny` allows a service no deny matches. A profile that uses `script apply` under `default: deny` must allow `service:script.reload`. `<domain>.reload` needs no `system:reload/<domain>`.
 
-**Service calls: fields that name entities another way** (D-184). Some services address an entity by something other than its entity id, and hactl reads those fields too: `group.set` and `group.remove` need `control entity:group.<object_id>`, `scene.create` needs `control entity:scene.<scene_id>` — also when the group or scene does not exist yet, as the id it will have; `recorder.purge` needs `control` on every live entity (it deletes every entity's history), `recorder.purge_entities` on every live entity of each domain in `domains` and every live entity an `entity_globs` glob matches — matched exactly as Home Assistant matches it, Python's `fnmatch` (`[!a]ock.*` matches `lock.front_door`; case-sensitive; an unclosed `[` is a literal `[`; a pattern Python would reject matches every live entity; D-192); `recorder.get_statistics` needs `read entity:<id>/stats` for each entity in `statistic_ids`; the `shopping_list` services need `control` on the shopping list's own `todo` entity (every live `todo.*` when the registries could not be read). Every service Home Assistant 2026.11 ships on the reference instances is classified — target-only, mapped or opaque — in `dev/surfaces/service.manifest`, and a service added to the inventory without a class fails the build. A service of a custom integration is read by its target and the entity ids in its data only: its own fields are not mapped. **Services that remove or move entities** (D-191, D-193, D-194). `scene.delete` needs `delete` on each scene it targets and `group.remove` `delete entity:group.<object_id>`, as well as `control`. A reload or restart that drops what was created at run time (`scene.reload`, `homeassistant.reload_all`: every runtime scene; `homeassistant.restart`, `homeassistant.stop`: every runtime group and scene) needs only its service: dropping them is not checked as deleting (D-199, refining D-193). `homeassistant.set_location` moves `zone.home`, so it needs `control entity:zone.home`; `homeassistant.reload_core_config` re-reads the location into it and needs the same. `homeassistant.reload_config_entry` sets the config entry up again — its entities come back in the state the integration starts them in (observed: a demo light turned off is on again, a demo lock unlocked is locked) — so it needs `control` on every entity of the entry `entry_id` names, and, for a target, on every entity of every config entry the targeted entities and devices belong to, read from the entity and device registries (D-200); registries hactl cannot read refuse it (`fail-closed: config entry reach unknown`). No other service without a target writes an entity.
+**Service calls: fields that name entities another way** (D-184). Some services address an entity by something other than its entity id, and hactl reads those fields too: `group.set` and `group.remove` need `control entity:group.<object_id>`, `scene.create` needs `control entity:scene.<scene_id>` — also when the group or scene does not exist yet, as the id it will have; `recorder.purge` needs `control` on every live entity (it deletes every entity's history), `recorder.purge_entities` on every live entity of each domain in `domains` and every live entity an `entity_globs` glob matches — matched exactly as Home Assistant matches it, Python's `fnmatch` (`[!a]ock.*` matches `lock.front_door`; case-sensitive; an unclosed `[` is a literal `[`; a pattern Python would reject matches every live entity; D-192); `recorder.get_statistics` needs `read entity:<id>/stats` for each entity in `statistic_ids`; the `shopping_list` services need `control` on the shopping list's own `todo` entity (every live `todo.*` when the registries could not be read). Every service Home Assistant 2026.11 ships on the reference instances is classified — target-only, mapped or opaque — in `dev/surfaces/service.manifest`, and a service added to the inventory without a class fails the build. A service of a custom integration is read by its target and the entity ids in its data only: its own fields are not mapped. **Services that remove or move entities** (D-191, D-193, D-194). `scene.delete` needs `delete` on each scene it targets and `group.remove` `delete entity:group.<object_id>`, as well as `control`. A reload or restart that drops what was created at run time (`scene.reload`, `homeassistant.reload_all`: every runtime scene; `homeassistant.restart`, `homeassistant.stop`: every runtime group and scene) needs only its service: dropping them is not checked as deleting (D-199, refining D-193). `homeassistant.set_location` moves `zone.home`, so it needs `control entity:zone.home`; `homeassistant.reload_core_config` re-reads the location into it and needs the same. `homeassistant.reload_config_entry` sets the config entry up again — its entities come back in the state the integration starts them in (observed: a demo light turned off is on again, a demo lock unlocked is locked) — so it needs `control` on every entity of the entry `entry_id` names, and, for a target, on every entity of every config entry the targeted entities and devices belong to, read from the entity and device registries (D-200); registries hactl cannot read refuse it (`fail-closed: config entry reach unknown`). No other service without a target writes an entity. `zha.remove` removes the ZHA device its `ieee` (or the deprecated `ieee_address`) names, in any form ZHA's schema reads — colons optional, any case — and Home Assistant then removes it from the registry with its child devices and their entities, so it needs what `device delete` of that device needs: `delete device:{x}` + each child device + `delete entity:{e}` for each entity removed with them, read from complete registries; an address no registered ZHA device carries, or registries hactl could not read completely, make it every device and entity (D-291).
 
 **Service calls: services that reach what the call does not name** (D-184). `conversation.process`, `ai_task.generate_data`, `ai_task.generate_image`, `ai_task.evaluate`, `assist_satellite.start_conversation`, `file.read_file`, `device_tracker.see`, `demo.randomize_device_tracker_data` and every service of `shell_command`, `python_script`, `rest_command` and `pyscript` act on what a sentence means or a script does — nothing in the call says what that is. While the profile denies anything (a deny rule, or `default: deny`), `control service:<x>` on one of them is allowed only by an allow whose pattern is exactly `service:<x>` and lists `control`; a wildcard allow (`service:*`, `service:shell_command.*`) or the default never grants it, and the refusal is `fail-closed: this service reaches what its call does not name — it needs an allow by its exact name while the profile denies anything`. `policy check service:conversation.process control` answers the same. A profile that denies nothing is unchanged. An exact allow grants whatever the service then does.
 

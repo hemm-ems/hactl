@@ -240,6 +240,28 @@ func (c *Client) CallService(ctx context.Context, domain, service string, data a
 	return changed, nil
 }
 
+// CallServiceOnce is CallService sent exactly once: no retry, not even after
+// a 5xx (doPostOnce). It is for a call whose second send could act twice or
+// mislead, as `device delete`'s zha.remove (D-292).
+func (c *Client) CallServiceOnce(ctx context.Context, domain, service string, data any) ([]ServiceStateChange, error) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	body, err := c.doPostOnce(ctx, "/api/services/"+domain+"/"+service, data)
+	if err != nil {
+		return nil, err
+	}
+	var changed []ServiceStateChange
+	if unmarshalErr := json.Unmarshal(body, &changed); unmarshalErr != nil {
+		// As CallService: the call succeeded; only its report is unreadable.
+		slog.Warn("could not read the state changes Home Assistant reported for the call",
+			"service", domain+"."+service, "error", unmarshalErr)
+		return nil, nil
+	}
+	_ = degeneracy.Check("/api/services/"+domain+"/"+service, &changed)
+	return changed, nil
+}
+
 // CallServiceWithResponse calls POST /api/services/<domain>/<service>?return_response=true
 // and returns the raw JSON response body (the service_response array from HA).
 func (c *Client) CallServiceWithResponse(ctx context.Context, domain, service string, data any) ([]byte, error) {

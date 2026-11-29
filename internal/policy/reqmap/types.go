@@ -320,6 +320,9 @@ type RegistryDevice struct {
 	ConfigEntryID    string
 	ConfigSubentryID string
 	ParentDeviceID   string
+	// Identifiers are the device's [domain, id] pairs: a ZHA device's IEEE
+	// address is one, the address zha.remove names it by (D-291).
+	Identifiers [][]string
 }
 
 // RegistryArea is one area registry row.

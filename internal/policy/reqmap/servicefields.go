@@ -63,6 +63,23 @@ var mappedServices = map[string]fieldMapper{
 	"homeassistant.reload_config_entry": reloadConfigEntry,
 	"homeassistant.set_location":        writesFixed,
 	"homeassistant.reload_core_config":  writesFixed,
+	// zha.remove removes the ZHA device its ieee names, checked as the device
+	// delete it is (D-291).
+	"zha.remove": zhaRemoveFields,
+}
+
+// completeRegistryServices are the mapped services whose reach is a registry
+// cascade, so only a complete registry read may name it (D-200, D-291); any
+// other read leaves Registries nil and the mapping takes its superset.
+var completeRegistryServices = map[string]bool{
+	"homeassistant.reload_config_entry": true,
+	"zha.remove":                        true,
+}
+
+// ServiceNeedsCompleteRegistries reports whether `<domain>.<service>`'s
+// mapping reads a cascade from the registries (completeRegistryServices).
+func ServiceNeedsCompleteRegistries(domainService string) bool {
+	return completeRegistryServices[strings.ToLower(domainService)]
 }
 
 // fixedEntities is, per service, the entities it writes although no field

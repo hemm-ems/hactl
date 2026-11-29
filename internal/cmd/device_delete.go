@@ -32,7 +32,8 @@ var deviceDeleteCmd = &cobra.Command{
 	Long: "Remove a device from the registry the way the UI does: Home Assistant asks the device's " +
 		"integration, then removes the device's child devices and its own entities, and detaches " +
 		"entities of other integrations. The preview lists all of it. Refused when the integration " +
-		"cannot remove single devices (the refusal names what can); when a config file (companion) or a " +
+		"cannot remove single devices (the refusal names what can) — a ZHA device is removed through zha.remove " +
+		"instead, with the same preview and checks; when a config file (companion) or a " +
 		"dashboard references an entity it would take, unless --force-refs, and when that search could " +
 		"not read everything, unless --allow-partial; and while the device is in use: any entity it " +
 		"would take had a valid state within --idle (default 7d), or cannot be proven idle. " +
@@ -60,12 +61,17 @@ func init() {
 // checks against after the write.
 type deviceDeletePlan struct {
 	device   haapi.DeviceRegistryEntry
+	devices  []haapi.DeviceRegistryEntry // the whole device registry, as read
 	entry    *configEntry
 	removal  reqmap.DeviceRemoval
 	via      []string        // devices linked via this one; HA clears the link
 	enabled  map[string]bool // the enabled entities among the registry's
 	refs     entityRefs      // the reference search over removal.Entities (D-255)
 	idleNote string
+	// call is the integration's own removal service, for a device whose
+	// config entry cannot let it go through the registry (D-290); nil for
+	// config/device_registry/remove.
+	call *deviceRemovalCall
 }
 
 // runDeviceDelete is #197. Every refusal HA would give that hactl can know
@@ -104,14 +110,31 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 		return err
 	}
 
-	// The policy first: its plan needs only the registries, and a profile
-	// that refuses the remove refuses it whatever the integration would say.
-	note, err := checkWritePlan(w, !flagDeviceConfirm, newWritePlan("delete device").
-		addRequestMapping(ctx, deviceRemoveRequest(plan.device.ID)))
+	// The config entry is read before the policy, because it says which
+	// request removes the device — HA's registry remove, or the
+	// integration's own service (D-290) — and that request is the plan. Its
+	// refusals still come after the policy's: a profile that refuses the
+	// remove refuses it whatever the integration would say.
+	entry, entryErr := lookupDeviceEntry(ctx, client, plan.device)
+	var callErr error
+	if entryErr == nil && !entry.SupportsRemoveDevice {
+		if svc, ok := deviceRemovalServices[entry.Domain]; ok {
+			plan.call, callErr = svc.build(plan, entry)
+		}
+	}
+	wp := newWritePlan("delete device")
+	if plan.call != nil {
+		// The service call's own mapping: control service:<d>.<s> and, for
+		// zha.remove, the device delete it is (D-291).
+		wp.addServiceCall(ctx, plan.call.domain, plan.call.service, plan.call.data)
+	} else {
+		wp.addRequestMapping(ctx, deviceRemoveRequest(plan.device.ID))
+	}
+	note, err := checkWritePlan(w, !flagDeviceConfirm, wp)
 	if err != nil {
 		return err
 	}
-	if plan.entry, err = deviceConfigEntry(ctx, client, plan.device); err != nil {
+	if plan.entry, err = deviceRemovable(plan, entry, entryErr, callErr); err != nil {
 		return err
 	}
 
@@ -135,6 +158,9 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 		return deviceDeletePreview(plan).withPolicy(note).render(w)
 	}
 
+	if plan.call != nil {
+		return runDeviceRemovalCall(ctx, w, client, ws, plan)
+	}
 	if err := ws.DeviceRegistryRemove(ctx, plan.device.ID); err != nil {
 		var apiErr *haapi.APIError
 		if errors.As(err, &apiErr) {
@@ -176,7 +202,7 @@ func planDeviceDelete(ctx context.Context, ws *haapi.WSClient, ref string) (*dev
 	if err != nil {
 		return nil, err
 	}
-	plan := &deviceDeletePlan{device: device, enabled: map[string]bool{}}
+	plan := &deviceDeletePlan{device: device, devices: rc.devices, enabled: map[string]bool{}}
 	for _, d := range rc.devices {
 		for _, e := range rc.entityByID[d.ID] {
 			if e.DisabledBy == "" {
@@ -193,9 +219,9 @@ func planDeviceDelete(ctx context.Context, ws *haapi.WSClient, ref string) (*dev
 	return plan, nil
 }
 
-// deviceConfigEntry finds the device's config entry and refuses, in HA's
-// words, when there is none or its integration has no removal hook (D-251).
-func deviceConfigEntry(ctx context.Context, client *haapi.Client, device haapi.DeviceRegistryEntry) (*configEntry, error) {
+// lookupDeviceEntry finds the device's config entry, refusing in HA's words
+// when there is none.
+func lookupDeviceEntry(ctx context.Context, client *haapi.Client, device haapi.DeviceRegistryEntry) (*configEntry, error) {
 	name := deviceUserFacingName(device)
 	if device.ConfigEntryID == "" {
 		return nil, fmt.Errorf("device %q (%s) names no config entry; Home Assistant answers %q for it", name, device.ID, "Unknown config entry")
@@ -205,22 +231,38 @@ func deviceConfigEntry(ctx context.Context, client *haapi.Client, device haapi.D
 		return nil, fmt.Errorf("device %q (%s): its config entry %s is not in Home Assistant's list, which answers %q: %w",
 			name, device.ID, device.ConfigEntryID, "Unknown config entry", err)
 	}
-	if !entry.SupportsRemoveDevice {
-		return nil, fmt.Errorf("device %q (%s) cannot be removed on its own: its integration, %s, has no device removal "+
-			"(Home Assistant answers %q).\n%s",
-			name, device.ID, entry.Domain, "Config entry does not support device removal", deviceRemoveAlternative(entry))
-	}
 	return entry, nil
 }
 
+// deviceRemovable is the capability refusal (D-251, D-290): an entry that
+// could not be found; an integration without a removal hook and without a
+// wired removal service, refused in HA's words and naming what can remove
+// the device; and a wired service that cannot take this device (callErr).
+func deviceRemovable(plan *deviceDeletePlan, entry *configEntry, entryErr, callErr error) (*configEntry, error) {
+	switch {
+	case entryErr != nil:
+		return nil, entryErr
+	case entry.SupportsRemoveDevice || plan.call != nil:
+		return entry, nil
+	case callErr != nil:
+		return nil, callErr
+	}
+	return nil, fmt.Errorf("device %q (%s) cannot be removed on its own: its integration, %s, has no device removal "+
+		"(Home Assistant answers %q).\n%s",
+		deviceUserFacingName(plan.device), plan.device.ID, entry.Domain, "Config entry does not support device removal", deviceRemoveAlternative(entry))
+}
+
 // deviceRemoveAlternative names what removes a device whose integration
-// cannot remove single devices (R3 §2.2, D-251).
+// cannot remove single devices (R3 §2.2, D-251), and, for an integration
+// known to have its own removal that `device delete` does not send yet, what
+// that removal is (D-290). A ZHA device never reaches here: zha.remove is
+// wired (deviceRemovalServices).
 func deviceRemoveAlternative(entry *configEntry) string {
-	switch entry.Domain {
-	case "esphome":
+	if alt, ok := deviceRemovalUnwired[entry.Domain]; ok {
+		return alt
+	}
+	if entry.Domain == "esphome" {
 		return fmt.Sprintf("An ESPHome node is its own config entry: remove it with `hactl config delete %s`.", entry.EntryID)
-	case "zha":
-		return "A Zigbee device is removed through ZHA: `hactl svc call zha.remove --data '{\"ieee\":\"<the device's IEEE address>\"}'`."
 	}
 	return fmt.Sprintf("Remove the whole integration with `hactl config delete %s` (every device and entity it owns goes with it), "+
 		"or use %s's own settings in the Home Assistant UI.", entry.EntryID, entry.Domain)
@@ -348,19 +390,25 @@ func deviceDeletePreview(plan *deviceDeletePlan) *dryRunPlan {
 			"the entities listed as removed leave them dangling")).
 		with("not_searched", plan.refs.notSearched()).
 		with("idle_check", plan.idleNote).
-		with("undo", "none: Home Assistant keeps a tombstone, so the device comes back if the integration reports it again").
+		withIf(plan.call != nil, "removal", plan.call.describe()).
+		with("undo", deviceDeleteUndo(plan)).
 		withHint("use --confirm to remove the device")
+}
+
+// deviceDeleteUndo is the preview's undo line: the registry's tombstone for
+// config/device_registry/remove (D-254), the removal service's own for a
+// routed device (D-290).
+func deviceDeleteUndo(plan *deviceDeletePlan) string {
+	if plan.call != nil {
+		return plan.call.undo
+	}
+	return "none: Home Assistant keeps a tombstone, so the device comes back if the integration reports it again"
 }
 
 // deviceDeleteReadback is D-254: both registries are read back (HA finishes
 // the cascade before it answers) and anything still there is a warning.
 func deviceDeleteReadback(ctx context.Context, ws *haapi.WSClient, plan *deviceDeletePlan) *writeResult {
-	res := done("delete device").
-		with("device_id", plan.device.ID).
-		withIf(deviceUserFacingName(plan.device) != "", "device_name", deviceUserFacingName(plan.device)).
-		with("devices_removed", nonNil(plan.removal.Devices)).
-		with("entities_removed", nonNil(plan.removal.Entities)).
-		with("entities_detached", nonNil(plan.removal.Detached)).
+	res := deviceDeleteResult(plan).
 		text("removed device %s (%s): %d device(s), %d entities with it; %d entities detached",
 			deviceUserFacingName(plan.device), plan.device.ID, len(plan.removal.Devices), len(plan.removal.Entities), len(plan.removal.Detached))
 	devices, derr := ws.DeviceRegistryList(ctx)
@@ -368,6 +416,22 @@ func deviceDeleteReadback(ctx context.Context, ws *haapi.WSClient, plan *deviceD
 	if derr != nil || eerr != nil {
 		return res.warn("removed, but the registries could not be read back: %v", errors.Join(derr, eerr))
 	}
+	return deviceDeleteLeftovers(res, plan, devices, ents)
+}
+
+// deviceDeleteResult is the result's details, shared by both removals.
+func deviceDeleteResult(plan *deviceDeletePlan) *writeResult {
+	return done("delete device").
+		with("device_id", plan.device.ID).
+		withIf(deviceUserFacingName(plan.device) != "", "device_name", deviceUserFacingName(plan.device)).
+		with("devices_removed", nonNil(plan.removal.Devices)).
+		with("entities_removed", nonNil(plan.removal.Entities)).
+		with("entities_detached", nonNil(plan.removal.Detached))
+}
+
+// deviceDeleteLeftovers warns about everything the registries still hold
+// that the remove should have taken or detached (D-254).
+func deviceDeleteLeftovers(res *writeResult, plan *deviceDeletePlan, devices []haapi.DeviceRegistryEntry, ents []haapi.EntityRegistryEntry) *writeResult {
 	for _, d := range devices {
 		if slices.Contains(plan.removal.Devices, d.ID) {
 			res = res.warn("device %s is still registered", d.ID)

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "minor_version": 9,
+  "key": "core.device_registry",
+  "data": {
+    "devices": [
+      {
+        "area_id": null,
+        "config_entries": ["01JZHA0000000000000000ENTRY"],
+        "config_entries_subentries": {"01JZHA0000000000000000ENTRY": [null]},
+        "configuration_url": null,
+        "connections": [["zigbee", "00:0d:6f:00:0a:90:69:e8"]],
+        "created_at": "2026-01-01T00:00:00.000000+00:00",
+        "disabled_by": null,
+        "disabled_by_undefined": null,
+        "entry_type": null,
+        "hw_version": null,
+        "id": "dev0000000000000000000000zbulb",
+        "identifiers": [["zha", "00:0d:6f:00:0a:90:69:e8"]],
+        "labels": [],
+        "manufacturer": "IKEA of Sweden",
+        "model": "TRADFRI bulb E27",
+        "model_id": null,
+        "modified_at": "2026-01-01T00:00:00.000000+00:00",
+        "name": "IKEA of Sweden TRADFRI bulb E27",
+        "name_by_user": null,
+        "orphaned_timestamp": null,
+        "primary_config_entry": "01JZHA0000000000000000ENTRY",
+        "serial_number": null,
+        "sw_version": null,
+        "via_device_id": null
+      }
+    ],
+    "deleted_devices": []
+  }
+}
