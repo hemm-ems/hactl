@@ -1,0 +1,8 @@
+clause: "E-8, D-268 / manual: the built-in deny on `file:hactl/**` refuses every verb but read under every profile in effect, before any rule, at line 0; no allow lifts it"
+view: {exists: true, selected_by: active, active: agent, allow_all: false, default: deny, profiles: [agent]}
+cases:
+  - {resource: "file:hactl/notes.yaml", verb: delete, allowed: false, rule: "built-in: deny \"file:hactl/**\" [control edit create delete] (hactl's own folder)", line: 0, profile: agent}
+  - {resource: "file:HACTL", verb: delete, allowed: false, rule: "built-in: deny \"file:hactl/**\" [control edit create delete] (hactl's own folder)", line: 0, profile: agent}
+  - {resource: "file:hactl/notes.yaml", verb: edit, allowed: false, rule: "built-in: deny \"file:hactl/**\" [control edit create delete] (hactl's own folder)", line: 0, profile: agent}
+  - {resource: "file:hactl/notes.yaml", verb: read, allowed: true, rule: 'allow "file:**" [read write]', line: 7, profile: agent}
+  - {resource: "file:packages/hactl/a.yaml", verb: delete, allowed: true, rule: 'allow "file:**" [read write]', line: 7, profile: agent}

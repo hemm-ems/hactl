@@ -63,7 +63,7 @@ var applicabilityRows = []struct {
 	{"config_entry:e1", []policy.Verb{policy.Create, policy.Edit, policy.Delete}},
 	{"config_entry:e1/options", []policy.Verb{policy.Edit}},
 	{"config_entry:e1/flow", nil},
-	{"file:packages/x.yaml", []policy.Verb{policy.Edit}},
+	{"file:packages/x.yaml", []policy.Verb{policy.Edit, policy.Delete}},
 	{"file:packages/x.yaml/block/b1", nil},
 	{"service:light.turn_on", []policy.Verb{policy.Control}},
 	{"system:wireguard", []policy.Verb{policy.Control, policy.Edit}},

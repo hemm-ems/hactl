@@ -33,7 +33,7 @@ func TestApplicableUnderPatterns(t *testing.T) {
 		"dashboard:/resources":              {},
 		"config_entry:*":                    {Edit, Create, Delete},
 		"config_entry:*/flow":               {},
-		"file:**":                           {Edit},
+		"file:**":                           {Edit, Delete},
 		"file:x.yaml/block/*":               {},
 		"service:light.*":                   {Control},
 		"system:*":                          {Control, Edit, Delete},
@@ -98,7 +98,7 @@ func TestWriteNarrowsPerRuleAndKeepsNamedVerbs(t *testing.T) {
 		"entity:*/registry/entity_id": {Control, Edit, Create, Delete},
 		"entity:lock.*":               {Control, Edit, Create, Delete},
 		"entity:*/attr/brightness":    {Control, Create, Delete},
-		"file:x.yaml/block/*":         {Edit},
+		"file:x.yaml/block/*":         {Edit, Delete},
 		"system:reload/*":             {},
 	}
 	for _, r := range p.Rules() {
@@ -141,8 +141,8 @@ func TestDeniedUnderPatterns(t *testing.T) {
 		"dashboard:/resources":           {Create, Delete},
 		"config_entry:*/options":         {Edit, Create, Delete},
 		"config_entry:*/flow":            {Create, Delete},
-		"file:x.yaml/block/b":            {Edit},
-		"file:**":                        {Edit},
+		"file:x.yaml/block/b":            {Edit, Delete},
+		"file:**":                        {Edit, Delete},
 		"system:reload/*":                {},
 		"system:cache":                   {Edit, Delete},
 		"area:*":                         {Edit, Create, Delete},
