@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
@@ -151,10 +154,43 @@ func newStatsRig(t *testing.T, withCompanion bool) *statsRig {
 	if withCompanion {
 		pointAtCompanion(t, r.ts)
 	}
-	oldBack, oldPoll := statsClearReadback, statsClearPoll
-	statsClearReadback, statsClearPoll = 400*time.Millisecond, 20*time.Millisecond
-	t.Cleanup(func() { statsClearReadback, statsClearPoll = oldBack, oldPoll })
+	useFakeStatsClock(t, 2*time.Millisecond)
 	return r
+}
+
+// fakeStatsClock runs the wait on virtual time: Sleep moves the clock on at
+// once, after a short real pause (real, so a rig clearing "late" gets there).
+type fakeStatsClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	pause  time.Duration
+	sleeps []time.Duration
+}
+
+func (c *fakeStatsClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeStatsClock) Sleep(_ context.Context, d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.sleeps = append(c.sleeps, d)
+	c.mu.Unlock()
+	time.Sleep(c.pause)
+}
+
+func (c *fakeStatsClock) elapsed(since time.Time) time.Duration { return c.Now().Sub(since) }
+
+// useFakeStatsClock installs a fake clock for the rest of the test.
+func useFakeStatsClock(t *testing.T, pause time.Duration) *fakeStatsClock {
+	t.Helper()
+	c := &fakeStatsClock{now: time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC), pause: pause}
+	old := statsClearClock
+	statsClearClock = c
+	t.Cleanup(func() { statsClearClock = old })
+	return c
 }
 
 func (r *statsRig) drop(ids []string) {
@@ -449,15 +485,231 @@ func TestStatsClearStopsAfterAnUnconfirmedChunk(t *testing.T) {
 	}
 }
 
-// TestStatsClearErrorFailsTheChunkOnly — an error answer other than the
-// timeout fails that chunk; the result says so and the exit is non-zero.
-func TestStatsClearErrorFailsTheChunkOnly(t *testing.T) {
-	r := newStatsRig(t, true).gone("sensor.old_a")
+// TestStatsClearErrorStopsTheRun — D-272: an error answer other than the
+// timeout fails that chunk and ends the run (the next chunk would meet the
+// same refusal); the rest is not sent, and the exit is non-zero.
+func TestStatsClearErrorStopsTheRun(t *testing.T) {
+	r := newStatsRig(t, true)
+	for i := range statsClearChunk + 7 {
+		r.gone(fmt.Sprintf("sensor.old_%03d", i))
+	}
 	r.clearMode = "error"
-	out, err := r.run("clear", "sensor.old_a", "--confirm")
-	if err == nil || !strings.Contains(out, "failed sensor.old_a") || !strings.Contains(out, "database is locked") {
+	out, err := r.run("clear", "--orphaned", "--confirm")
+	if err == nil || !strings.Contains(out, "failed sensor.old_000") || !strings.Contains(out, "database is locked") {
 		t.Errorf("error answer: %v\n%s", err, out)
 	}
+	if got := r.cleared(); len(got) != 1 {
+		t.Errorf("sent %d clear requests after an error answer, want 1", len(got))
+	}
+	if !strings.Contains(out, "summary: cleared 0 · queued (unconfirmed) 0 · failed 50 · not sent 7 · kept 0") ||
+		!strings.Contains(out, "stopped: HA answered chunk 1 of 2 with an error") {
+		t.Errorf("result lacks the summary or the stop reason:\n%s", out)
+	}
+}
+
+// TestStatsWaitGonePollsUntilGoneOnAFakeClock — D-272: the wait polls until
+// the chunk is gone, at intervals doubling to statsClearPollMax, printing a
+// progress line about every 10 s, well past D-261's old 60 s.
+func TestStatsWaitGonePollsUntilGoneOnAFakeClock(t *testing.T) {
+	clk := useFakeStatsClock(t, 0)
+	begin := clk.Now()
+	old := flagStatsClearWait
+	flagStatsClearWait = statsClearWaitDefault
+	t.Cleanup(func() { flagStatsClearWait = old })
+	ws := &fakeStatsClearWS{clk: clk, goneAfter: begin.Add(3 * time.Minute), meta: []string{"sensor.a", "sensor.b"}}
+	var progress strings.Builder
+	left, err := statsWaitGone(context.Background(), ws, []string{"sensor.a", "sensor.b"}, statsWaitProgress{w: &progress, chunk: 2, chunks: 4})
+	if left != nil || err != nil {
+		t.Fatalf("left %v, err %v; want gone after 3 minutes", left, err)
+	}
+	if e := clk.elapsed(begin); e < 3*time.Minute || e > 3*time.Minute+statsClearPollMax {
+		t.Errorf("waited %s, want about 3m", e)
+	}
+	for i, d := range clk.sleeps {
+		if d > statsClearPollMax || (i > 0 && d < clk.sleeps[i-1]) {
+			t.Errorf("sleep %d is %s after %s: want doubling up to %s", i, d, clk.sleeps[max(i-1, 0)], statsClearPollMax)
+		}
+	}
+	if clk.sleeps[0] != statsClearPoll {
+		t.Errorf("first interval %s, want %s", clk.sleeps[0], statsClearPoll)
+	}
+	lines := strings.Split(strings.TrimSpace(progress.String()), "\n")
+	if len(lines) < 15 || len(lines) > 19 || !strings.HasPrefix(lines[0], "stats clear: chunk 2 of 4: 2 of 2 still in HA's statistics after 1") ||
+		!strings.Contains(lines[0], "(waiting up to 10m)") {
+		t.Errorf("%d progress lines, first %q; want one about every 10 s", len(lines), lines[0])
+	}
+}
+
+// TestStatsClearReadBackFailuresEndTheWait — D-272: a read-back that fails
+// three times in a row ends the wait and the run; the chunk is queued, the
+// rest not sent, and the reason names the failure.
+func TestStatsClearReadBackFailuresEndTheWait(t *testing.T) {
+	clk := useFakeStatsClock(t, 0)
+	ws := &fakeStatsClearWS{clk: clk, readErr: errors.New("connection reset")}
+	ids := make([]string, 0, 60)
+	for i := range 60 {
+		ids = append(ids, fmt.Sprintf("sensor.x%02d", i))
+	}
+	out := statsClearChunks(context.Background(), ws, ids, nil)
+	if ws.reads != statsClearReadFailures || ws.clears != 1 {
+		t.Errorf("%d reads, %d clears; want %d reads and one clear", ws.reads, ws.clears, statsClearReadFailures)
+	}
+	if len(out.queued) != statsClearChunk || len(out.notSent) != 10 || len(out.cleared) != 0 ||
+		!strings.Contains(out.stopped, "failed 3 times in a row: connection reset") {
+		t.Errorf("outcome = queued %d, not sent %d, cleared %d, stopped %q", len(out.queued), len(out.notSent), len(out.cleared), out.stopped)
+	}
+}
+
+// fakeStatsClearWS holds metadata that is gone once the clock passes
+// goneAfter (never, when zero), or fails every read with readErr.
+type fakeStatsClearWS struct {
+	clk       *fakeStatsClock
+	goneAfter time.Time
+	readErr   error
+	meta      []string
+	reads     int
+	clears    int
+}
+
+func (f *fakeStatsClearWS) ClearStatistics(context.Context, []string) error {
+	f.clears++
+	return nil
+}
+
+func (f *fakeStatsClearWS) StatisticsMetadata(_ context.Context, ids []string) ([]haapi.StatisticMetadata, error) {
+	f.reads++
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	if !f.goneAfter.IsZero() && !f.clk.Now().Before(f.goneAfter) {
+		return nil, nil
+	}
+	var out []haapi.StatisticMetadata
+	for _, id := range ids {
+		if slices.Contains(f.meta, id) {
+			out = append(out, haapi.StatisticMetadata{StatisticID: id})
+		}
+	}
+	return out, nil
+}
+
+// TestStatsClearWaitExpiryStopsAndCounts — #222's acceptance test: a chunk
+// still there after --wait stops the run; the remaining chunks are not sent,
+// and the counts, the summary and the resume line say exactly that.
+func TestStatsClearWaitExpiryStopsAndCounts(t *testing.T) {
+	r := newStatsRig(t, true)
+	for i := range 3*statsClearChunk + 20 {
+		r.gone(fmt.Sprintf("sensor.old_%03d", i))
+	}
+	r.gone("sensor.grid_import")
+	r.energy = gridEnergyPrefs()
+	r.clearMode = "stuck"
+	out, err := r.run("clear", "--orphaned", "--pattern", "sensor.*", "--wait", "2m", "--confirm")
+	if err == nil || !strings.Contains(err.Error(), "go on with: hactl stats clear --orphaned --pattern 'sensor.*' --wait 2m --confirm") {
+		t.Errorf("err = %v, want the resume command in it", err)
+	}
+	if got := r.cleared(); len(got) != 1 {
+		t.Errorf("sent %d chunks, want 1: the first was not confirmed within --wait", len(got))
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 2 ||
+		lines[len(lines)-2] != "summary: cleared 0 · queued (unconfirmed) 50 · failed 0 · not sent 120 · kept 1" ||
+		lines[len(lines)-1] != "resume: hactl stats clear --orphaned --pattern 'sensor.*' --wait 2m --confirm" {
+		t.Errorf("want the summary then the resume line last:\n%s", out)
+	}
+	if !strings.Contains(out, "stopped: chunk 1 of 4 was still in HA's statistics after --wait 2m; no further chunk was sent") {
+		t.Errorf("result lacks the stop reason:\n%s", out)
+	}
+
+	out, _ = r.run("clear", "--orphaned", "--pattern", "sensor.*", "--wait", "2m", "--confirm", "--json")
+	res := statsDetails(t, out)
+	counts, _ := res["counts"].(map[string]any)
+	want := map[string]any{"cleared": 0.0, "queued": 50.0, "failed": 0.0, "not_sent": 120.0, "kept": 1.0}
+	for k, v := range want {
+		if counts[k] != v {
+			t.Errorf("counts[%s] = %v, want %v (counts %v)", k, counts[k], v, counts)
+		}
+	}
+	if res["resume"] != "hactl stats clear --orphaned --pattern 'sensor.*' --wait 2m --confirm" {
+		t.Errorf("resume = %v", res["resume"])
+	}
+}
+
+// TestStatsClearResumeNamesWhatIsLeft — D-273: named ids resume with the ids
+// not sent or failed, never a queued one; a run with nothing left has no
+// resume line, and its summary is still the last line.
+func TestStatsClearResumeNamesWhatIsLeft(t *testing.T) {
+	out := statsClearOutcome{failed: map[string]string{"sensor.f": "x"}, queued: []string{"sensor.q"}, notSent: []string{"sensor.n1", "sensor.n2"}}
+	if got := statsClearResume(out, false); got != "hactl stats clear sensor.n1 sensor.n2 sensor.f --confirm" {
+		t.Errorf("named resume = %q", got)
+	}
+	if got := statsClearResume(statsClearOutcome{queued: []string{"sensor.q"}}, false); got != "" {
+		t.Errorf("named, only queued: resume = %q, want none (a queued id may be gone; check it with stats ls)", got)
+	}
+	if got := statsClearResume(statsClearOutcome{queued: []string{"sensor.q"}}, true); got != "hactl stats clear --orphaned --confirm" {
+		t.Errorf("bulk resume = %q", got)
+	}
+
+	r := newStatsRig(t, true).gone("sensor.old_a").gone("sensor.old_b")
+	text, err := r.run("clear", "--orphaned", "--confirm")
+	if err != nil {
+		t.Fatalf("clear: %v\n%s", err, text)
+	}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if lines[len(lines)-1] != "summary: cleared 2 · queued (unconfirmed) 0 · failed 0 · not sent 0 · kept 0" || strings.Contains(text, "resume:") {
+		t.Errorf("a complete run: want the summary last and no resume line:\n%s", text)
+	}
+}
+
+// TestStatsClearSummarySurvivesTheTokenCap — D-273: a run of hundreds of
+// statistics is cut by the default 500-token cap, and its closing lines (the
+// preview's count and chunking, the result's summary) still follow the cut.
+func TestStatsClearSummarySurvivesTheTokenCap(t *testing.T) {
+	r := newStatsRig(t, true)
+	for i := range 3*statsClearChunk + 1 {
+		r.gone(fmt.Sprintf("sensor.old_%03d", i))
+	}
+	run := func(args ...string) string {
+		var buf strings.Builder
+		_ = RunWithOutput(append([]string{"hactl", "stats", "clear", "--orphaned", "--dir", r.ts.dir, "--timeout", "3s"}, args...), &buf)
+		return buf.String()
+	}
+	out := run()
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if !strings.Contains(out, "output capped at 500 tok") ||
+		!strings.HasPrefix(lines[len(lines)-1], "clearing 151 · keeping 0 · chunks: 4 (at most 50 statistics each)") {
+		t.Errorf("capped preview: want the count and chunking after the cut:\n%s", out)
+	}
+	out = run("--confirm")
+	lines = strings.Split(strings.TrimSpace(out), "\n")
+	if !strings.Contains(out, "output capped at 500 tok") ||
+		lines[len(lines)-1] != "summary: cleared 151 · queued (unconfirmed) 0 · failed 0 · not sent 0 · kept 0" {
+		t.Errorf("capped result: want the summary after the cut:\n%s", out)
+	}
+}
+
+// TestStatsClearPreviewStatesTheChunking — D-273: the dry run says how the
+// confirmed run will send what it clears.
+func TestStatsClearPreviewStatesTheChunking(t *testing.T) {
+	r := newStatsRig(t, true)
+	for i := range 3*statsClearChunk + 1 {
+		r.gone(fmt.Sprintf("sensor.old_%03d", i))
+	}
+	out, err := r.run("clear", "--orphaned")
+	if err != nil {
+		t.Fatalf("preview: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "4 (at most 50 statistics each), sent one at a time; each confirmed gone (up to --wait 10m) before the next") {
+		t.Errorf("preview lacks the chunking:\n%s", out)
+	}
+	out, _ = r.run("clear", "--orphaned", "--wait", "30m", "--json")
+	if plan := statsDetails(t, out); !strings.HasPrefix(fmt.Sprint(plan["chunks"]), "4 (at most 50") || !strings.Contains(fmt.Sprint(plan["chunks"]), "--wait 30m") {
+		t.Errorf("JSON plan chunks = %v", plan["chunks"])
+	}
+	if _, err := r.run("clear", "--orphaned", "--wait", "0s"); err == nil || !strings.Contains(err.Error(), "must be positive") {
+		t.Errorf("--wait 0s: err = %v, want refused", err)
+	}
+	r.assertNothingCleared("previews")
 }
 
 // TestStatsClearReadsAgainBeforeItClears — D-249's rule: a statistic whose
@@ -718,7 +970,7 @@ func TestStatsClearJSONPlanAndResult(t *testing.T) {
 		t.Fatalf("result: %v\n%s", err, out)
 	}
 	res := statsDetails(t, out)
-	for _, key := range []string{"cleared", "queued", "failed", "not_sent", "kept", "undo"} {
+	for _, key := range []string{"cleared", "queued", "failed", "not_sent", "kept", "counts", "undo"} {
 		if _, ok := res[key]; !ok {
 			t.Errorf("result lacks %q: %v", key, res)
 		}

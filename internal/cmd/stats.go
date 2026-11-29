@@ -44,6 +44,7 @@ var (
 	flagStatsClearMax       int
 	flagStatsClearForceRefs bool
 	flagStatsClearPartial   bool
+	flagStatsClearWait      time.Duration
 )
 
 // statsClearChunk is how many statistic ids one recorder/clear_statistics
@@ -52,12 +53,46 @@ var (
 // inside that keeps the common run confirmed by HA's own answer.
 const statsClearChunk = 50
 
-// statsClearReadback bounds how long a run waits, per chunk, for the cleared
-// statistics to leave the metadata after HA answered or timed out (D-261).
-var statsClearReadback = 60 * time.Second
+// statsClearWaitDefault is --wait's default: how long a run waits, per chunk,
+// for the cleared statistics to leave the metadata after HA answered or timed
+// out (D-272, which replaced D-261's 60 s). On a real SQLite recorder with
+// years of statistics one chunk of 50 took minutes (#222).
+const statsClearWaitDefault = 10 * time.Minute
 
-// statsClearPoll is the interval of that wait.
+// statsClearPoll is the first interval of that wait; it doubles up to
+// statsClearPollMax.
 var statsClearPoll = 250 * time.Millisecond
+
+// statsClearPollMax is the longest interval between two read-backs.
+var statsClearPollMax = 5 * time.Second
+
+// statsClearProgressEvery is how often the wait prints a progress line.
+var statsClearProgressEvery = 10 * time.Second
+
+// statsClearReadFailures is how many read-backs in a row may fail before the
+// wait gives up: the metadata is the only proof a chunk is gone (D-272).
+const statsClearReadFailures = 3
+
+// statsClock is the wait's clock, so a test can run a ten-minute wait at once.
+type statsClock interface {
+	Now() time.Time
+	Sleep(ctx context.Context, d time.Duration)
+}
+
+type realStatsClock struct{}
+
+func (realStatsClock) Now() time.Time { return time.Now() }
+
+func (realStatsClock) Sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+var statsClearClock statsClock = realStatsClock{}
 
 // statsNoState is HA's issue type for a statistic whose entity has no state.
 const statsNoState = "no_state"
@@ -99,10 +134,12 @@ var statsClearCmd = &cobra.Command{
 		"it again. Before it clears, it searches the energy configuration, the config files (companion) and " +
 		"every dashboard for the id: a reference blocks the clear unless --force-refs, and a search that " +
 		"could not read everything refuses unless --allow-partial. Named ids are all-or-nothing; --orphaned " +
-		"clears what it can and lists the rest as kept, with the reason. Dry-run by default.",
+		"clears what it can and lists the rest as kept, with the reason. A confirmed run clears 50 at a time and " +
+		"waits, up to --wait per chunk, until HA's statistics no longer hold them before it sends the next; it " +
+		"ends with a summary line and, when something is left, the command that resumes it. Dry-run by default.",
 	Args: takesAtLeast(0),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return runStatsClear(cmd.Context(), cmd.OutOrStdout(), args)
+		return runStatsClear(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), args)
 	},
 }
 
@@ -125,6 +162,8 @@ func init() {
 		"clear a statistic even though the energy configuration, a config file or a dashboard still names it")
 	cf.BoolVar(&flagStatsClearPartial, "allow-partial", false,
 		"clear even when the reference search could not read the energy configuration, every config file and every dashboard")
+	cf.DurationVar(&flagStatsClearWait, "wait", statsClearWaitDefault,
+		"how long to wait, per chunk of 50, until the cleared statistics are gone before the run stops (e.g. 30m)")
 
 	statsCmd.AddCommand(statsLsCmd, statsClearCmd)
 	rootCmd.AddCommand(statsCmd)
@@ -748,7 +787,10 @@ func statsClearApplyReferences(ctx context.Context, s *statsSession, rows []stat
 	return refs, nil
 }
 
-func runStatsClear(ctx context.Context, w io.Writer, args []string) error {
+func runStatsClear(ctx context.Context, w, progress io.Writer, args []string) error {
+	if flagStatsClearWait <= 0 {
+		return fmt.Errorf("--wait %s: the wait per chunk must be positive", flagStatsClearWait)
+	}
 	s, err := openStats(ctx, true)
 	if err != nil {
 		return err
@@ -795,7 +837,7 @@ func runStatsClear(ctx context.Context, w io.Writer, args []string) error {
 	if !flagStatsConfirm {
 		return statsClearPreview(w, rows, refs, note)
 	}
-	return statsClearConfirm(ctx, w, s, rows, bulk)
+	return statsClearConfirm(ctx, w, progress, s, rows, bulk)
 }
 
 func statsClearPreview(w io.Writer, rows []statsClearRow, refs statsRefs, note *planPolicyNote) error {
@@ -809,7 +851,11 @@ func statsClearPreview(w io.Writer, rows []statsClearRow, refs statsRefs, note *
 			p.with(r.ID, "keep: "+r.Reason)
 		}
 	}
+	if !flagJSON {
+		keepPastCap(fmt.Sprintf("clearing %d · keeping %d · chunks: %s", clearing, len(rows)-clearing, statsClearChunkPlan(clearing)))
+	}
 	return p.with("clearing", clearing).
+		with("chunks", statsClearChunkPlan(clearing)).
 		with("keeping", len(rows)-clearing).
 		with("references", statsRefSummary(refs, clearing, "the statistics listed as clear lose what names them")).
 		with("not_searched", refSearchNotSearched).
@@ -819,17 +865,88 @@ func statsClearPreview(w io.Writer, rows []statsClearRow, refs statsRefs, note *
 		render(w)
 }
 
+// formatStatsWait prints --wait the way it was most likely typed: 10m, 1h, 2d.
+func formatStatsWait(d time.Duration) string {
+	for _, u := range []struct {
+		d    time.Duration
+		unit string
+	}{{24 * time.Hour, "d"}, {time.Hour, "h"}, {time.Minute, "m"}} {
+		if d >= u.d && d%u.d == 0 {
+			return fmt.Sprintf("%d%s", d/u.d, u.unit)
+		}
+	}
+	return d.String()
+}
+
+// statsClearChunkPlan is the preview's chunks line (D-273).
+func statsClearChunkPlan(clearing int) string {
+	if clearing == 0 {
+		return "none"
+	}
+	n := (clearing + statsClearChunk - 1) / statsClearChunk
+	return fmt.Sprintf("%d (at most %d statistics each), sent one at a time; each confirmed gone (up to --wait %s) "+
+		"before the next", n, statsClearChunk, formatStatsWait(flagStatsClearWait))
+}
+
 // statsClearOutcome is what a confirmed run did, per statistic (D-261).
 type statsClearOutcome struct {
 	failed  map[string]string
+	stopped string // why the run sent no further chunk; "" when it sent them all
 	cleared []string
 	queued  []string // HA accepted (or timed out on) the clear, the metadata is still there
-	notSent []string // never sent: an earlier chunk was not confirmed
+	notSent []string // never sent: the run stopped before its chunk
+}
+
+// statsClearSummary is the line every confirmed run ends with (D-273).
+func statsClearSummary(out statsClearOutcome, kept int) string {
+	return fmt.Sprintf("summary: cleared %d · queued (unconfirmed) %d · failed %d · not sent %d · kept %d",
+		len(out.cleared), len(out.queued), len(out.failed), len(out.notSent), kept)
+}
+
+// statsClearResume is the command that goes on where the run stopped, or ""
+// when nothing is left to send (D-273). --orphaned repeats the selection,
+// which picks up whatever is still there. Named ids name only what was not
+// sent or failed: a queued id may be gone by then, and a named id HA no
+// longer has refuses the whole run (D-259).
+func statsClearResume(out statsClearOutcome, bulk bool) string {
+	var flags []string
+	if flagStatsClearForceRefs {
+		flags = append(flags, "--force-refs")
+	}
+	if flagStatsClearPartial {
+		flags = append(flags, "--allow-partial")
+	}
+	if flagStatsClearMax > 0 {
+		flags = append(flags, fmt.Sprintf("--max %d", flagStatsClearMax))
+	}
+	if flagStatsClearWait != statsClearWaitDefault {
+		flags = append(flags, "--wait "+formatStatsWait(flagStatsClearWait))
+	}
+	flags = append(flags, "--confirm")
+	if bulk {
+		if len(out.queued)+len(out.failed)+len(out.notSent) == 0 {
+			return ""
+		}
+		sel := []string{"hactl stats clear --orphaned"}
+		if flagStatsClearPattern != "" {
+			sel = append(sel, "--pattern "+shellQuote(flagStatsClearPattern))
+		}
+		return strings.Join(append(sel, flags...), " ")
+	}
+	again := append(slices.Clone(out.notSent), slices.Sorted(maps.Keys(out.failed))...)
+	if len(again) == 0 {
+		return ""
+	}
+	words := []string{"hactl stats clear"}
+	for _, id := range again {
+		words = append(words, shellQuote(id))
+	}
+	return strings.Join(append(words, flags...), " ")
 }
 
 // statsClearConfirm reads the instance a second time right before the clears
 // (D-249's rule), then clears chunk by chunk (D-261).
-func statsClearConfirm(ctx context.Context, w io.Writer, s *statsSession, rows []statsClearRow, bulk bool) error {
+func statsClearConfirm(ctx context.Context, w, progress io.Writer, s *statsSession, rows []statsClearRow, bulk bool) error {
 	again, err := s.read(ctx)
 	if err != nil {
 		return fmt.Errorf("reading the instance again before the clear (nothing was cleared): %w", err)
@@ -850,20 +967,20 @@ func statsClearConfirm(ctx context.Context, w io.Writer, s *statsSession, rows [
 		}
 	}
 
-	out := statsClearChunks(ctx, s.ws, statsClearing(rows))
+	out := statsClearChunks(ctx, s.ws, statsClearing(rows), progress)
 	res := done("clear statistics")
 	for _, id := range out.cleared {
 		res.text("cleared %s", id)
 	}
 	for _, id := range out.queued {
-		res.text("queued %s: HA took the clear, but its statistics were still there after %s (not yet confirmed)",
-			id, statsClearReadback)
+		res.text("queued %s: HA took the clear, but its statistics were still there when the run stopped waiting "+
+			"(not yet confirmed)", id)
 	}
 	for _, id := range slices.Sorted(maps.Keys(out.failed)) {
 		res.text("failed %s: %s", id, out.failed[id])
 	}
 	for _, id := range out.notSent {
-		res.text("not sent %s: an earlier clear was not confirmed, so no further one was sent", id)
+		res.text("not sent %s: the run stopped before its chunk", id)
 	}
 	kept := map[string]string{}
 	for _, r := range rows {
@@ -872,23 +989,46 @@ func statsClearConfirm(ctx context.Context, w io.Writer, s *statsSession, rows [
 			res.text("kept %s: %s", r.ID, r.Reason)
 		}
 	}
+	if back := statsReappeared(ctx, s.ws, out.cleared); back != "" {
+		res.warn("%s", back)
+	}
+	if out.stopped != "" {
+		res.text("stopped: %s; no further chunk was sent", out.stopped)
+	}
+	resume := statsClearResume(out, bulk)
+	closing := []string{statsClearSummary(out, len(kept))}
+	if resume != "" {
+		closing = append(closing, "resume: "+resume)
+	}
+	for _, line := range closing {
+		res.text("%s", line)
+	}
+	if !flagJSON {
+		keepPastCap(closing...)
+	}
 	res.with("cleared", nonNil(out.cleared)).
 		with("queued", nonNil(out.queued)).
 		with("failed", nonNilMap(out.failed)).
 		with("not_sent", nonNil(out.notSent)).
 		with("kept", kept).
+		with("counts", map[string]int{
+			"cleared": len(out.cleared), "queued": len(out.queued), "failed": len(out.failed),
+			"not_sent": len(out.notSent), "kept": len(kept),
+		}).
+		withIf(out.stopped != "", "stopped", out.stopped).
+		withIf(resume != "", "resume", resume).
 		with("undo", statsClearUndo)
-	if back := statsReappeared(ctx, s.ws, out.cleared); back != "" {
-		res.warn("%s", back)
-	}
 	if err := res.render(w); err != nil {
 		return err
 	}
 	unsettled := len(out.queued) + len(out.failed) + len(out.notSent)
 	if unsettled > 0 {
-		return fmt.Errorf("%d of %d statistics are not confirmed cleared (queued %d, failed %d, not sent %d) — "+
-			"re-run the same command to see what is left", unsettled, unsettled+len(out.cleared),
-			len(out.queued), len(out.failed), len(out.notSent))
+		next := "re-run the same command to see what is left"
+		if resume != "" {
+			next = "go on with: " + resume
+		}
+		return fmt.Errorf("%d of %d statistics are not confirmed cleared (queued %d, failed %d, not sent %d) — %s",
+			unsettled, unsettled+len(out.cleared), len(out.queued), len(out.failed), len(out.notSent), next)
 	}
 	return nil
 }
@@ -900,26 +1040,38 @@ func nonNilMap(m map[string]string) map[string]string {
 	return m
 }
 
-// statsClearChunks clears ids chunk by chunk, one request at a time (D-261).
-// A chunk counts as cleared only when its metadata is gone: HA's success
-// answer means the job ran, its `timeout` answer that the job is still
+// statsClearWS is the part of the WebSocket client a clear run uses.
+type statsClearWS interface {
+	ClearStatistics(ctx context.Context, ids []string) error
+	StatisticsMetadata(ctx context.Context, ids []string) ([]haapi.StatisticMetadata, error)
+}
+
+// statsClearChunks clears ids chunk by chunk, one request at a time (D-261,
+// D-272). A chunk counts as cleared only when its metadata is gone: HA's
+// success answer means the job ran, its `timeout` answer that the job is still
 // queued, and a lost answer means nothing — each is followed by the same
-// read-back. A chunk not confirmed within statsClearReadback stops the run:
-// no further chunk is sent while an earlier one may still be in the queue.
-func statsClearChunks(ctx context.Context, ws *haapi.WSClient, ids []string) statsClearOutcome {
+// read-back, for up to --wait. The run stops, sending no further chunk, when a
+// chunk is still there after the wait, when the read-back keeps failing, or
+// when HA answers an error: the next chunk would meet the same refusal, or
+// queue behind a job that may still be running.
+func statsClearChunks(ctx context.Context, ws statsClearWS, ids []string, progress io.Writer) statsClearOutcome {
 	out := statsClearOutcome{failed: map[string]string{}}
+	chunks := (len(ids) + statsClearChunk - 1) / statsClearChunk
 	for start := 0; start < len(ids); start += statsClearChunk {
 		end := min(start+statsClearChunk, len(ids))
 		chunk := ids[start:end]
+		n := start/statsClearChunk + 1
 		err := ws.ClearStatistics(ctx, chunk)
 		var apiErr *haapi.APIError
 		if err != nil && errors.As(err, &apiErr) && !haapi.IsClearStatisticsTimeout(err) {
 			for _, id := range chunk {
 				out.failed[id] = err.Error()
 			}
-			continue
+			out.notSent = slices.Clone(ids[end:])
+			out.stopped = fmt.Sprintf("HA answered chunk %d of %d with an error", n, chunks)
+			break
 		}
-		left := statsWaitGone(ctx, ws, chunk)
+		left, readErr := statsWaitGone(ctx, ws, chunk, statsWaitProgress{w: progress, chunk: n, chunks: chunks})
 		for _, id := range chunk {
 			if !slices.Contains(left, id) {
 				out.cleared = append(out.cleared, id)
@@ -928,20 +1080,42 @@ func statsClearChunks(ctx context.Context, ws *haapi.WSClient, ids []string) sta
 		if len(left) > 0 {
 			out.queued = left
 			out.notSent = slices.Clone(ids[end:])
+			out.stopped = fmt.Sprintf("chunk %d of %d was still in HA's statistics after --wait %s",
+				n, chunks, formatStatsWait(flagStatsClearWait))
+			if readErr != nil {
+				out.stopped = fmt.Sprintf("chunk %d of %d could not be confirmed: %v", n, chunks, readErr)
+			}
 			break
 		}
 	}
 	return out
 }
 
-// statsWaitGone polls the metadata until none of ids is in it, or
-// statsClearReadback passes; it returns the ids still there (all of them when
-// the metadata could not be read at all).
-func statsWaitGone(ctx context.Context, ws *haapi.WSClient, ids []string) []string {
-	deadline := time.Now().Add(statsClearReadback)
+// statsWaitProgress says where a wait's progress line goes and which chunk
+// it is about.
+type statsWaitProgress struct {
+	w             io.Writer
+	chunk, chunks int
+}
+
+// statsWaitGone polls the metadata until none of ids is in it, or --wait
+// passes; it returns the ids still there (all of them when the metadata could
+// not be read at all), and why it gave up early when the read-back failed
+// statsClearReadFailures times in a row. The interval doubles from
+// statsClearPoll to statsClearPollMax; a progress line goes to p.w at most
+// every statsClearProgressEvery.
+func statsWaitGone(ctx context.Context, ws statsClearWS, ids []string, p statsWaitProgress) ([]string, error) {
+	clk := statsClearClock
+	begin := clk.Now()
+	deadline := begin.Add(flagStatsClearWait)
+	lastLine := begin
+	interval := statsClearPoll
 	left := slices.Clone(ids)
+	fails := 0
 	for {
-		if meta, err := ws.StatisticsMetadata(ctx, ids); err == nil {
+		meta, err := ws.StatisticsMetadata(ctx, ids)
+		if err == nil {
+			fails = 0
 			left = left[:0]
 			for _, m := range meta {
 				if slices.Contains(ids, m.StatisticID) {
@@ -949,21 +1123,36 @@ func statsWaitGone(ctx context.Context, ws *haapi.WSClient, ids []string) []stri
 				}
 			}
 			if len(left) == 0 {
-				return nil
+				return nil, nil
 			}
-		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		} else if fails++; fails >= statsClearReadFailures {
 			sort.Strings(left)
-			return left
+			return left, fmt.Errorf("reading the metadata back failed %d times in a row: %w", fails, err)
 		}
-		time.Sleep(statsClearPoll)
+		now := clk.Now()
+		if ctx.Err() != nil {
+			sort.Strings(left)
+			return left, ctx.Err()
+		}
+		if !now.Before(deadline) {
+			sort.Strings(left)
+			return left, nil
+		}
+		if p.w != nil && now.Sub(lastLine) >= statsClearProgressEvery {
+			lastLine = now
+			_, _ = fmt.Fprintf(p.w, "stats clear: chunk %d of %d: %d of %d still in HA's statistics after %s "+
+				"(waiting up to %s)\n", p.chunk, p.chunks, len(left), len(ids),
+				now.Sub(begin).Round(time.Second), formatStatsWait(flagStatsClearWait))
+		}
+		clk.Sleep(ctx, min(interval, deadline.Sub(now)))
+		interval = min(interval*2, statsClearPollMax)
 	}
 }
 
 // statsReappeared reads the cleared statistics back once more at the end; one
 // that is there again (an integration imported it anew, an entity came back)
 // is a warning, never a silent success.
-func statsReappeared(ctx context.Context, ws *haapi.WSClient, cleared []string) string {
+func statsReappeared(ctx context.Context, ws statsClearWS, cleared []string) string {
 	if len(cleared) == 0 {
 		return ""
 	}

@@ -39,8 +39,12 @@ type MinimalHistoryRow struct {
 
 // GetHistoryMinimal asks the recorder for the state changes of several
 // entities between start and end, as cheaply as the API allows:
-// minimal_response, no_attributes, significant changes only (HA's default),
-// start-time state included (HA's default). The answer is keyed by entity_id,
+// minimal_response, no_attributes, significant changes only (HA's default,
+// sent explicitly: it drops attribute-only updates and keeps every change of
+// the state value, TestOracleDeadHistoryWindowing), start-time state included
+// (HA's default). It is sent once, never retried, not even after a 5xx: HA
+// runs a history query to completion whether or not anyone still waits for
+// it, so a retry would only run it again (#218, D-270). The answer is keyed by entity_id,
 // read from each group's first row: HA OMITS an entity it has no rows for — a
 // recorder-excluded entity and an unknown one alike — rather than answering an
 // empty group, so a position in the outer array names nothing.
@@ -51,7 +55,8 @@ func (c *Client) GetHistoryMinimal(ctx context.Context, start, end string, entit
 	params.Set("end_time", end)
 	params.Set("minimal_response", "")
 	params.Set("no_attributes", "")
-	body, err := c.doGet(ctx, path+"?"+params.Encode())
+	params.Set("significant_changes_only", "1")
+	body, err := c.doGetOnce(ctx, path+"?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}

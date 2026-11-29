@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,19 +42,35 @@ const (
 	logbookWindowCap = 7 * 24 * time.Hour
 )
 
-// flagAllowHeavy lifts logbookWindowCap.
+// flagAllowHeavy lifts logbookWindowCap and the --dead cap (D-271).
 var flagAllowHeavy bool
 
 // logbookListings is every command that reads a logbook window of more than
-// one entity, which is also every command that declares --allow-heavy (H-25).
+// one entity.
 func logbookListings() []*cobra.Command {
 	return []*cobra.Command{autoLsCmd, changesCmd, scriptLsCmd}
 }
 
+// deadListings is every command whose --dead reads the recorder's history
+// over many entities (D-271).
+func deadListings() []*cobra.Command {
+	return []*cobra.Command{entLsCmd, deviceLsCmd}
+}
+
+// heavyReaders is every command that declares --allow-heavy (H-25): the
+// logbook listings and the --dead listings.
+func heavyReaders() []*cobra.Command {
+	return append(logbookListings(), deadListings()...)
+}
+
 func init() {
-	for _, c := range logbookListings() {
-		c.Flags().BoolVar(&flagAllowHeavy, "allow-heavy", false,
-			"accept a --since above 7d (every day is one more logbook query Home Assistant runs to completion)")
+	logbook := logbookListings()
+	for _, c := range heavyReaders() {
+		usage := "accept a --dead above 7d or one taking more than 100 history requests (Home Assistant runs each to completion)"
+		if slices.Contains(logbook, c) {
+			usage = "accept a --since above 7d (every day is one more logbook query Home Assistant runs to completion)"
+		}
+		c.Flags().BoolVar(&flagAllowHeavy, "allow-heavy", false, usage)
 	}
 }
 
