@@ -414,11 +414,29 @@ JSON `true` / `null`) and `dead_reason`:
 
 `last_changed` alone cannot answer this: Home Assistant resets it on every
 restart. hactl decides what it can from the states it already holds and asks
-the recorder only about invalid entities that changed inside the window, in
-batches of about a hundred, one after another, minimal rows without
-attributes. If a batch fails, the command fails; it never answers for half the
-entities. A `?` row is not a dead one: check it with `ent hist <id>`, which
-reads the same recorder.
+the recorder only about invalid entities that changed inside the window, and
+only about the part of the window before that change (since then the entity
+has had the state it has now). Home Assistant finishes a history query even
+after hactl stops waiting (#218), so each request is kept small:
+
+- **In small pieces.** A request covers at most one day of the window and at
+  most 50 entity-days (50 entities over a day, more over a shorter window, never
+  more than about a hundred ids). The newest day goes first, and an entity found
+  alive is not asked about again. Each request asks for minimal rows without
+  attributes, and for changes of the state only.
+- **One after another, sent once.** If a request fails or times out, nothing
+  more is sent and the command fails, naming the batch (`batch 2 of at most 9`)
+  and its window. It never answers for half the entities, and it never repeats
+  a request.
+- **At most 7 days, at most 100 requests.** A `--dead` above `7d`, or one that
+  would take more than 100 requests, is refused before the recorder is asked
+  anything; the refusal says how many entities and requests it would take.
+  Narrow the listing (`--pattern`, `--domain`, …) or the window, or pass
+  `--allow-heavy` to read it anyway. `device delete`'s idle guard reads the same
+  way, without the cap: it asks about one device's entities.
+
+A `?` row is not a dead one: check it with `ent hist <id>`, which reads the
+same recorder.
 
 `ent rename` is the one-command form of "rename the entity, then `ref replace`
 its references": the registry entry is renamed first (the authoritative
@@ -574,7 +592,9 @@ state, with `ent ls --dead`'s rule: alive when any one is alive, dead
 (`all_entities_dead`) when every one is dead, undecided (`?`) when none is
 alive and some are undecided (`entities_undecided`) or when it has no such
 entity at all (`no_stateful_entity`). A device the recorder is asked about
-costs no more than its entities do.
+costs no more than its entities do, and `device ls --dead` reads the recorder
+in the same small requests, under the same `7d` / 100-request cap and
+`--allow-heavy`, as `ent ls --dead`.
 
 Placing the **device** in a room is the normal HA pattern: a device's area is
 inherited by every one of its entities that has no own `area_id` (H-8), so one
@@ -947,6 +967,7 @@ hactl stats ls --orphaned                         # statistics no entity owns, w
 hactl stats clear --orphaned                      # dry-run: which orphaned statistics would be cleared, which kept and why
 hactl stats clear --orphaned --pattern 'sensor.old_*' --max 20 --confirm
 hactl stats clear sensor.old_meter --confirm      # named ids: all or nothing
+hactl stats clear --orphaned --wait 30m --confirm # wait up to 30 min per chunk of 50 on a large database
 ```
 
 Long-term statistics are the hourly aggregates HA keeps forever — also after
@@ -988,17 +1009,41 @@ refuses the run unless `--allow-partial` (as `ent delete`). The search does not
 see config-entry options, UI helpers' own config, or sources outside `/config`;
 the preview says so.
 
-The confirmed run reads everything again right before it clears, then clears
-in chunks of 50, one request at a time. HA answers a clear once it has run, or
-after 10 seconds with a timeout while the clear stays queued; either way hactl
-reads the metadata back until the chunk is gone and sends the next chunk only
-then. The result reports each statistic as `cleared`, `queued` (HA took it, not
-yet confirmed gone), `failed`, `not_sent` (an earlier chunk was not confirmed)
-or `kept`, and exits non-zero when anything is not confirmed cleared — run it
-again to see what is left. There is no undo: only a backup taken before has the
-rows. External statistics can be cleared by name without a policy profile (the
-integration may import them again); under a profile they have no address and
-are always refused (D-257).
+The preview says how the run will send what it clears (`chunks: 4 (at most 50
+statistics each), sent one at a time; …`). The confirmed run reads everything again right before it
+clears, then clears in chunks of 50, one request at a time. HA answers a clear
+once it has run, or after 10 seconds with a timeout while the clear stays
+queued; either way hactl reads the metadata back until the chunk is gone, and
+sends the next chunk only then. On a large recorder database one chunk can take
+minutes. hactl waits up to `--wait` (default `10m`) per chunk and prints a
+progress line to stderr while it waits. HA offers no completion signal to wait
+on instead: `recorder/info`'s backlog does not count the clear that is running.
+A chunk still there after `--wait`, an error answer, or a read-back that fails
+three times in a row ends the run: no further chunk is sent, and a `stopped:`
+line says why.
+
+The result reports each statistic as `cleared`, `queued` (HA took it, not yet
+confirmed gone), `failed`, `not_sent` (the run stopped before its chunk) or
+`kept`. It always closes with the summary line, followed by a `resume` line when
+something is left to send again:
+
+```
+summary: cleared 50 · queued (unconfirmed) 50 · failed 0 · not sent 100 · kept 3
+resume: hactl stats clear --orphaned --confirm
+```
+
+With `--orphaned` the resume command repeats the selection (and `--pattern`,
+`--wait` and the other flags passed), which picks up whatever is still there,
+queued statistics included until HA has finished them. For named ids it names
+only the ones not sent or failed; a queued one may be gone by then, so check it
+with `hactl stats ls --pattern <id>`. `--json` carries the same counts in
+`counts`, the reason in `stopped` and the command in `resume`. When the output
+cap (`--tokensmax`) cuts a long run, the summary and resume lines (and, in the
+preview, the count and the chunking) are still printed after the cut. The run
+exits non-zero when anything is not confirmed cleared. There is no undo: only a
+backup taken before has the rows. External statistics can be cleared by name
+without a policy profile (the integration may import them again); under a
+profile they have no address and are always refused (D-257).
 
 ### Config entries & flows
 

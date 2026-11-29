@@ -4,6 +4,7 @@ package integration
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -197,5 +198,48 @@ func TestStatsClearOrphanedRoundTrip(t *testing.T) {
 		if list, named := issues[id]; named {
 			t.Errorf("validate_statistics still names %s: %v", id, list)
 		}
+	}
+}
+
+// TestStatsClearMultiChunkCompletesWithSummary — #222 / D-272 / D-273 on a
+// real recorder: 110 orphaned statistics are previewed as 3 chunks, cleared
+// one chunk at a time with each confirmed gone before the next, and the run
+// ends with the summary line and no resume line. HA's metadata, read over raw
+// WebSocket, is the proof.
+func TestStatsClearMultiChunkCompletesWithSummary(t *testing.T) {
+	inst := getStatsHA(t)
+	ws := dialRawWS(t, inst.URL(), inst.Token())
+	ids := make([]string, 0, 110)
+	for i := range 110 {
+		ids = append(ids, fmt.Sprintf("sensor.statscli_chunk_%03d", i))
+	}
+	importStats(t, ws, ids...)
+	dir := inst.Dir()
+	sel := []string{"stats", "clear", "--orphaned", "--pattern", "sensor.statscli_chunk_*", "--allow-partial"}
+
+	out, err := runHactlDirErr(t, dir, sel...)
+	// 110 per-statistic lines pass the default token cap; the count and the
+	// chunking still close the preview.
+	if err != nil || !strings.Contains(out, "clearing 110 · keeping 0 · chunks: 3 (at most 50 statistics each), sent one at a time; "+
+		"each confirmed gone (up to --wait 10m) before the next") {
+		t.Fatalf("preview: %v\n%s", err, out)
+	}
+	if got := statsMetadataIDs(t, ws, ids); len(got) != len(ids) {
+		t.Fatalf("the preview cleared something: %d of %d left", len(got), len(ids))
+	}
+
+	out, err = runHactlDirErr(t, dir, append(sel, "--confirm")...)
+	if err != nil {
+		t.Fatalf("--confirm: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if last := lines[len(lines)-1]; last != "summary: cleared 110 · queued (unconfirmed) 0 · failed 0 · not sent 0 · kept 0" {
+		t.Errorf("last line = %q, want the summary of a complete run\n%s", last, out)
+	}
+	if strings.Contains(out, "resume:") || strings.Contains(out, "stopped:") {
+		t.Errorf("a complete run printed a resume or stop line:\n%s", out)
+	}
+	if got := statsMetadataIDs(t, ws, ids); len(got) != 0 {
+		t.Errorf("%d statistics are still in HA's metadata after the confirmed clear", len(got))
 	}
 }

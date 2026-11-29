@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,10 +140,141 @@ func TestEntLsDeadAgainstTheRecorder(t *testing.T) {
 
 	// A window reaching back before HA booted: the recorder does not cover
 	// its start, so nothing it was asked about may be called dead.
-	long := verdicts("1h")
-	for _, id := range []string{"sensor.dead_b", "sensor.dead_c"} {
-		if long[id] != [2]any{nil, "partly_recorded"} {
-			t.Errorf("--dead 1h: %s = %v, want undecided partly_recorded", id, long[id])
+	// Over two days (two requests per entity, D-270, the older one before
+	// boot and empty) the answer is the same: what the recorder cannot cover
+	// is never dead, and what was alive stays unlisted.
+	for _, dur := range []string{"1h", "2d"} {
+		long := verdicts(dur)
+		for _, id := range []string{"sensor.dead_b", "sensor.dead_c"} {
+			if long[id] != [2]any{nil, "partly_recorded"} {
+				t.Errorf("--dead %s: %s = %v, want undecided partly_recorded", dur, id, long[id])
+			}
 		}
+		for _, alive := range []string{"sensor.dead_a", "input_button.dead_never_pressed", "input_boolean.dead_up_a"} {
+			if v, listed := long[alive]; listed {
+				t.Errorf("--dead %s listed %s as %v; it had a valid state in the window", dur, alive, v)
+			}
+		}
+	}
+}
+
+// deadRawHistory asks /api/history/period directly with the given extra
+// query, so the oracle can compare HA's answer with and without the flags
+// --dead sends.
+func deadRawHistory(t *testing.T, inst *hatest.Instance, start, end time.Time, ids []string, extra string) map[string][]map[string]any {
+	t.Helper()
+	q := url.Values{}
+	q.Set("filter_entity_id", strings.Join(ids, ","))
+	q.Set("end_time", end.UTC().Format(time.RFC3339Nano))
+	path := "/api/history/period/" + url.PathEscape(start.UTC().Format(time.RFC3339Nano)) + "?" + q.Encode()
+	if extra != "" {
+		path += "&" + extra
+	}
+	code, body := ddRequest(t, inst, "GET", path, nil)
+	if code != 200 {
+		t.Fatalf("GET %s: HTTP %d %s", path, code, body)
+	}
+	var groups [][]map[string]any
+	if err := json.Unmarshal([]byte(body), &groups); err != nil {
+		t.Fatalf("history answer: %v\n%s", err, body)
+	}
+	out := map[string][]map[string]any{}
+	for _, g := range groups {
+		if len(g) > 0 {
+			id, _ := g[0]["entity_id"].(string)
+			out[id] = g
+		}
+	}
+	return out
+}
+
+// deadProbeEntity is the entity TestOracleDeadHistoryWindowing writes.
+const deadProbeEntity = "sensor.dead_probe_attr"
+
+// deadPostState writes deadProbeEntity's state through the REST state API (no
+// integration behind it); the recorder records it like any other.
+func deadPostState(t *testing.T, inst *hatest.Instance, state string, attrs map[string]any) {
+	t.Helper()
+	if code, body := ddRequest(t, inst, "POST", "/api/states/"+deadProbeEntity, map[string]any{"state": state, "attributes": attrs}); code >= 300 {
+		t.Fatalf("POST /api/states/%s: HTTP %d %s", deadProbeEntity, code, body)
+	}
+	time.Sleep(1200 * time.Millisecond) // commit_interval 1
+}
+
+// TestOracleDeadHistoryWindowing asks HA the questions #218's windowed
+// --dead builds on (D-270), on HA's own recorder:
+//
+//  1. significant_changes_only (HA's default, which --dead now sends
+//     explicitly) drops attribute-only updates and keeps every change of the
+//     state value — so it can never hide a valid state behind an invalid one.
+//  2. An entity with no change inside the window is answered with exactly one
+//     row, its start-time state, stamped with the window start.
+//  3. end_time bounds the answer: a change after it is not in it.
+//  4. A window that starts after an entity's last change still names the
+//     entity, by its start-time state — which is why --dead skips such
+//     windows: /api/states already holds that state.
+func TestOracleDeadHistoryWindowing(t *testing.T) {
+	inst := hatest.Start(t, hatest.WithFixture("dead"))
+	waitForRunning(t, inst)
+	const probe = deadProbeEntity
+
+	time.Sleep(2 * time.Second)
+	before := time.Now().UTC()
+	time.Sleep(500 * time.Millisecond)
+	deadPostState(t, inst, "unavailable", map[string]any{"n": 1})
+	deadPostState(t, inst, "unavailable", map[string]any{"n": 2}) // attribute only
+	deadPostState(t, inst, "unavailable", map[string]any{"n": 3}) // attribute only
+	deadPostState(t, inst, "7", map[string]any{"n": 3})           // the state value changes
+	deadPostState(t, inst, "unavailable", map[string]any{"n": 3})
+	mid := time.Now().UTC()
+	time.Sleep(500 * time.Millisecond)
+	deadPostState(t, inst, "8", map[string]any{"n": 4}) // after mid
+	end := time.Now().UTC()
+
+	states := func(rows []map[string]any) []string {
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			s, _ := r["state"].(string)
+			out = append(out, s)
+		}
+		return out
+	}
+
+	// 1. Every row of the full answer (no minimal_response, every update) is
+	//    there; the --dead query keeps exactly the changes of the state value.
+	full := states(deadRawHistory(t, inst, before, mid, []string{probe}, "significant_changes_only=0")[probe])
+	if strings.Join(full, ",") != "unavailable,unavailable,unavailable,7,unavailable" {
+		t.Errorf("all updates = %v, want the five writes (three of them unavailable)", full)
+	}
+	sig := states(deadRawHistory(t, inst, before, mid, []string{probe},
+		"minimal_response&no_attributes&significant_changes_only=1")[probe])
+	if strings.Join(sig, ",") != "unavailable,7,unavailable" {
+		t.Errorf("--dead's query = %v, want unavailable,7,unavailable: every change of the state, no attribute-only update", sig)
+	}
+
+	// 3. end_time bounds the answer.
+	if slices.Contains(sig, "8") {
+		t.Errorf("a change after end_time is in the answer: %v", sig)
+	}
+	if got := states(deadRawHistory(t, inst, before, end, []string{probe}, "minimal_response&no_attributes")[probe]); !slices.Contains(got, "8") {
+		t.Errorf("with end_time after the change it is missing: %v", got)
+	}
+
+	// 2. No change inside the window: one row, the start-time state, stamped
+	//    with the window start. sensor.dead_b has been unavailable since boot.
+	b := deadRawHistory(t, inst, before, mid, []string{"sensor.dead_b"}, "minimal_response&no_attributes")["sensor.dead_b"]
+	if len(b) != 1 || b[0]["state"] != "unavailable" {
+		t.Errorf("sensor.dead_b over a window without a change = %v, want exactly one unavailable row", b)
+	} else if lc, _ := b[0]["last_changed"].(string); lc != "" {
+		at, err := time.Parse(time.RFC3339Nano, lc)
+		if err != nil || math.Abs(float64(at.Sub(before))) > float64(time.Millisecond) {
+			t.Errorf("sensor.dead_b's one row is stamped %s, want the window start %s", lc, before.Format(time.RFC3339Nano))
+		}
+	}
+
+	// 4. A window after the last change: the start-time state only.
+	after := deadRawHistory(t, inst, mid, end.Add(time.Second), []string{"sensor.dead_b"}, "minimal_response&no_attributes")["sensor.dead_b"]
+	if len(after) != 1 {
+		t.Errorf("sensor.dead_b over a later window = %v, want its start-time state alone", after)
 	}
 }

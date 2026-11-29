@@ -266,7 +266,7 @@ func guardDeviceIdle(ctx context.Context, client deviceIdleClient, plan *deviceD
 	if len(judged) == 0 {
 		return "passed: no enabled entity with a state to judge", nil
 	}
-	verdicts, err := judgeDead(ctx, client, judged, time.Now(), window)
+	verdicts, err := judgeDead(ctx, client, judged, time.Now(), deadOpts{window: window}) // one device: not capped (D-271)
 	if err != nil {
 		return "", errors.New(strings.Replace(err.Error(), "--dead", "device delete", 1))
 	}

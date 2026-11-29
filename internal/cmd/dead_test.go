@@ -7,31 +7,68 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
 
+// fakeDeadHistory answers like HA's history period view (verified in
+// TestOracleDeadHistoryShape / TestOracleDeadHistoryWindowing): per entity,
+// the latest change before start as one row stamped with start, then every
+// change strictly inside (start, end). An entity without rows is absent.
 type fakeDeadHistory struct {
-	answer  map[string][]haapi.MinimalHistoryRow
-	batches [][]string
-	failAt  int // 1-based batch that fails; 0 = never
+	changes  map[string][]haapi.MinimalHistoryRow // per entity, oldest first
+	requests []fakeDeadRequest
+	failAt   int // 1-based request that fails; 0 = never
 }
 
-func (f *fakeDeadHistory) GetHistoryMinimal(_ context.Context, _, _ string, ids []string) (map[string][]haapi.MinimalHistoryRow, error) {
-	f.batches = append(f.batches, ids)
-	if f.failAt == len(f.batches) {
+type fakeDeadRequest struct {
+	start, end time.Time
+	ids        []string
+}
+
+func (f *fakeDeadHistory) GetHistoryMinimal(_ context.Context, start, end string, ids []string) (map[string][]haapi.MinimalHistoryRow, error) {
+	s, err1 := time.Parse(time.RFC3339Nano, start)
+	e, err2 := time.Parse(time.RFC3339Nano, end)
+	if err1 != nil || err2 != nil {
+		return nil, fmt.Errorf("bad window %s – %s", start, end)
+	}
+	f.requests = append(f.requests, fakeDeadRequest{start: s, end: e, ids: ids})
+	if f.failAt == len(f.requests) {
 		return nil, errors.New("boom")
 	}
 	out := map[string][]haapi.MinimalHistoryRow{}
 	for _, id := range ids {
-		if rows, ok := f.answer[id]; ok {
+		var rows []haapi.MinimalHistoryRow
+		for _, c := range f.changes[id] {
+			at, _ := time.Parse(time.RFC3339Nano, c.LastChanged)
+			switch {
+			case at.Before(s):
+				rows = append(rows[:0], haapi.MinimalHistoryRow{EntityID: id, State: c.State, LastChanged: s.Format(time.RFC3339Nano)})
+			case at.After(s) && at.Before(e):
+				rows = append(rows, haapi.MinimalHistoryRow{EntityID: id, State: c.State, LastChanged: c.LastChanged})
+			}
+		}
+		if len(rows) > 0 {
 			out[id] = rows
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeDeadHistory) asked(id string) int {
+	n := 0
+	for _, r := range f.requests {
+		if slices.Contains(r.ids, id) {
+			n++
+		}
+	}
+	return n
 }
 
 func TestValidStateKnowsTimestampDomains(t *testing.T) {
@@ -73,20 +110,16 @@ func TestJudgeDeadDecidesFromWhatItHoldsFirst(t *testing.T) {
 		{EntityID: "sensor.new", State: "unavailable", LastChanged: at(5 * time.Hour)},
 		{EntityID: "button.never", State: "unknown", LastChanged: at(time.Hour)},
 	}
-	f := &fakeDeadHistory{answer: map[string][]haapi.MinimalHistoryRow{
-		"sensor.flapped": {
-			{EntityID: "sensor.flapped", State: "unavailable", LastChanged: at(0)},
-			{State: "3", LastChanged: at(time.Hour)},
-			{State: "unavailable", LastChanged: at(2 * time.Hour)},
-		},
-		"sensor.dead_since_restart": {
-			{EntityID: "sensor.dead_since_restart", State: "unavailable", LastChanged: at(0)},
-			{State: "unknown", LastChanged: at(3 * time.Hour)},
-		},
+	row := func(state string, d time.Duration) haapi.MinimalHistoryRow {
+		return haapi.MinimalHistoryRow{State: state, LastChanged: at(d)}
+	}
+	f := &fakeDeadHistory{changes: map[string][]haapi.MinimalHistoryRow{
+		"sensor.flapped":            {row("unavailable", -48*time.Hour), row("3", time.Hour), row("unavailable", 2*time.Hour)},
+		"sensor.dead_since_restart": {row("unavailable", -48*time.Hour), row("unknown", 3*time.Hour)},
 		// First row after the window opens: the recorder does not reach back.
-		"sensor.new": {{EntityID: "sensor.new", State: "unavailable", LastChanged: at(5 * time.Hour)}},
+		"sensor.new": {row("unavailable", 5*time.Hour)},
 	}}
-	got, err := judgeDead(context.Background(), f, states, now, window)
+	got, err := judgeDead(context.Background(), f, states, now, deadOpts{window: window, capped: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,9 +138,117 @@ func TestJudgeDeadDecidesFromWhatItHoldsFirst(t *testing.T) {
 			t.Errorf("%s = %+v, want %+v", id, got[id], w)
 		}
 	}
-	asked := strings.Join(f.batches[0], ",")
-	if asked != "sensor.flapped,sensor.dead_since_restart,sensor.unrecorded,sensor.new" || len(f.batches) != 1 {
-		t.Errorf("asked the recorder about %v, want only the four it could not decide", f.batches)
+	for _, id := range []string{"sensor.alive", "sensor.ghost", "sensor.old_dead", "button.never"} {
+		if n := f.asked(id); n != 0 {
+			t.Errorf("asked the recorder about %s %d times, want never: the states decide it", id, n)
+		}
+	}
+	// Every entity it asks about changed within the window's first day, so
+	// only that day is asked about: the state since is the current one.
+	for _, r := range f.requests {
+		if !r.start.Equal(start) {
+			t.Errorf("asked about %s – %s, want only the window's first day", r.start, r.end)
+		}
+	}
+	if len(f.requests) != 1 || strings.Join(f.requests[0].ids, ",") != "sensor.flapped,sensor.dead_since_restart,sensor.unrecorded,sensor.new" {
+		t.Errorf("requests = %+v, want one request for the four it could not decide", f.requests)
+	}
+}
+
+// TestDeadWindowsSkipWhatTheStatesAlreadySay is D-270: an entity is asked
+// about only in the windows before its last change, newest first, and not
+// again once a valid state was found; the verdict reads all windows.
+func TestDeadWindowsSkipWhatTheStatesAlreadySay(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	window := 5 * 24 * time.Hour
+	start := now.Add(-window)
+	at := func(d time.Duration) string { return start.Add(d).Format(time.RFC3339Nano) }
+	day := 24 * time.Hour
+	states := []entityState{
+		// Changed 3.5 days into the window: days 0..3 are asked about.
+		{EntityID: "sensor.long_dead", State: "unavailable", LastChanged: at(3*day + 12*time.Hour)},
+		// Alive on day 3: found in the newest window asked, not asked again.
+		{EntityID: "sensor.was_alive", State: "unavailable", LastChanged: at(3*day + 18*time.Hour)},
+		// Restarted half a day in: only day 0.
+		{EntityID: "sensor.restarted", State: "unavailable", LastChanged: at(12 * time.Hour)},
+	}
+	row := func(state string, d time.Duration) haapi.MinimalHistoryRow {
+		return haapi.MinimalHistoryRow{State: state, LastChanged: at(d)}
+	}
+	f := &fakeDeadHistory{changes: map[string][]haapi.MinimalHistoryRow{
+		"sensor.long_dead": {row("unavailable", -day), row("unknown", 2*day), row("unavailable", 3*day+12*time.Hour)},
+		"sensor.was_alive": {row("unavailable", -day), row("12", 3*day+2*time.Hour), row("unavailable", 3*day+18*time.Hour)},
+		"sensor.restarted": {row("unavailable", -day), row("unavailable", 12*time.Hour)},
+	}}
+	got, err := judgeDead(context.Background(), f, states, now, deadOpts{window: window, capped: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["sensor.long_dead"] != (deadVerdict{reason: deadNoValid, dead: true}) || got["sensor.restarted"] != (deadVerdict{reason: deadNoValid, dead: true}) {
+		t.Errorf("verdicts = %v, want both dead by no_valid_state", got)
+	}
+	if _, listed := got["sensor.was_alive"]; listed {
+		t.Errorf("sensor.was_alive is %v, want alive", got["sensor.was_alive"])
+	}
+	if n := f.asked("sensor.long_dead"); n != 4 {
+		t.Errorf("sensor.long_dead asked %d times, want 4 (days 0..3; day 4 is its current state)", n)
+	}
+	if n := f.asked("sensor.was_alive"); n != 1 {
+		t.Errorf("sensor.was_alive asked %d times, want once: alive on day 3", n)
+	}
+	if n := f.asked("sensor.restarted"); n != 1 {
+		t.Errorf("sensor.restarted asked %d times, want once (day 0)", n)
+	}
+	for i := 1; i < len(f.requests); i++ {
+		if f.requests[i].start.After(f.requests[i-1].start) {
+			t.Errorf("request %d (%s) is newer than request %d: want newest first", i+1, f.requests[i].start, i)
+		}
+	}
+	for _, r := range f.requests {
+		if r.end.Sub(r.start) > day+time.Microsecond {
+			t.Errorf("a request spans %s, want at most a day", r.end.Sub(r.start))
+		}
+	}
+}
+
+// TestDeadBatchesSizeByEntityDays is D-270's request size: at most 50
+// entity-days, and never more ids than the byte budget holds.
+func TestDeadBatchesSizeByEntityDays(t *testing.T) {
+	ids := make([]string, 0, 230)
+	for i := range 230 {
+		ids = append(ids, fmt.Sprintf("sensor.e%03d", i))
+	}
+	t0 := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		span    time.Duration
+		perReq  int
+		batches int
+	}{
+		{24 * time.Hour, 50, 5},  // a full day: 50 entities
+		{12 * time.Hour, 100, 3}, // half a day: 100
+		{time.Hour, 230, 1},      // an hour: the 4 KB byte budget binds first (230 short ids fit)
+	} {
+		got := deadBatches(timeWindow{start: t0, end: t0.Add(tc.span)}, ids)
+		if len(got) != tc.batches {
+			t.Errorf("%s: %d batches, want %d", tc.span, len(got), tc.batches)
+		}
+		n := 0
+		for _, b := range got {
+			n += len(b.ids)
+			if len(b.ids) > tc.perReq {
+				t.Errorf("%s: a batch of %d ids, want at most %d", tc.span, len(b.ids), tc.perReq)
+			}
+			if days := tc.span.Hours() / 24; float64(len(b.ids))*days > deadBatchEntityDays+1e-9 && tc.span >= 12*time.Hour {
+				t.Errorf("%s: %d ids × %.2f days > %d entity-days", tc.span, len(b.ids), days, deadBatchEntityDays)
+			}
+		}
+		if n != len(ids) {
+			t.Errorf("%s: batches carry %d of %d ids", tc.span, n, len(ids))
+		}
+	}
+	long := []string{"sensor." + strings.Repeat("y", deadHistoryBatchBytes+10), "sensor.short"}
+	if got := deadBatches(timeWindow{start: t0, end: t0.Add(time.Hour)}, long); len(got) != 2 {
+		t.Errorf("an id longer than the byte budget: %d batches, want it alone in one", len(got))
 	}
 }
 
@@ -117,7 +258,7 @@ func TestHistoryBatchesStayWithinBudget(t *testing.T) {
 		ids = append(ids, "sensor.some_rather_long_entity_name_"+strings.Repeat("x", i%7)+"_"+string(rune('a'+i%26)))
 	}
 	ids = append(ids, "sensor."+strings.Repeat("y", deadHistoryBatchBytes+10))
-	batches := historyBatches(ids)
+	batches := historyBatches(ids, len(ids))
 	n := 0
 	for _, b := range batches {
 		n += len(b)
@@ -130,23 +271,98 @@ func TestHistoryBatchesStayWithinBudget(t *testing.T) {
 	}
 }
 
+// TestJudgeDeadStopsAtFirstFailedBatch is #218's acceptance test: against an
+// HTTP server where the second history request times out, exactly two
+// requests are sent, nothing is retried, and the error names batch 2.
 func TestJudgeDeadStopsAtFirstFailedBatch(t *testing.T) {
 	now := time.Now().UTC()
-	states := make([]entityState, 0, 400)
-	for i := range 400 {
+	states := make([]entityState, 0, 120)
+	for i := range 120 {
 		states = append(states, entityState{
-			EntityID:    "sensor.candidate_with_a_long_name_" + strings.Repeat("z", 20) + string(rune('a'+i%26)) + string(rune('a'+i/26)),
+			EntityID:    fmt.Sprintf("sensor.candidate_%03d", i),
 			State:       "unavailable",
 			LastChanged: now.Add(-time.Hour).Format(time.RFC3339Nano),
 		})
 	}
-	f := &fakeDeadHistory{failAt: 2}
-	_, err := judgeDead(context.Background(), f, states, now, 24*time.Hour)
-	if err == nil || !strings.Contains(err.Error(), "batch 2 of") {
-		t.Fatalf("err = %v, want the failing batch named", err)
+	var mu sync.Mutex
+	calls := 0
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 2 {
+			<-release // outlives the client's timeout, like a heavy recorder query
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	}))
+	defer srv.Close()
+	defer close(release)
+	prevTimeout := haapi.DefaultTimeout
+	haapi.DefaultTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { haapi.DefaultTimeout = prevTimeout })
+	client := haapi.New(srv.URL, "tok")
+
+	_, err := judgeDead(context.Background(), client, states, now, deadOpts{window: 24 * time.Hour, capped: true})
+	if err == nil || !strings.Contains(err.Error(), "batch 2 of at most 3") || !strings.Contains(err.Error(), "nothing was retried") {
+		t.Fatalf("err = %v, want batch 2 of at most 3 named, and that nothing was retried", err)
 	}
-	if len(f.batches) != 2 {
-		t.Errorf("sent %d batches after a failure, want to stop at 2", len(f.batches))
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Errorf("sent %d requests, want exactly 2: stop at the failure, never retry", calls)
+	}
+}
+
+// TestDeadAllowHeavyGatesBeforeAnyRequest is D-271: a capped --dead above 7d,
+// or one planning more than 100 requests, is refused before any request;
+// --allow-heavy and the uncapped idle guard read it.
+func TestDeadAllowHeavyGatesBeforeAnyRequest(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	mk := func(n int) []entityState {
+		out := make([]entityState, 0, n)
+		for i := range n {
+			out = append(out, entityState{EntityID: fmt.Sprintf("sensor.x%04d", i), State: "unavailable", LastChanged: now.Add(-time.Minute).Format(time.RFC3339Nano)})
+		}
+		return out
+	}
+	old := flagAllowHeavy
+	defer func() { flagAllowHeavy = old }()
+	for _, tc := range []struct {
+		name    string
+		n       int
+		window  time.Duration
+		capped  bool
+		heavy   bool
+		refused bool
+	}{
+		{"8d, few entities", 3, 8 * 24 * time.Hour, true, false, true},
+		{"7d, few entities", 3, 7 * 24 * time.Hour, true, false, false},
+		{"7d, 800 entities: 112 requests", 800, 7 * 24 * time.Hour, true, false, true},
+		{"7d, 700 entities: 98 requests", 700, 7 * 24 * time.Hour, true, false, false},
+		{"8d with --allow-heavy", 3, 8 * 24 * time.Hour, true, true, false},
+		{"idle guard: not capped", 800, 8 * 24 * time.Hour, false, false, false},
+	} {
+		flagAllowHeavy = tc.heavy
+		f := &fakeDeadHistory{}
+		_, err := judgeDead(context.Background(), f, mk(tc.n), now, deadOpts{window: tc.window, spelled: "Xd", capped: tc.capped})
+		if tc.refused {
+			if err == nil || !strings.Contains(err.Error(), "--allow-heavy") || !strings.Contains(err.Error(), fmt.Sprintf("about %d entities", tc.n)) {
+				t.Errorf("%s: err = %v, want a refusal naming the entities and --allow-heavy", tc.name, err)
+			}
+			if len(f.requests) != 0 {
+				t.Errorf("%s: %d requests sent before the refusal, want none", tc.name, len(f.requests))
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if len(f.requests) == 0 {
+			t.Errorf("%s: no request sent", tc.name)
+		}
 	}
 }
 
@@ -293,7 +509,9 @@ func TestDeviceLsDeadJudgesByEntities(t *testing.T) {
 			t.Errorf("%s = %v, want %v", id, got[id], w)
 		}
 	}
-	if strings.Join(asked, "|") != "sensor.d" {
-		t.Errorf("asked the recorder about %q, want only sensor.d", asked)
+	// sensor.d changed an hour ago: each of the 7 days before that is asked
+	// about once (D-270), and nothing else is.
+	if len(asked) != 7 || strings.Count(strings.Join(asked, "|"), "sensor.d") != 7 || strings.Contains(strings.Join(asked, "|"), ",") {
+		t.Errorf("asked the recorder about %q, want sensor.d alone, once per day of the window", asked)
 	}
 }

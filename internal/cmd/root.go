@@ -49,6 +49,10 @@ var (
 	// prose — see markStructuredOutput. Read and reset by the same pipeline
 	// helpRendered is.
 	structuredOutput bool
+
+	// capTrailer is the closing lines a command's text answer keeps when the
+	// token cap cuts it — see keepPastCap. Read and reset by the same pipeline.
+	capTrailer []string
 )
 
 var rootCmd = family(&cobra.Command{
@@ -263,6 +267,13 @@ func writeStats(w io.Writer, byteCount int64) {
 // the command CAN answer and the caller asked it to.
 func markStructuredOutput() { structuredOutput = true }
 
+// keepPastCap names lines a text answer ends with that the token cap must not
+// cut: when it cuts the answer, they follow the cap's hint. `stats clear
+// --confirm` ends a run of hundreds of per-statistic lines with the summary
+// and the resume command (#222, D-273) — the two lines the caller needs most,
+// and the first the cap would drop.
+func keepPastCap(lines ...string) { capTrailer = append(capTrailer, lines...) }
+
 // markGeneratedScript marks cobra's `completion <shell>` output as a document.
 //
 // It cannot be done where the other sites do it, because that command's body is
@@ -313,6 +324,9 @@ func applyTokenPolicy(dst io.Writer, data []byte, cmdPath string) (shown []byte)
 		_, _ = dst.Write(data[:limit])
 		hint := truncationHint(cmdPath)
 		_, _ = fmt.Fprintf(dst, "\n\u2026output capped at %d tok; %s\n", maxTok, hint)
+		for _, line := range capTrailer {
+			_, _ = fmt.Fprintln(dst, line)
+		}
 		return data[:limit]
 	}
 	_, _ = dst.Write(data)
@@ -514,6 +528,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		flagTimeout = defaultTimeout
 		helpRendered = false
 		structuredOutput = false
+		capTrailer = nil
 		// pflag records `Changed` on the flag object, which outlives an
 		// invocation exactly as the variables above do. Leaving it set would
 		// make one `--tokensmax 200` look, to every later in-process run, like

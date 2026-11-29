@@ -285,11 +285,12 @@ func TestLogbookWindowCapRefusesBeforeAnyRequest(t *testing.T) {
 	}
 }
 
-// TestAllowHeavyIsDeclaredOnlyOnTheLogbookListings is the flagcontract proof
-// for --allow-heavy (H-25): offered by exactly the commands that read it.
-func TestAllowHeavyIsDeclaredOnlyOnTheLogbookListings(t *testing.T) {
+// TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders is the flagcontract proof
+// for --allow-heavy (H-25): offered by exactly the commands that read it, the
+// logbook listings (D-233) and the --dead listings (D-271).
+func TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders(t *testing.T) {
 	want := map[string]bool{}
-	for _, c := range logbookListings() {
+	for _, c := range heavyReaders() {
 		want[c.CommandPath()] = true
 	}
 	var walk func(c *cobra.Command)
@@ -310,7 +311,7 @@ func TestAllowHeavyIsDeclaredOnlyOnTheLogbookListings(t *testing.T) {
 	}
 	for p := range got {
 		if !want[p] {
-			t.Errorf("%s declares --allow-heavy but does not read the logbook window", p)
+			t.Errorf("%s declares --allow-heavy but reads neither a logbook window nor --dead history", p)
 		}
 	}
 }
