@@ -407,11 +407,15 @@ func TestConfigTrashRestorePassesTheCompanionsRefusalThrough(t *testing.T) {
 	const again = trashA + " was restored already (.hactl_backups/trash/" + trashA + ".restored.json)"
 	const rollback = "Config validation failed: restoring packages/x.yaml adds: Invalid config for 'input_number': required key 'max' not provided. Moved back into the trash; nothing was restored (20261129T150210Z is unchanged)."
 	const unavailable = "Config validation could not run: Home Assistant is not running. Nothing was restored."
+	// The companion's 503 after the restore (D-311): the check ran before it
+	// and not after, and the restore was taken back.
+	const undoneUnavailable = "Config validation could not run: check_config timed out. Moved back into the trash; nothing was restored (20261129T170000Z is unchanged)."
 	r := newTrashRig(t, map[string]trashAnswer{
 		"20261129T100000Z": {status: http.StatusConflict, body: occupied},
 		trashA:             {status: http.StatusConflict, body: again},
 		"20261129T150210Z": {path: "packages/x.yaml", kind: "file", restored: []string{"packages/x.yaml"}, loaded: true, applyStatus: http.StatusBadRequest, applyBody: rollback},
 		"20261129T160000Z": {path: "packages/y.yaml", kind: "file", restored: []string{"packages/y.yaml"}, loaded: true, applyStatus: http.StatusServiceUnavailable, applyBody: unavailable},
+		"20261129T170000Z": {path: "packages/z.yaml", kind: "file", restored: []string{"packages/z.yaml"}, loaded: true, applyStatus: http.StatusServiceUnavailable, applyBody: undoneUnavailable},
 		"bogus":            {status: http.StatusBadRequest, body: "'trash_id' must be a trash id as GET /v1/config/trash lists it, e.g. 20261129T143012Z"},
 	})
 	for _, tc := range []struct {
@@ -424,7 +428,8 @@ func TestConfigTrashRestorePassesTheCompanionsRefusalThrough(t *testing.T) {
 		{"bogus", "400 Bad Request: 'trash_id' must be a trash id", "back in the trash", true},
 		{"20261129T999999Z", "404 Not Found: no trash batch 20261129T999999Z", "may have happened", false},
 		{"20261129T150210Z", "400 Bad Request: " + rollback + " — the batch is back in the trash (config trash ls lists it)", "may have happened", true},
-		{"20261129T160000Z", "503 Service Unavailable: " + unavailable + " — the restore may have happened: check hactl config trash ls and packages/y.yaml before running it again", "", true},
+		{"20261129T160000Z", "503 Service Unavailable: " + unavailable + " — nothing changed: the batch is still in the trash (config trash ls lists it) and nothing was restored", "may have happened", true},
+		{"20261129T170000Z", "503 Service Unavailable: " + undoneUnavailable + " — nothing changed: the batch is still in the trash", "may have happened", true},
 	} {
 		args := []string{"config", "trash", "restore", tc.id}
 		if tc.confirm {
@@ -441,8 +446,8 @@ func TestConfigTrashRestorePassesTheCompanionsRefusalThrough(t *testing.T) {
 			t.Errorf("%q: error %q, want it to carry %q", args, msg, tc.want)
 		}
 	}
-	if got := r.applies(); len(got) != 2 {
-		t.Errorf("applies = %q, want exactly the two whose dry run passed", got)
+	if got := r.applies(); len(got) != 3 {
+		t.Errorf("applies = %q, want exactly the three whose dry run passed", got)
 	}
 }
 

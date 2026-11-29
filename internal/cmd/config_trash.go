@@ -197,6 +197,8 @@ func configTrashError(action string, err error, path string) error {
 		return out
 	}
 	switch status, ok := haapi.HTTPStatus(err); {
+	case validationRefusalOf(err) == validationUnavailable:
+		out.text += " — nothing changed: the batch is still in the trash (config trash ls lists it) and nothing was restored"
 	case !ok || status >= 500:
 		out.text += " — the restore may have happened: check hactl config trash ls and " + path + " before running it again"
 	case status == http.StatusBadRequest:
@@ -271,7 +273,7 @@ func trashRestoreResult(ctx context.Context, w io.Writer, cc *companion.Client, 
 		text("restored %s (%s, %d files, %d bytes) from %s", got.Path, got.Kind, got.Files, got.Bytes, got.Trash)
 	switch {
 	case got.Validated:
-		r.text("validated: yes — check_config found no new error or warning line")
+		r.text("validated: yes — %s", validatedMeaning("restore"))
 	case got.Loaded:
 		r.text("validated: no — this deployment has no config validator")
 	default:

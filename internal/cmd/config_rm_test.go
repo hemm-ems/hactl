@@ -115,7 +115,10 @@ func newRmRig(t *testing.T, answers map[string]rmAnswer) *rmRig {
 func companionRefusal(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": status, "message": message}})
+	// Spelled as the companion sends it (aiohttp's json.dumps: ", " and ": "),
+	// which companionErrorMessage reads a body cut at the client's cap by.
+	msg, _ := json.Marshal(message)
+	_, _ = fmt.Fprintf(w, `{"error": {"code": %d, "message": %s}}`, status, msg)
 }
 
 func (r *rmRig) got() []string {
