@@ -197,6 +197,11 @@ func (f vecFacts) build(t *testing.T) reqmap.Facts {
 			Path: p.Path, Answered: p.Answered, Moved: p.Moved, PolicyHash: p.PolicyHash,
 		})
 	}
+	for _, p := range f.TrashRestorePlans {
+		out.TrashRestorePlans = append(out.TrashRestorePlans, reqmap.TrashRestorePlan{
+			TrashID: p.TrashID, Path: p.Path, Restored: p.Restored, Recreated: p.Recreated, PolicyHash: p.PolicyHash,
+		})
+	}
 	for _, p := range f.RefReplacePlans {
 		out.RefReplacePlans = append(out.RefReplacePlans, reqmap.RefReplacePlan{
 			Old: p.Old, New: p.New, PolicyHash: p.PolicyHash, Changes: planChanges(t, p.Checks),
@@ -345,6 +350,13 @@ type vecFacts struct {
 		Moved      []string `json:"moved"`
 		PolicyHash string   `json:"policy_hash"`
 	} `json:"config_rm_plans"`
+	TrashRestorePlans []struct {
+		TrashID    string   `json:"trash_id"`
+		Path       string   `json:"path"`
+		Restored   []string `json:"restored"`
+		Recreated  []string `json:"recreated"`
+		PolicyHash string   `json:"policy_hash"`
+	} `json:"trash_restore_plans"`
 }
 
 type vecExpect struct {

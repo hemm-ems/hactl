@@ -425,6 +425,28 @@ var writeVectors = []vector{
 		checks: []string{"delete file:appdaemon", "delete file:appdaemon/a.yaml", "delete file:appdaemon/apps/b.py"},
 	},
 	{
+		name: "a config trash restore dry run plans from its response (D-282)",
+		req:  comp("POST", "/v1/config/trash/restore", `{"trash_id":"20261129T143005Z"}`),
+		disp: reqmap.Write, row: "companion POST /v1/config/trash/restore",
+	},
+	{
+		name:    "a confirmed config trash restore without a dry run of the same trash id is refused",
+		req:     comp("POST", "/v1/config/trash/restore", `{"trash_id":"20261129T143005Z","dry_run":false}`),
+		facts:   &reqmap.Facts{TrashRestorePlans: []reqmap.TrashRestorePlan{{TrashID: "20261129T150210Z", Path: "other"}}},
+		disp:    reqmap.Unmappable,
+		row:     "companion POST /v1/config/trash/restore",
+		refused: "fail-closed: config trash restore without a checked dry run",
+	},
+	{
+		name: "a confirmed config trash restore maps through the dry run of the same trash id: create on every path",
+		req:  comp("POST", "/v1/config/trash/restore", `{"trash_id":"20261129T143005Z","dry_run":false}`),
+		facts: &reqmap.Facts{TrashRestorePlans: []reqmap.TrashRestorePlan{
+			{TrashID: "20261129T143005Z", Path: "packages/ad", Restored: []string{"packages/ad/a.yaml"}, Recreated: []string{"packages"}},
+		}},
+		disp: reqmap.Write, row: "companion POST /v1/config/trash/restore",
+		checks: []string{"create file:packages", "create file:packages/ad", "create file:packages/ad/a.yaml"},
+	},
+	{
 		name:    "a confirmed ref/replace without a checked dry run is refused",
 		req:     comp("POST", "/v1/ref/replace", `{"old":"light.a","new":"light.b","dry_run":false}`),
 		disp:    reqmap.Unmappable,
@@ -686,6 +708,7 @@ var readVectors = []vector{
 	{name: "a resolve the companion reads as true", req: comp("GET", "/v1/config/file?path=packages/x.yaml&resolve=true&resolve=false", ""), disp: reqmap.Read, row: "companion GET /v1/config/file", checks: []string{"read file:*", "read file:packages/x.yaml"}, filter: reqmap.FilterConfigFile},
 	{name: "one block", req: comp("GET", "/v1/config/block?path=automations.yaml&id=a1", ""), disp: reqmap.Read, row: "companion GET /v1/config/block", checks: []string{"read file:automations.yaml/block/a1"}, filter: reqmap.FilterConfigBlock},
 	{name: "a tree walk (D-267)", req: comp("GET", "/v1/config/tree?path=appdaemon", ""), disp: reqmap.Read, row: "companion GET /v1/config/tree", checks: []string{"read file:*", "read file:appdaemon"}},
+	{name: "the trash listing (D-281)", req: comp("GET", "/v1/config/trash", ""), disp: reqmap.Read, row: "companion GET /v1/config/trash", checks: []string{"read file:*"}},
 	{name: "related", req: comp("GET", "/v1/related/entity?entity_id=light.kitchen", ""), disp: reqmap.Read, row: "companion GET /v1/related/entity", checks: []string{"read entity:light.kitchen"}, filter: reqmap.FilterRelated},
 	{name: "ref scan", req: comp("GET", "/v1/ref/scan?target=light.kitchen", ""), disp: reqmap.Read, row: "companion GET /v1/ref/scan", filter: reqmap.FilterRefHits},
 	{name: "ref grep", req: comp("GET", "/v1/ref/grep?term=x", ""), disp: reqmap.Read, row: "companion GET /v1/ref/grep", filter: reqmap.FilterRefHits},

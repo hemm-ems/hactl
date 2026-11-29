@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -514,6 +515,43 @@ func TestConfigRmIsMappedThroughItsDryRun(t *testing.T) {
 	s.Observe(rm("hactl/notes.yaml", "true"), []byte(`{"status":"dry_run","path":"hactl/notes.yaml","kind":"file","files":1,"bytes":3,"moved":["hactl/notes.yaml"],"loaded":false}`))
 	if err := s.Check(ctx, rm("hactl/notes.yaml", "false")); !errors.As(err, &ref) || ref.Denied[0].Rule != policy.RuleBuiltinHactlFolder {
 		t.Errorf("a move under hactl/: %v, want refused by the built-in deny", err)
+	}
+}
+
+// TestTrashRestoreIsMappedThroughItsDryRun (D-282): the confirmed restore is
+// checked as create on every path its dry run named, and only after one.
+func TestTrashRestoreIsMappedThroughItsDryRun(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    allow:\n      \"file:**\": [write]\n    deny:\n      \"file:appdaemon/secrets/**\": [create]\n", nil)
+	restore := func(id string, dryRun bool) reqmap.Request {
+		return reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/config/trash/restore",
+			Body: []byte(`{"trash_id":"` + id + `","dry_run":` + strconv.FormatBool(dryRun) + `}`)}
+	}
+	const a, b, h = "20261129T143005Z", "20261129T150210Z", "20261129T160000Z"
+	var ref *enforce.DeniedError
+	if err := s.Check(ctx, restore(a, false)); !errors.As(err, &ref) || !strings.Contains(ref.Denied[0].Rule, "config trash restore without a checked dry run") {
+		t.Fatalf("a confirmed restore without its dry run: %v", err)
+	}
+	if err := s.Check(ctx, restore(a, true)); err != nil {
+		t.Fatalf("a dry run with no plan yet: %v", err)
+	}
+	s.Observe(restore(a, true), []byte(`{"status":"dry_run","trash_id":"`+a+`","trash":".hactl_backups/trash/`+a+`","path":"notebooks","kind":"dir","files":1,"bytes":3,"restored":["notebooks/a.ipynb"],"recreated":[],"loaded":false}`))
+	if err := s.Check(ctx, restore(a, false)); err != nil {
+		t.Errorf("a confirmed restore after its dry run: %v", err)
+	}
+	// A restore's answer is no plan.
+	s.Observe(restore(b, false), []byte(`{"status":"restored","trash_id":"`+b+`","trash":"x","path":"appdaemon","kind":"dir","files":0,"bytes":0,"restored":[],"recreated":[],"loaded":false,"validated":false}`))
+	if err := s.Check(ctx, restore(b, false)); err == nil {
+		t.Error("a restore's own answer authorised a confirmed restore")
+	}
+	s.Observe(restore(b, true), []byte(`{"status":"dry_run","trash_id":"`+b+`","trash":"x","path":"appdaemon","kind":"dir","files":2,"bytes":3,"restored":["appdaemon/apps.yaml","appdaemon/secrets/key.txt"],"recreated":[],"loaded":false}`))
+	if err := s.Check(ctx, restore(b, false)); !errors.As(err, &ref) || ref.Denied[0].Resource != "file:appdaemon/secrets/key.txt" {
+		t.Errorf("a restore holding a denied file: %v, want refused naming file:appdaemon/secrets/key.txt", err)
+	}
+	// E-8: an explicit allow on file:** does not lift the built-in deny.
+	s.Observe(restore(h, true), []byte(`{"status":"dry_run","trash_id":"`+h+`","trash":"x","path":"hactl/notes.yaml","kind":"file","files":1,"bytes":3,"restored":["hactl/notes.yaml"],"recreated":[],"loaded":false}`))
+	if err := s.Check(ctx, restore(h, false)); !errors.As(err, &ref) || ref.Denied[0].Rule != policy.RuleBuiltinHactlFolder {
+		t.Errorf("a restore into hactl/: %v, want refused by the built-in deny", err)
 	}
 }
 
