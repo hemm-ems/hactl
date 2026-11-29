@@ -121,6 +121,9 @@ type DeviceRegistryEntry struct {
 	// the entities of exactly this entry and subentry (D-250, D-252).
 	ConfigEntryID    string `json:"config_entry_id"`
 	ConfigSubentryID string `json:"config_subentry_id"`
+	// ConfigEntries is the deprecated list: on 2026.x a one-element echo of
+	// ConfigEntryID; before 2026.10 the only field, and possibly several.
+	ConfigEntries []string `json:"config_entries"`
 	// ParentDeviceID names the device a child device belongs to (a power
 	// strip's outlet); removing the parent removes it. ViaDeviceID names the
 	// device this one is reached through, a link HA clears rather than

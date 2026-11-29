@@ -335,26 +335,21 @@ func (w *statsWorld) ownerVerdict(id string) string {
 
 // --- references -----------------------------------------------------------------
 
-// statsRefs is what the reference search found per statistic: the energy
-// configuration, plus `ent delete`'s search over config files and dashboards.
+// statsRefs is what the reference search found per statistic: `ent delete`'s
+// search (D-284, D-285), plus the rows the policy hid from what was searched.
 type statsRefs struct {
 	entityRefs
 
-	energyErr error // the energy configuration could not be read
-	energyOff bool  // the instance has no energy configuration
-	policyHid int   // rows the policy hid from the searched reads (stats ls)
+	policyHid int // rows the policy hid from the searched reads (stats ls)
 }
 
 func (r statsRefs) partial() bool {
-	return r.scope.partial() || r.energyErr != nil || r.policyHid > 0
+	return r.scope.partial() || r.policyHid > 0
 }
 
 // unread names what the search could not read, for a refusal.
 func (r statsRefs) unread() []string {
 	out := r.scope.unreadSources()
-	if r.energyErr != nil {
-		out = append([]string{"the energy configuration"}, out...)
-	}
 	if r.policyHid > 0 {
 		out = append(out, fmt.Sprintf("%d row(s) the policy hid", r.policyHid))
 	}
@@ -363,9 +358,6 @@ func (r statsRefs) unread() []string {
 
 func (r statsRefs) detail() string {
 	var parts []string
-	if r.energyErr != nil {
-		parts = append(parts, "energy configuration: "+r.energyErr.Error())
-	}
 	if r.scope.partial() {
 		parts = append(parts, renameScopeDetail(r.scope))
 	}
@@ -375,22 +367,10 @@ func (r statsRefs) detail() string {
 	return strings.Join(parts, "; ")
 }
 
-// energyWord states the energy half of the search, for previews and notes.
-func (r statsRefs) energyWord() string {
-	switch {
-	case r.energyErr != nil:
-		return "unread: " + r.energyErr.Error()
-	case r.energyOff:
-		return "not configured on this instance"
-	default:
-		return "searched"
-	}
-}
-
-// searchStatisticReferences searches for each id (D-258): every string of the
-// energy configuration that IS the id — under any key, so `stat_rate_*`,
-// `stat_soc`, `included_in_stat` and keys a later HA adds are covered alike —
-// and, through `ent delete`'s search, the config files and every dashboard.
+// searchStatisticReferences searches for each id (D-258) with `ent delete`'s
+// reference search, whose energy half (every string of the energy
+// configuration that IS the id, under any key) was this command's own until
+// D-285 made it every delete's.
 func searchStatisticReferences(ctx context.Context, s *statsSession, ids []string) statsRefs {
 	var hiddenBefore int
 	if policySession != nil {
@@ -399,23 +379,6 @@ func searchStatisticReferences(ctx context.Context, s *statsSession, ids []strin
 	out := statsRefs{entityRefs: searchEntityReferences(ctx, entityRefSources{ws: s.ws, cc: s.cc, ccErr: s.ccErr}, ids)}
 	if len(ids) == 0 {
 		return out
-	}
-	doc, err := s.ws.EnergyPrefsDocument(ctx)
-	switch {
-	case isEnergyUnconfigured(err):
-		out.energyOff = true
-	case err != nil:
-		out.energyErr = err
-	default:
-		want := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			want[id] = true
-		}
-		walkEnergyStrings(doc, "", func(path, value string) {
-			if want[value] {
-				out.hits[value] = append(out.hits[value], "energy: "+path)
-			}
-		})
 	}
 	if policySession != nil {
 		if after, _, _ := policySession.ReadCounts(); after > hiddenBefore {
@@ -456,11 +419,7 @@ func walkEnergyStrings(v any, path string, fn func(path, value string)) {
 
 // statsRefSummary states what the search found and over what, in one line.
 func statsRefSummary(refs statsRefs, searched int, forced string) string {
-	line := entityRefSummary(refs.entityRefs, searched, "nothing would be cleared", forced)
-	if searched == 0 {
-		return line
-	}
-	return line + "; energy configuration " + refs.energyWord()
+	return entityRefSummary(refs.entityRefs, searched, "nothing would be cleared", forced)
 }
 
 // --- stats ls -------------------------------------------------------------------
@@ -633,7 +592,7 @@ func statsLsOrphanNotes(refs statsRefs, candidates, owned, disabled int) []strin
 			notes = append(notes, "unproven: the reference search could not read "+strings.Join(refs.unread(), " and ")+
 				" — "+refs.detail())
 		}
-		notes = append(notes, "not searched: "+refSearchNotSearched)
+		notes = append(notes, "not searched: "+refs.notSearched())
 		notes = append(notes, "clear the orphaned ones: hactl stats clear --orphaned (dry-run first)")
 	}
 	return notes
@@ -858,7 +817,7 @@ func statsClearPreview(w io.Writer, rows []statsClearRow, refs statsRefs, note *
 		with("chunks", statsClearChunkPlan(clearing)).
 		with("keeping", len(rows)-clearing).
 		with("references", statsRefSummary(refs, clearing, "the statistics listed as clear lose what names them")).
-		with("not_searched", refSearchNotSearched).
+		with("not_searched", refs.notSearched()).
 		with("undo", statsClearUndo).
 		withPolicy(note).
 		withHint("use --confirm to delete the statistics listed as clear").

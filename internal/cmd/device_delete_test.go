@@ -115,7 +115,7 @@ func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
 		// Referenced nowhere by default: no hit, and a dashboard naming none
 		// of the rig's entities.
 		grepBody: func(term string) string {
-			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[]}`, term)
+			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[],"searched":`+refSearchedAll+`}`, term)
 		},
 		dashboard: dashboardConfigWith("light.elsewhere"),
 	}
@@ -531,9 +531,9 @@ func ddJSON(v any) string {
 func ddGrepHit(entityID string) func(string) string {
 	return func(term string) string {
 		if !strings.Contains(term, regexp.QuoteMeta(entityID)) {
-			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[]}`, term)
+			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[],"searched":`+refSearchedAll+`}`, term)
 		}
-		return fmt.Sprintf(`{"term":%q,"regex":true,"total":1,"truncated":false,"sources":[],"hits":[
+		return fmt.Sprintf(`{"term":%q,"regex":true,"total":1,"truncated":false,"sources":[],"searched":`+refSearchedAll+`,"hits":[
 			{"location":"automations.yaml","path":"[0].actions[0].target.entity_id","key":"entity_id","kind":"value","matched_value":%q}]}`,
 			term, entityID)
 	}
@@ -580,11 +580,11 @@ func TestDeviceDeleteReferenceBlocksUnlessForced(t *testing.T) {
 		t.Fatalf("--force-refs preview: %v", err)
 	}
 	d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
-	if want := "2 found in the config files and 1 of 1 dashboard(s) (--force-refs: the entities listed as removed " +
+	if want := "2 found in " + refSearchedWords + " and 1 of 1 dashboard(s) (--force-refs: the entities listed as removed " +
 		"leave them dangling)"; d["references"] != want {
 		t.Errorf("preview references = %v, want %q", d["references"], want)
 	}
-	if d["not_searched"] != refSearchNotSearched {
+	if d["not_searched"] == "" {
 		t.Errorf("preview not_searched = %v", d["not_searched"])
 	}
 
@@ -618,7 +618,7 @@ func TestDeviceDeleteDoesNotSearchTheDetachedEntities(t *testing.T) {
 		t.Fatalf("a reference to the detached entity refused the remove: %v", err)
 	}
 	d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
-	if want := "none found in the config files and 1 of 1 dashboard(s)"; d["references"] != want {
+	if want := "none found in " + refSearchedWords + " and 1 of 1 dashboard(s)"; d["references"] != want {
 		t.Errorf("preview references = %v, want %q", d["references"], want)
 	}
 	if got, want := rig.terms(), []string{`\b(?:switch\.strip_main|switch\.outlet_1|switch\.outlet_off)\b`}; !slices.Equal(got, want) {
@@ -708,8 +708,8 @@ func TestDeviceDeleteRefusalOrder(t *testing.T) {
 }
 
 // TestForceRefsIsHonouredByEveryCommandThatOffersIt — flagcontract row: the
-// commands that offer --force-refs are the two deletes that search for
-// references, and on each a reference refuses without it and proceeds with
+// commands that offer --force-refs are the deletes that run the reference
+// search (D-284), and on each a reference refuses without it and proceeds with
 // it (H-25: one flag, one meaning).
 func TestForceRefsIsHonouredByEveryCommandThatOffersIt(t *testing.T) {
 	var offering []string
@@ -719,7 +719,7 @@ func TestForceRefsIsHonouredByEveryCommandThatOffersIt(t *testing.T) {
 		}
 	})
 	sort.Strings(offering)
-	if want := []string{"hactl device delete", "hactl ent delete", "hactl stats clear"}; !slices.Equal(offering, want) {
+	if want := []string{"hactl config delete", "hactl device delete", "hactl ent delete", "hactl stats clear"}; !slices.Equal(offering, want) {
 		t.Fatalf("--force-refs is offered by %v, want %v — a new command offering it proves its meaning here", offering, want)
 	}
 
@@ -743,6 +743,16 @@ func TestForceRefsIsHonouredByEveryCommandThatOffersIt(t *testing.T) {
 			t.Errorf("without --force-refs: %v\n%s", err, out)
 		}
 		if out, err := runPolicyCLI(t, rig.dir, "device", "delete", "strip", "--ignore-idle", "--force-refs", "--confirm"); err != nil {
+			t.Errorf("with --force-refs: %v\n%s", err, out)
+		}
+	})
+	t.Run("config delete", func(t *testing.T) {
+		r := newConfigDeleteRig(t, true)
+		r.grepBody = ddGrepHit("switch.outlet")
+		if out, err := r.run("ks", "--confirm"); err == nil || !strings.Contains(err.Error(), "--force-refs") {
+			t.Errorf("without --force-refs: %v\n%s", err, out)
+		}
+		if out, err := r.run("ks", "--force-refs", "--confirm"); err != nil {
 			t.Errorf("with --force-refs: %v\n%s", err, out)
 		}
 	})
@@ -792,7 +802,7 @@ func deviceDeletePartialWithoutCompanion(t *testing.T) {
 		t.Fatalf("--allow-partial preview: %v", err)
 	}
 	d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
-	if ref, _ := d["references"].(string); !strings.HasPrefix(ref, "none found in only 1 of 1 dashboard(s) (config files unread: companion discovery") {
+	if ref, _ := d["references"].(string); !strings.HasPrefix(ref, "none found in only the energy configuration (none set up) and 1 of 1 dashboard(s) (config files unread: companion discovery") {
 		t.Errorf("--allow-partial preview references = %q", ref)
 	}
 	withDeviceDeleteFlags(t, true, "", true, true)

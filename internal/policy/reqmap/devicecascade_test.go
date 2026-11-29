@@ -34,3 +34,43 @@ func TestDeviceRemoveCascade(t *testing.T) {
 		t.Errorf("no registries: got %+v, want the device alone", got)
 	}
 }
+
+// TestConfigEntryRemoveCascade — D-286, from what TestOracleConfigEntryDelete
+// saw HA do: the entry's devices and their children go, every entity of the
+// entry goes (on a device or not), and another entry's entity on a removed
+// device is detached. A pre-2026.10 row without config_entry_id goes only when
+// the entry is its last; a device of another owner is untouched although a
+// helper of this entry sits on it.
+func TestConfigEntryRemoveCascade(t *testing.T) {
+	reg := &reqmap.Registries{
+		Devices: []reqmap.RegistryDevice{
+			{ID: "hub", ConfigEntryID: "ks", ConfigEntries: []string{"ks"}},
+			{ID: "outlet", ConfigEntryID: "ks", ParentDeviceID: "hub"},
+			{ID: "child_other", ConfigEntryID: "other", ParentDeviceID: "hub"},
+			{ID: "lamp", ConfigEntryID: "demo", ConfigEntries: []string{"demo"}},
+			{ID: "old_only", ConfigEntries: []string{"ks"}},
+			{ID: "old_shared", ConfigEntries: []string{"ks", "demo"}},
+		},
+		Entities: []reqmap.RegistryEntity{
+			{EntityID: "switch.hub", DeviceID: "hub", ConfigEntryID: "ks"},
+			{EntityID: "sensor.tpl_on_hub", DeviceID: "hub", ConfigEntryID: "tpl"},
+			{EntityID: "sensor.ks_loose", ConfigEntryID: "ks"},
+			{EntityID: "sensor.ks_on_lamp", DeviceID: "lamp", ConfigEntryID: "ks"},
+			{EntityID: "light.lamp", DeviceID: "lamp", ConfigEntryID: "demo"},
+			{EntityID: "sensor.other_child", DeviceID: "child_other", ConfigEntryID: "other"},
+		},
+	}
+	got := reqmap.ConfigEntryRemoveCascade(reg, "ks")
+	if want := []string{"hub", "outlet", "old_only", "child_other"}; !slices.Equal(got.Devices, want) {
+		t.Errorf("devices = %v, want %v", got.Devices, want)
+	}
+	if want := []string{"switch.hub", "sensor.ks_loose", "sensor.ks_on_lamp", "sensor.other_child"}; !slices.Equal(got.Entities, want) {
+		t.Errorf("entities = %v, want %v", got.Entities, want)
+	}
+	if want := []string{"sensor.tpl_on_hub"}; !slices.Equal(got.Detached, want) {
+		t.Errorf("detached = %v, want %v", got.Detached, want)
+	}
+	if got := reqmap.ConfigEntryRemoveCascade(nil, "ks"); got.Devices != nil || got.Entities != nil {
+		t.Errorf("no registries: %+v", got)
+	}
+}

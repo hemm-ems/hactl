@@ -86,11 +86,14 @@ func startCmdServer(t *testing.T, wsResponses map[string]any, httpHandlers map[s
 			ts.mu.Unlock()
 			respData, ok := wsResponses[cmdType]
 			if !ok {
+				// Home Assistant's own code for a command nobody registered
+				// (oracle: TestOracleConfigEntryDelete), so a rig without an
+				// energy fake reads as an instance without energy (D-285).
 				_ = conn.WriteJSON(map[string]any{
 					"id":      cmd["id"],
 					"type":    "result",
 					"success": false,
-					"error":   map[string]string{"code": "unknown", "message": "unknown command " + cmdType},
+					"error":   map[string]string{"code": "unknown_command", "message": "unknown command " + cmdType},
 				})
 				continue
 			}

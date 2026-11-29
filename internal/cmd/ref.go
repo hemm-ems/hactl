@@ -24,6 +24,7 @@ import (
 var (
 	flagRefConfirm      bool
 	flagRefExitCode     bool
+	flagRefGhosts       bool
 	flagRefAllowPartial bool
 )
 
@@ -78,8 +79,12 @@ var refValidateCmd = &cobra.Command{
 		"trade for zero false positives: entities embedded in templates (`{{ states('sensor.x') }}`) and " +
 		"entities under non-standard custom-card keys are not detected. validate reports; it does not fix " +
 		"— rename each dangling id with `hactl ref replace <old> <new>`.\n\n" +
-		"validate reads four sources: the entity registry and live states (whose union is the live set), " +
-		"the config files, and every dashboard. Any source it could not read makes the answer partial, " +
+		"The energy configuration is checked too (its entity-shaped statistic ids). A reference to a " +
+		"restored ghost — registered, only its restored state left, the entities `ent delete` removes — " +
+		"is reported with status ghost, and counts toward --exit-code; --ghosts=false counts it as live.\n\n" +
+		"validate reads these sources: the entity registry and live states (whose union is the live set), " +
+		"the config files, every dashboard, the energy configuration, and — for the ghost rule — the " +
+		"config entries. Any source it could not read makes the answer partial, " +
 		"and the answer says so: in plain text the report body names each unread source, why, and how " +
 		"many dashboards of how many were swept. Under --exit-code or --json — where the answer is a CI " +
 		"verdict or a parsed document and a warning on stderr is invisible — a partial sweep instead " +
@@ -114,6 +119,9 @@ func init() {
 		"rename in whatever can be scanned and written even when some dashboards cannot be "+
 			"(references in those dashboards are left unchanged)")
 	refValidateCmd.Flags().BoolVar(&flagRefExitCode, "exit-code", false, "exit 1 if any dangling reference is found (for CI/pre-commit gating)")
+	refValidateCmd.Flags().BoolVar(&flagRefGhosts, "ghosts", true,
+		"report a reference to a restored ghost (registered, state restored, nothing provides it — the "+
+			"entities `ent delete` removes) with status ghost; --ghosts=false counts a ghost as live")
 	refValidateCmd.Flags().BoolVar(&flagRefAllowPartial, "allow-partial", false,
 		"answer from what could be read when a source of the sweep is unavailable — the entity registry, "+
 			"live states, config files, or a dashboard whose config cannot be fetched (without it, "+
@@ -216,6 +224,13 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 		rows = append(rows, refRow{source: "dashboard", location: h.dashboard, path: h.path})
 	}
 
+	// The energy configuration (D-285), read by hactl itself: every string in
+	// it that IS the target, under any key.
+	energyRows, energyWords, energyErr := scanEnergyReferences(ctx, src.ws, target)
+	scope.energyErr = energyErr
+	coverage.energy = energyWords
+	rows = append(rows, energyRows...)
+
 	// `ref scan` answers "where is X?", so it still answers over what it could
 	// read — but it says so where the answer goes (D-7 as amended): in the body
 	// for a person, and by refusing under --json, where the document is a bare
@@ -256,6 +271,27 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 		tbl.Rows[i] = []string{r.source, location, r.path}
 	}
 	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: true, JSON: flagJSON})
+}
+
+// scanEnergyReferences is `ref scan`'s energy half (D-285): the rows for every
+// string of the energy configuration equal to target, and the half's words
+// for the `searched:` line. No configuration is a complete zero; any other
+// failure is returned for the scope.
+func scanEnergyReferences(ctx context.Context, ws *haapi.WSClient, target string) ([]refRow, string, error) {
+	doc, err := ws.EnergyPrefsDocument(ctx)
+	switch {
+	case isEnergyAbsent(err):
+		return nil, "energy none (not set up)", nil
+	case err != nil:
+		return nil, "energy unread", fmt.Errorf("energy/get_prefs: %w", err)
+	}
+	var rows []refRow
+	walkEnergyStrings(doc, "", func(path, value string) {
+		if value == target {
+			rows = append(rows, refRow{source: "energy", location: "energy", path: path})
+		}
+	})
+	return rows, "energy", nil
 }
 
 // dashReplacePlan is one dashboard's pending rewrite for `ref replace`.
@@ -724,10 +760,88 @@ var (
 // danglingRef is one entity reference found in a known entity position whose
 // value is not in the live set.
 type danglingRef struct {
-	source   string // "config" | "dashboard"
+	source   string // "config" | "dashboard" | "energy"
 	location string
 	path     string
 	entity   string
+	status   string // refStatusDangling | refStatusGhost (D-287)
+}
+
+// The two statuses of a `ref validate` row (D-287).
+const (
+	refStatusDangling = "dangling"
+	refStatusGhost    = "ghost"
+)
+
+// collectEnergyEntityRefs is validate's energy half (D-285): every
+// entity-shaped string of the energy configuration, under any key. No
+// configuration is a complete zero.
+func collectEnergyEntityRefs(ctx context.Context, ws *haapi.WSClient) ([]danglingRef, error) {
+	doc, err := ws.EnergyPrefsDocument(ctx)
+	switch {
+	case isEnergyAbsent(err):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("energy/get_prefs: %w", err)
+	}
+	var refs []danglingRef
+	walkEnergyStrings(doc, "", func(path, value string) {
+		if isEntityIDShaped(value) {
+			refs = append(refs, danglingRef{source: "energy", location: "energy", path: path, entity: value})
+		}
+	})
+	return refs, nil
+}
+
+// ghostRefs is the rows of refs whose entity is live but a restored ghost by
+// `ent delete`'s rule (entDeleteVerdict, D-247). The config entries are read
+// only when a candidate names one: the rule needs them for that case alone. An
+// entries read that fails leaves those candidates live (the rule cannot say)
+// and is returned for the scope.
+func ghostRefs(ctx context.Context, src *refSources, world *entDeleteWorld, refs []danglingRef,
+	live map[string]bool) ([]danglingRef, error) {
+	var candidates []danglingRef
+	needEntries := false
+	for _, r := range refs {
+		reg, registered := world.registry[r.entity]
+		st, hasState := world.states[r.entity]
+		if !live[r.entity] || !registered || !hasState || !isRestoredAttr(st.Attributes) {
+			continue
+		}
+		candidates = append(candidates, r)
+		needEntries = needEntries || reg.ConfigEntryID != ""
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	if needEntries && world.entries == nil && world.entriesErr == nil {
+		world.entries, world.entriesErr = readConfigEntries(ctx, src.rest)
+	}
+	var out []danglingRef
+	for _, r := range candidates {
+		if entDeleteVerdict(r.entity, world) == "" {
+			r.status = refStatusGhost
+			out = append(out, r)
+		}
+	}
+	return out, world.entriesErr
+}
+
+// ghostSummary is the line under the summary that says how much of it is
+// ghosts, so the count above stays the one sentence both outputs use (#36).
+func ghostSummary(rows []danglingRef) string {
+	var ghosts []danglingRef
+	for _, r := range rows {
+		if r.status == refStatusGhost {
+			ghosts = append(ghosts, r)
+		}
+	}
+	if len(ghosts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("of which %d to %d restored ghost(s) (registered, but only Home Assistant's restored "+
+		"state is left; `hactl ent delete` removes them, and --ghosts=false counts them as live)",
+		len(ghosts), len(uniqueDanglingEntities(ghosts)))
 }
 
 // danglingRefsError makes `ref validate --exit-code` exit non-zero when
@@ -821,11 +935,17 @@ type sweepScope struct {
 	configErr     error // non-nil when the companion could not be asked at all
 	configSkipped []companion.SkippedFile
 	dash          dashboardScanScope
+	// energyErr is non-nil when the energy configuration could not be read
+	// (D-285). An instance without one is not an error: nothing is there.
+	energyErr error
+	// entriesErr is non-nil when `ref validate` could not list the config
+	// entries its ghost rule needs (D-287).
+	entriesErr error
 }
 
 func (s sweepScope) partial() bool {
 	return s.registryErr != nil || s.statesErr != nil || s.configErr != nil ||
-		len(s.configSkipped) > 0 || s.dash.partial()
+		len(s.configSkipped) > 0 || s.dash.partial() || s.energyErr != nil || s.entriesErr != nil
 }
 
 // unreadConfigFiles keeps the skips that actually hide references. Every site
@@ -887,6 +1007,12 @@ func (s sweepScope) unreadSources() []string {
 	if s.dash.partial() {
 		out = append(out, fmt.Sprintf("%d of %d dashboard(s)", len(s.dash.unscanned), s.dash.total()))
 	}
+	if s.energyErr != nil {
+		out = append(out, "the energy configuration")
+	}
+	if s.entriesErr != nil {
+		out = append(out, "the config entries")
+	}
 	return out
 }
 
@@ -939,7 +1065,8 @@ func reportSweepScope(w io.Writer, scope sweepScope) {
 		slog.Warn("partial sweep (--allow-partial): references in what could not be read are unknown",
 			"registry_error", scope.registryErr, "states_error", scope.statesErr,
 			"config_error", scope.configReason(), "dashboards_scanned", scope.dash.scanned,
-			"dashboards_total", scope.dash.total(), "dashboards_unscanned", scope.dash.unscanned)
+			"dashboards_total", scope.dash.total(), "dashboards_unscanned", scope.dash.unscanned,
+			"energy_error", scope.energyErr, "entries_error", scope.entriesErr)
 		return
 	}
 	if scope.registryErr != nil {
@@ -973,6 +1100,14 @@ func reportSweepScope(w io.Writer, scope sweepScope) {
 			_, _ = fmt.Fprintf(w, "  %s\n", u)
 		}
 	}
+	if scope.energyErr != nil {
+		_, _ = fmt.Fprintf(w, "partial sweep: the energy configuration could not be read, so references in "+
+			"it are unknown:\n  %v\n", scope.energyErr)
+	}
+	if scope.entriesErr != nil {
+		_, _ = fmt.Fprintf(w, "partial sweep: the config entries could not be listed, so a reference to a "+
+			"restored ghost may be reported as live (--ghosts=false skips this read):\n  %v\n", scope.entriesErr)
+	}
 }
 
 func runRefValidate(ctx context.Context, w io.Writer) error {
@@ -992,7 +1127,7 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 	// the same kind of partial as an unread dashboard and takes the same gate —
 	// otherwise a machine consumer receives a degraded verdict with nothing on
 	// stdout to tell it so (D-7, H-10).
-	live, err := liveEntitySet(ctx, src, &scope)
+	live, world, err := liveEntitySet(ctx, src, &scope)
 	if err != nil {
 		return err
 	}
@@ -1015,7 +1150,7 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 		scope.configSkipped = unreadConfigFiles(resp.Skipped)
 		for _, e := range resp.Entities {
 			if configEntityKeys[e.Key] {
-				refs = append(refs, danglingRef{"config", e.Location, e.Path, e.MatchedValue})
+				refs = append(refs, danglingRef{source: "config", location: e.Location, path: e.Path, entity: e.MatchedValue})
 			}
 		}
 	}
@@ -1041,11 +1176,37 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 	scope.dash = dashScope
 	refs = append(refs, dashRefs...)
 
+	// The energy configuration (D-285): every entity-shaped string in it is a
+	// statistic id, and the recorder's own are entity_ids.
+	energyRefs, energyErr := collectEnergyEntityRefs(ctx, src.ws)
+	if energyErr != nil {
+		scope.energyErr = energyErr
+	}
+	if gateErr := validateScanGateError("the energy configuration", energyErr,
+		answersAMachine, flagRefAllowPartial); gateErr != nil {
+		return gateErr
+	}
+	refs = append(refs, energyRefs...)
+
 	var dangling []danglingRef
 	for _, r := range refs {
 		if !live[r.entity] {
+			r.status = refStatusDangling
 			dangling = append(dangling, r)
 		}
+	}
+	// A reference to a restored ghost (D-287): live by the set, gone by every
+	// other measure — `ent delete`'s rule, so it is the entity a cleanup takes.
+	if flagRefGhosts && world != nil {
+		ghosts, entriesErr := ghostRefs(ctx, src, world, refs, live)
+		if entriesErr != nil {
+			scope.entriesErr = entriesErr
+		}
+		if gateErr := validateScanGateError("the config entries", entriesErr,
+			answersAMachine, flagRefAllowPartial); gateErr != nil {
+			return gateErr
+		}
+		dangling = append(dangling, ghosts...)
 	}
 	dangling = dedupeSortRefs(dangling)
 
@@ -1069,6 +1230,9 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 	uniq := uniqueDanglingEntities(dangling)
 	if !flagJSON {
 		_, _ = fmt.Fprintf(w, "\n%s: %s\n", danglingSummary(len(dangling), len(uniq)), strings.Join(uniq, ", "))
+		if line := ghostSummary(dangling); line != "" {
+			_, _ = fmt.Fprintln(w, line)
+		}
 		_, _ = fmt.Fprintln(w, "rename each with `hactl ref replace <old> <new>`")
 	}
 
@@ -1101,31 +1265,38 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 // through validateScanGateError — deliberately, for the reason set out in that
 // function's note. What both halves do share is scope: whichever one degraded is
 // recorded there, so it reaches the reader.
-func liveEntitySet(ctx context.Context, src *refSources, scope *sweepScope) (map[string]bool, error) {
+func liveEntitySet(ctx context.Context, src *refSources, scope *sweepScope) (map[string]bool, *entDeleteWorld, error) {
 	live := make(map[string]bool)
+	world := &entDeleteWorld{states: map[string]entityState{}, registry: map[string]haapi.EntityRegistryEntry{}}
 
 	reg, regErr := src.ws.EntityRegistryList(ctx)
 	if regErr == nil {
 		for _, e := range reg {
 			if e.EntityID != "" {
 				live[e.EntityID] = true
+				world.registry[e.EntityID] = e
 			}
 		}
 	}
-	states, statesErr := fetchStateEntityIDs(ctx, src.rest)
+	states, statesErr := fetchStates(ctx, src.rest)
 	if statesErr == nil {
-		for _, id := range states {
-			live[id] = true
+		for _, st := range states {
+			live[st.EntityID] = true
+			world.states[st.EntityID] = st
 		}
+	}
+	// The ghost rule needs both halves; with one missing nothing is a ghost.
+	if regErr != nil || statesErr != nil {
+		world = nil
 	}
 
 	switch {
 	case regErr != nil && statesErr != nil:
-		return nil, fmt.Errorf("cannot validate: no live entity set available: %w",
+		return nil, nil, fmt.Errorf("cannot validate: no live entity set available: %w",
 			errors.Join(fmt.Errorf("registry: %w", regErr), fmt.Errorf("states: %w", statesErr)))
 	case statesErr != nil:
 		if !flagRefAllowPartial {
-			return nil, fmt.Errorf("cannot fetch live states: %w; the entity registry alone omits state-only "+
+			return nil, nil, fmt.Errorf("cannot fetch live states: %w; the entity registry alone omits state-only "+
 				"entities (sun.sun, zone.home, weather.*, template sensors) and would report them all as "+
 				"dangling. Re-run with --allow-partial to validate against the registry anyway", statesErr)
 		}
@@ -1135,11 +1306,11 @@ func liveEntitySet(ctx context.Context, src *refSources, scope *sweepScope) (map
 		scope.registryErr = regErr
 		slog.Warn("entity registry unavailable; validating against live states only", "error", regErr)
 	}
-	return live, nil
+	return live, world, nil
 }
 
-// fetchStateEntityIDs pulls every entity_id from /api/states via REST.
-func fetchStateEntityIDs(ctx context.Context, rest *haapi.Client) ([]string, error) {
+// fetchStates pulls every state from /api/states via REST.
+func fetchStates(ctx context.Context, rest *haapi.Client) ([]entityState, error) {
 	data, err := rest.GetStates(ctx)
 	if err != nil {
 		return nil, err
@@ -1151,11 +1322,7 @@ func fetchStateEntityIDs(ctx context.Context, rest *haapi.Client) ([]string, err
 	if err := degeneracy.Check("/api/states", &states); err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(states))
-	for _, s := range states {
-		ids = append(ids, s.EntityID)
-	}
-	return ids, nil
+	return states, nil
 }
 
 // collectDashboardEntityRefs walks each dashboard for entity_id-shaped string
@@ -1172,7 +1339,7 @@ func collectDashboardEntityRefs(ctx context.Context, ws *haapi.WSClient, targets
 			if !ok || !isEntityIDShaped(s) || !dashEntityKeys[p.TerminalKey()] {
 				return
 			}
-			refs = append(refs, danglingRef{"dashboard", t.label, p.String(), s})
+			refs = append(refs, danglingRef{source: "dashboard", location: t.label, path: p.String(), entity: s})
 		})
 	})
 	return refs, scope
@@ -1224,11 +1391,11 @@ func uniqueDanglingEntities(refs []danglingRef) []string {
 // JSON mode) with the same options as the other ref commands.
 func renderValidateTable(w io.Writer, refs []danglingRef) error {
 	tbl := &format.Table{
-		Headers: []string{"source", "location", "path", "entity"},
+		Headers: []string{"source", "location", "path", "entity", "status"},
 		Rows:    make([][]string, len(refs)),
 	}
 	for i, r := range refs {
-		tbl.Rows[i] = []string{r.source, r.location, r.path, r.entity}
+		tbl.Rows[i] = []string{r.source, r.location, r.path, r.entity, r.status}
 	}
 	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: true, JSON: flagJSON})
 }

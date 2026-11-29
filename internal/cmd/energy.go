@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -46,6 +47,18 @@ func init() {
 // conflated (H-7).
 func isEnergyUnconfigured(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no prefs")
+}
+
+// isEnergyAbsent reports whether energy/get_prefs failed because there is no
+// energy configuration to read (D-285): none saved ("No prefs"), or no energy
+// integration loaded, which HA answers as an unknown command (oracle:
+// TestOracleConfigEntryDelete). Neither is an unread source.
+func isEnergyAbsent(err error) bool {
+	var apiErr *haapi.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == "unknown_command" {
+		return true
+	}
+	return isEnergyUnconfigured(err)
 }
 
 func runEnergyShow(ctx context.Context, w io.Writer) error {

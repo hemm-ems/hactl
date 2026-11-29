@@ -470,14 +470,36 @@ a ghost:
 | restored, its config entry in any other state (`setup_retry`, `setup_error`, `not_loaded`, …) | refused: the integration is down, not gone — it comes back when the integration does; fix it, or remove the integration with `config delete` |
 | no registry entry, or disabled (HA writes no state for it) | refused |
 
-Before it deletes, it searches the config files (companion) and every
-dashboard for the entity_id. A reference blocks the delete — it would dangle
-afterwards — unless you pass `--force-refs`; `ref scan <id>` shows where.
-When the search could not read everything (no companion, a file the companion
-skipped, a truncated answer, a dashboard that could not be read), the delete is
-refused unless you pass `--allow-partial`. The search does not see
-config-entry options, UI helpers' own config, or sources outside
-`/config` (ESPHome devices); the preview says so.
+Before it deletes, it runs the **reference search** — the one `device
+delete`, `config delete` and `stats clear` run too (D-284, D-285). It searches
+every place a reference to an entity can sit that hactl reads: the config files,
+the ESPHome node files under `esphome/` and the helpers' config-entry options
+(all three through the companion, as `grep` searches them), the energy
+configuration (every string of it, under any key — `stat_energy_from`,
+`stat_consumption`, `stat_rate`, `included_in_stat`, …), and every dashboard. A
+reference blocks the delete — it would dangle afterwards — unless you pass
+`--force-refs`. Each hit is named by where it sits, so the source is in the
+name: `automations.yaml: [3].triggers[0].entity_id`, `esphome/garage.yaml:
+sensor[0].entity_id`, `config_entry:01J… (min_max "Living room avg"):
+options.entity_ids[0]`, `energy: device_consumption[13].stat_consumption`,
+`dashboard Overview: views[0].cards[2].entity`; `ref scan <id>` lists them all.
+
+When the search could not read everything — no companion, a file the companion
+skipped, a truncated answer, an energy configuration that could not be read, a
+dashboard that could not be read — the delete is refused unless you pass
+`--allow-partial`. Two things are **not** a partial search: an instance with no
+energy configuration (the Energy dashboard was never set up, or the energy
+integration is not loaded) has nothing there to search; and a companion older
+than the `sources` parameter searches the config files alone — the check then
+says it searched only the config files and dashboards (and the energy
+configuration, which hactl reads itself), the reach every delete had before.
+The preview's `references` line says what the search found and over what, and
+`not_searched` what it cannot see: the options of config entries other than
+helpers (the companion's term search reads the 17 helper domains alone;
+`ref scan` reads every entry), config-entry data and subentries, ids an ESPHome
+node builds by substitution, blueprints, custom_components, the registry and
+states — `ent related <id>` lists the config entries Home Assistant itself
+records as using an entity.
 
 Name the entities, or pick ghosts in bulk with `--restored` plus
 `--domain`, `--pattern` or `--max` (`--restored` alone is refused: every
@@ -635,17 +657,16 @@ denial comes before all three):
   entry (`hactl config delete <entry_id>`); for ZHA, `hactl svc call zha.remove
   --data '{"ieee":"…"}'`; otherwise remove the whole integration (`config
   delete`) or use the integration's own UI.
-- **when something still references an entity it would remove.** It searches
-  the config files (companion) and every dashboard for each entity in
+- **when something still references an entity it would remove.** It runs
+  `ent delete`'s reference search (config files, ESPHome node files, helpers'
+  options, the energy configuration, every dashboard) for each entity in
   `entities_removed`, disabled ones included — not the detached ones, which
   stay. A reference blocks the remove — it would dangle afterwards — unless you
-  pass `--force-refs`; `ref scan <id>` shows where. When the search could not
-  read everything (no companion, a file the companion skipped, a truncated
-  answer, a dashboard that could not be read), the remove is refused unless you
-  pass `--allow-partial`. Both flags mean what they mean on `ent delete`, and
-  the search is the same one. The preview states what it found and over what
-  (`references`) and what it cannot see (`not_searched`: config-entry options,
-  UI helpers' own config, sources outside `/config` such as ESPHome).
+  pass `--force-refs`; `ref scan <id>` shows where. A search that could not
+  read everything refuses unless you pass `--allow-partial`. Both flags, and
+  what counts as partial, are `ent delete`'s, and the search is the same one.
+  The preview states what it found and over what (`references`) and what it
+  cannot see (`not_searched`).
 - **when the device is in use.** Every enabled entity HA would remove with it
   is judged over `--idle` (default `7d`, at most `30d`) by `ent ls --dead`'s
   rule: an entity that had any valid state in the window is in use, and one
@@ -980,15 +1001,16 @@ A statistic is **orphaned** (D-258) when all of these hold: HA reports
 `no_state` for it; the entity registry has no entry for the id — a *disabled*
 entity is `no_state` too, because HA writes no state for it, and it still owns
 its statistics; it is the recorder's own (never an external `domain:name`
-statistic an integration imports); and nothing names it — not the energy
-configuration (every string in it, under any key), not a config file
+statistic an integration imports); and nothing names it — `ent delete`'s
+reference search finds nothing: not the energy configuration (every string in
+it, under any key), not a config file, ESPHome node or helper's options
 (companion), not a dashboard. `stats ls --orphaned` lists the statistics that
 pass the first three, with `status`:
 
 | status | meaning |
 |---|---|
 | `orphaned` | nothing references it; `stats clear --orphaned` clears it |
-| `referenced` | the `references` column names where (`energy: …`, a config file, `dashboard …`); kept unless `--force-refs` |
+| `referenced` | the `references` column names where (`energy: …`, a config file, `esphome/…`, `config_entry:…`, `dashboard …`); kept unless `--force-refs` |
 | `unproven` | nothing found, but the search could not read everything (no companion, a skipped file, an unreadable dashboard or energy configuration, or rows a policy hid) |
 
 Statistics of registered entities are not listed; a note counts them. Other
@@ -1004,10 +1026,10 @@ again); and a referenced one unless `--force-refs`. **`--orphaned`** clears the
 orphaned statistics and lists every other `no_state` statistic as kept, with
 the reason (`registered`, `disabled`, `live`, `referenced in …`);
 `--pattern` narrows it, `--max N` refuses a run that would clear more than N
-instead of cutting it. A reference search that could not read everything
-refuses the run unless `--allow-partial` (as `ent delete`). The search does not
-see config-entry options, UI helpers' own config, or sources outside `/config`;
-the preview says so.
+instead of cutting it. The reference search is `ent delete`'s (the energy
+configuration is one of its sources, so it is searched for every delete, not
+only here): a search that could not read everything refuses the run unless
+`--allow-partial`, and the preview's `not_searched` names what it cannot see.
 
 The preview says how the run will send what it clears (`chunks: 4 (at most 50
 statistics each), sent one at a time; …`). The confirmed run reads everything again right before it
@@ -1052,7 +1074,8 @@ hactl config entries                              # list config entries (entry_i
 hactl config entries --domain zha                 # filter by integration domain
 hactl config show <entry_id>                      # what an integration is set up as AND how it's configured (read-only)
 hactl config show <entry_id> --probe-options-flow # when no diagnostics platform: read current values via a transient options flow
-hactl config delete <entry_id>                    # delete a config entry (dry-run; add --confirm to apply)
+hactl config delete <entry_id>                    # delete a config entry: dry run shows what goes with it (add --confirm to apply)
+hactl config delete <entry_id> --confirm --force-refs  # delete although an entity it removes is still referenced
 hactl config options <entry_id>                   # start options flow for an existing config entry (dry-run; --confirm to start)
 hactl config flow-start <domain>                  # start a new config flow for a domain/integration (dry-run; --confirm to start)
 hactl config flow-step <flow_id> --data '{...}'   # submit data to advance a flow step (dry-run; --confirm to submit)
@@ -1063,12 +1086,49 @@ hactl config flow-inspect <flow_id> --options     # same, but for an options flo
 ```
 
 `entities` and `devices` count the registry rows that name the entry: an
-entity's `config_entry_id`, a device's `config_entries` (a device can belong to
-more than one entry, so it counts under each). `0/0` on a `loaded` entry is a
+entity's `config_entry_id`, a device's `config_entries` (on 2026.x a
+one-element echo of the device's owning entry; an older instance could list
+several, and such a device counted under each). `0/0` on a `loaded` entry is a
 candidate for cleanup; a `setup_error` or `not_loaded` entry still owns its
 rows. The counts cost two registry reads, not one per entry. If those reads
 fail, the cells say `-` (JSON `null`), never `0`. Under a policy profile they
 count what the profile may read.
+
+`config delete <entry_id>` removes an integration (or a helper, or an ESPHome
+node) with everything Home Assistant removes with it. Its dry run is the same
+contract as `ent delete` and `device delete` (D-286), computed from the
+registries before anything is written:
+
+| field | what it says |
+|---|---|
+| `entry_id`, `domain`, `title` | the entry |
+| `state` | the entry's state; a `loaded` entry is unloaded first, so the line warns that its entities stop now, not at the next restart |
+| `devices_removed` | every device the entry owns (its `config_entry_id`), and their sub-devices — a count and the first 20 |
+| `entities_removed` | every entity of the entry (its `config_entry_id`), disabled ones included, and a removed sub-device's own entities (as `device delete` counts them) — a count and the first 20 |
+| `entities_detached` | entities of **other** entries that sit on a device the delete removes: they stay, with no device (Home Assistant clears their `device_id`) |
+| `references` | `ent delete`'s reference search over `entities_removed`: a hit blocks unless `--force-refs` |
+| `not_searched` | what that search cannot see |
+| `undo` | what comes back and what does not |
+
+A device of several config entries is not removed by one entry's delete — but
+on Home Assistant 2026.x there is no such device: a device has one owning entry
+(`config_entry_id`), its `config_entries` list is a one-element echo of it, and
+a helper attached to a device in its config flow puts its *entity* on the
+device without joining the device (observed against 2026.11.2). Such a helper's
+entity is in `entities_detached` when its device goes, and a helper's own
+`config delete` removes its entity and leaves the device.
+
+The reference search refuses exactly as on `ent delete`: a reference to an
+entity the delete removes refuses it unless `--force-refs`, and a search that
+could not read everything refuses unless `--allow-partial` — so without the
+companion `config delete` refuses unless `--allow-partial`, like every other
+delete. `undo`: there is no undo — adding the integration again creates a
+**new** entry (a new entry_id) and its options are not restored; Home Assistant
+keeps the deleted entities' registry tombstones, so a re-add of the same
+devices gets back their entity_ids, names, areas and labels; history and
+statistics stay in the recorder. With `--confirm` it deletes the entry, reads
+the registries back once and says if anything it expected gone is still there,
+and `require_restart` says when Home Assistant needs a restart to finish.
 
 ```bash
 hactl config files                                # list configuration.yaml and every !include'd file
@@ -1591,11 +1651,12 @@ read.
 ### References (find and rename entity_ids)
 
 ```bash
-hactl ref scan sensor.wp_vl                    # every reference, config files + dashboards
+hactl ref scan sensor.wp_vl                    # every reference: config files, ESPHome, entry options, energy, dashboards
 hactl ref scan sensor.wp_vl --allow-partial    # answer from what could be read when a source is unavailable
 hactl ref validate                             # dangling references: pointers to entities that are gone
 hactl ref validate --exit-code                 # exit 1 if any dangling reference is found (CI gating)
 hactl ref validate --exit-code --allow-partial  # gate on what could be read when a half is unavailable
+hactl ref validate --ghosts=false              # count references to restored ghosts as live (old behaviour)
 hactl ref replace sensor.old sensor.new        # dry-run: rename everywhere
 hactl ref replace sensor.old sensor.new --confirm   # apply
 hactl ref replace sensor.old sensor.new --confirm --allow-partial  # apply even when some dashboards can't be scanned/written
@@ -1625,10 +1686,18 @@ config files match the id as a word-bounded token, so `scan` **does** find an
 id inside a config-file template string (`{{ states('sensor.wp_vl') }}`) while
 never finding one inside a dashboard's. ESPHome files and entry options match
 like config files. Reports `source` (`config` | `esphome` | `entries` |
-`dashboard`), `location` (file name, `config_entry:<entry_id>` — shown with the
-helper's domain and title in text — or dashboard), and `path`
-(`[1].trigger[0].entity_id`, `options.entity_ids[0]`). `--json` is the bare
+`dashboard` | `energy`), `location` (file name, `config_entry:<entry_id>` — shown with the
+helper's domain and title in text — dashboard, or `energy`), and `path`
+(`[1].trigger[0].entity_id`, `options.entity_ids[0]`,
+`device_consumption[13].stat_consumption`). `--json` is the bare
 array of these rows; filter on `source` to narrow it.
+
+The **energy configuration** (the Energy dashboard's sources and devices) is
+read by hactl itself over the WebSocket API, not through the companion (D-285):
+every string in it equal to the id is a row, whatever its key. An instance
+without one (never set up, or the energy integration not loaded) has nothing
+there; one that could not be read is a partial sweep like an unread dashboard,
+and the header says `energy: unread`.
 
 **The target must be a whole token**: it has to start and end on a letter, digit
 or underscore, because the config half matches it with a word boundary at each
@@ -1658,14 +1727,31 @@ entities (`sun.sun`, `zone.home`, `weather.*`, template sensors) are not falsely
 flagged. Deliberately conservative — only values in known entity-holding
 positions are checked (`entity_id`/`entity` in config;
 `entity`/`entities`/`badges`/`camera_image` in dashboards), so `light.turn_on`
-is never mistaken for an entity. Two blind spots are the accepted price of zero
+is never mistaken for an entity. The energy configuration is checked too: every
+entity-shaped string in it (`stat_energy_from`, `stat_consumption`, `stat_rate`,
+…) — those are statistic ids, and the recorder's own ones are entity_ids. Two
+blind spots are the accepted price of zero
 false positives: **entities inside templates** (`{{ states('sensor.x') }}`) and
-entities under non-standard custom-card keys. `validate` reports; it never
-fixes — rename with `ref replace`.
+entities under non-standard custom-card keys. The config half reads the
+include graph alone: the companion's `/v1/ref/entities` takes no sources, so
+ESPHome node files and entry options are not validated (`ref scan` finds those
+references by id). `validate` reports; it never fixes — rename with `ref replace`.
+
+**A restored ghost is not live** (D-287). Each row has a `status`: `dangling`
+(the id is in neither the registry nor the states) or `ghost` — the id has a
+state, but only the one Home Assistant restored for a registry entry nothing
+provides any more (`restored: true`; the rule is `ent delete`'s, so a `ghost`
+row's entity is one `ent delete` would remove). A reference to a ghost will
+dangle the moment someone cleans the ghost up, so `validate` reports it and
+`--exit-code` fails on it. The summary counts both, then says how many are
+ghosts: `5 dangling reference(s) to 3 entity(ies)` and `of which 2 to 1 restored
+ghost(s)`. `--ghosts=false` counts a ghost as live, which is what `validate` did
+before; reading config entries is part of the ghost rule, so an unreadable
+entry list is a partial sweep (`--ghosts=false` does not read it).
 
 **A partial sweep never passes as a clean tree — and never as a short answer.**
-`validate` reads four sources — entity registry, live states, config files,
-dashboards — and states its scope when one is unreadable: in plain text it still
+`validate` reads its sources — entity registry, live states, config files,
+dashboards, the energy configuration, and (for ghosts) the config entries — and states its scope when one is unreadable: in plain text it still
 answers, with one `partial sweep: …` line per unread source; under `--exit-code`
 or `--json` it **refuses** with a non-zero exit, because those modes feed a CI
 gate or a parser that cannot see a stderr warning, and certifying a half-read
