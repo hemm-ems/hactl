@@ -773,6 +773,21 @@ companion GET /v1/config/files = proven: TestEveryReadRowIsEnforced
 # redacted (D-144).
 companion GET /v1/config/file = proven: TestEveryReadRowIsEnforced
 
+# map: read file:{path}, and file:* kind-wide — the answer's `paths` name
+# files below the path the request cannot name (a superset, as a resolved
+# config file read; D-267). Sent by config rm after its move, to read the
+# trash back.
+companion GET /v1/config/tree = proven: TestEveryReadRowIsEnforced
+
+# map: a dry run (dry_run absent, or anything the companion does not read as
+# false) writes nothing; its plan is its answer — delete file:{path} as
+# requested and as answered, and delete file:{p} for every p in moved[] —
+# recorded under the policy hash. A confirmed request (dry_run=0|false|no|off)
+# is mapped only through a checked dry run of the same ?path in this
+# invocation, else refused (`fail-closed: config rm without a checked dry
+# run`, D-267). PUT /v1/config/file stays dead (D-264).
+companion DELETE /v1/config/file = proven: TestEveryWriteRequestHasAMapping
+
 # map: read file:{path}/block/{id} as the request names it, refused when
 # denied; an alias or [n] is decided by the canonical id the answer carries,
 # refused when denied.
@@ -1060,6 +1075,12 @@ cmd hactl stats clear = proven: TestStatsClearRefusedByItsPlan
 # registry row naming the entry — the cascade as a deliberate superset,
 # enumerated in the preview (D-76).
 cmd hactl config delete = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
+
+# map: delete file:{path} + delete file:{p} for every path the companion's dry
+# run would move (a directory's every file and symlink), read from that dry
+# run, which the confirmed run sends first (D-267). Under hactl/ the built-in
+# deny refuses it (D-268).
+cmd hactl config rm = proven: TestConfigRmRefusedByItsPlan
 
 # map: edit config_entry:{entry_id}/options.
 cmd hactl config options = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule

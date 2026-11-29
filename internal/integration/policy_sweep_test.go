@@ -651,6 +651,7 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		{args: []string{"companion", "wireguard", "down"}},
 		{args: []string{"config", "delete", s.entry}},
 		{args: []string{"config", "options", s.entry}},
+		{args: []string{"config", "rm", "pg_sweep_orphan"}, outcome: needsCompanionFirst},
 		{args: []string{"config", "flow-start", "demo"}},
 		{args: []string{"config", "flow-step", "pg_sweep_no_such_flow", "--data", "{}"}},
 		{args: []string{"config", "flow-inspect", "pg_sweep_no_such_flow"}},

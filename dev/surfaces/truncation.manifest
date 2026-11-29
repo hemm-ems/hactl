@@ -39,3 +39,4 @@ internal/format/format.go:Clip = proven: TestClip_NeverCutsARuneInHalf
 internal/cmd/whoresolve.go:truncateUUID = exempt: builds the "who" LABEL for a changes row, not a value; the whole context_user_id is a sibling field of the same JSON object, so nothing the shortening drops is unreachable
 internal/haapi/client.go:NewHTTPStatusError = exempt: caps a response body inside an error message, and an error is written to stderr rather than into a document a machine parses
 internal/surfaceaudit/invariants.go:truncate = exempt: shortens an invariant's title inside a surface report a developer reads; not product output and never rendered as an answer
+internal/cmd/config_rm.go:companionErrorMessage = exempt: shortens nothing — it unwraps the companion's error envelope and, when the client's 500-byte body cap (haapi.NewHTTPStatusError) already cut the body, keeps that cut's "…" on the message it recovers

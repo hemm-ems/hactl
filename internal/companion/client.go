@@ -165,6 +165,37 @@ func (c *Client) ReadConfigFileRaw(ctx context.Context, path string) (*ConfigFil
 	return &r, decodeResponse("/v1/config/file", data, &r)
 }
 
+// ConfigTree calls GET /v1/config/tree?path=<path>: a read-only walk of one
+// file, directory or symlink (count, bytes, the first 20 paths). config rm
+// reads its trash back through it (H-12).
+func (c *Client) ConfigTree(ctx context.Context, path string) (*ConfigTreeResponse, error) {
+	q := url.Values{"path": {path}}
+	data, err := c.doGet(ctx, "/v1/config/tree", q)
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigTreeResponse
+	return &r, decodeResponse("/v1/config/tree", data, &r)
+}
+
+// RemoveConfigPath calls DELETE /v1/config/file?path=<path>&dry_run=<dryRun>:
+// it moves a file, directory or symlink into the companion's trash (D-265).
+// The dry run writes nothing and is retried like any read; the confirmed move
+// is sent exactly once (D-269), because a retry after a lost answer or a 500
+// finds the path already gone and answers 404 though it sits in the trash.
+func (c *Client) RemoveConfigPath(ctx context.Context, path string, dryRun bool) (*ConfigRmResponse, error) {
+	q := url.Values{"path": {path}, "dry_run": {strconv.FormatBool(dryRun)}}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doDelete(ctx, "/v1/config/file", q)
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigRmResponse
+	return &r, decodeResponse("/v1/config/file", data, &r)
+}
+
 // ReadConfigBlock calls GET /v1/config/block?path=<path>&id=<id>.
 func (c *Client) ReadConfigBlock(ctx context.Context, path, id string) (*ConfigBlockResponse, error) {
 	q := url.Values{"path": {path}, "id": {id}}
@@ -743,6 +774,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) ([]byte, er
 
 	hasIngressAuth := c.ingressAuth != nil && isIngressPath(req.URL.Path)
 	originalHeader := req.Header.Clone()
+	sendOnce := sentOnce(ctx)
 
 	backoffs := []time.Duration{500 * time.Millisecond, 1 * time.Second}
 	maxAttempts := len(backoffs) + 1
@@ -786,7 +818,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) ([]byte, er
 			// on a message that embeds the companion's response body.
 			answer = haapi.NewHTTPStatusError(req.Method, c.route(req.URL.Path), status, respBody)
 		}
-		if shouldRetry(err, status, hasIngressAuth, req.Method) && attempt < len(backoffs) {
+		if retryAllowed(sendOnce, err, status, hasIngressAuth, req.Method) && attempt < len(backoffs) {
 			if !budget.Fits(backoffs[attempt]) {
 				return nil, budget.Stopped(answer)
 			}
@@ -896,6 +928,31 @@ func drainBody(req *http.Request) ([]byte, error) {
 // received the request, so only idempotent methods retry it. A signed 401
 // (expired signature) is safe to retry for any method: the server rejected the
 // request before acting on it.
+// sendOnceKey marks a request that must reach the companion at most once
+// (D-269): its answer is not idempotent even though its method is.
+type sendOnceKey struct{}
+
+// withSendOnce returns ctx marked so doWithRetry sends the request once and
+// never retries it after a 5xx or a transport error. A signed 401 is still
+// re-signed and re-sent: the server rejected that request before acting on it.
+func withSendOnce(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sendOnceKey{}, true)
+}
+
+func sentOnce(ctx context.Context) bool {
+	once, _ := ctx.Value(sendOnceKey{}).(bool)
+	return once
+}
+
+// retryAllowed is shouldRetry, narrowed for a send-once request to the one
+// retry that cannot repeat an action: the signed 401.
+func retryAllowed(once bool, err error, status int, signed bool, method string) bool {
+	if once {
+		return err == nil && signed && status == http.StatusUnauthorized
+	}
+	return shouldRetry(err, status, signed, method)
+}
+
 func shouldRetry(err error, status int, signed bool, method string) bool {
 	// The transport-error and 5xx halves are httpretry.ShouldRetry, shared with
 	// the Home Assistant client so the two cannot drift apart again — they had,

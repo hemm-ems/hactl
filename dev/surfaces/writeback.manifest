@@ -154,6 +154,13 @@ hactl config flow-start = proven: TestConfigFlowCreateDeleteRoundTrip
 hactl config flow-step = proven: TestConfigFlowCreateDeleteRoundTrip
 hactl config delete = proven: TestConfigFlowCreateDeleteRoundTrip
 #
+# config rm: the Docker test runs the dry run and reads the file and the
+# directory back from the container (3', still there); after --confirm it
+# reads the container's own filesystem — the path gone, the trash holding
+# it, the manifest's sha256 equal to the bytes it seeded, the neighbour
+# file untouched (4').
+hactl config rm = proven: TestE2EConfigRmOrphanFileAndDirReachTheTrash
+#
 # config options: reads the new option value back out of a fresh HA options flow's
 # seeded form default, asserts the dry run changed nothing, and asserts the
 # restore.

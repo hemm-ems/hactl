@@ -116,3 +116,36 @@ func TestContentTypePerEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// TestConfirmedConfigRmIsNeverRetried (D-269): the move a confirmed `config rm`
+// sends is idempotent by method but not by effect — a 5xx after the rename
+// would, retried, find the path gone and answer 404 over a move that happened.
+// It is sent once; the dry run, which changes nothing, still retries.
+func TestConfirmedConfigRmIsNeverRetried(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"dry_run","path":"x","kind":"file","files":1,"bytes":1,"moved":["x"],"loaded":false}`))
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "t")
+
+	if _, err := c.RemoveConfigPath(context.Background(), "x", true); err != nil {
+		t.Fatalf("the dry run should recover after one 5xx: %v", err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("the dry run was sent %d times, want 2 (one retry)", got)
+	}
+
+	calls.Store(0)
+	if _, err := c.RemoveConfigPath(context.Background(), "x", false); err == nil {
+		t.Fatal("the confirmed move answered 503 and was reported as success")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("the confirmed move was sent %d times, want exactly 1 (D-269)", got)
+	}
+}
