@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.10.2
+  version: 2026.11.1
   description: YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write 
     with !include resolution.
@@ -320,6 +320,70 @@ paths:
                           type: string
                         matched_value:
                           type: string
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                          description: 'The search source this hit came from: `config`,
+                            `esphome` or `entries`. Present whenever the request names
+                            `sources` (even `sources=config`), absent otherwise, so
+                            a request without it is answered byte for byte as before
+                            the parameter existed.'
+                        entry_id:
+                          type: string
+                          description: "`entries` hits only: the config entry's id
+                            (the part after `config_entry:` in `location`)."
+                        domain:
+                          type: string
+                          description: "`entries` hits only: the entry's integration
+                            domain, e.g. `group`, `template`."
+                        title:
+                          type: string
+                          description: "`entries` hits only: the entry's title, as
+                            HA shows it."
+                  searched:
+                    type: array
+                    description: One row per source this request covered, in the
+                      order `config`, `esphome`, `entries`. A miss is a 
+                      statement about these sources only. Present whenever the 
+                      request names `sources` (even `sources=config`), absent 
+                      otherwise.
+                    items:
+                      type: object
+                      required:
+                      - source
+                      - present
+                      properties:
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                        files:
+                          type: integer
+                          description: '`config` and `esphome`: files read (files
+                            named in `skipped` are not counted).'
+                        entries:
+                          type: integer
+                          description: '`entries`: config entries whose options were
+                            read.'
+                        present:
+                          type: boolean
+                          description: False when the source does not exist on 
+                            this instance (no `esphome/` directory, no 
+                            `.storage/core.config_entries`); its count is then 0
+                            and that is not an error.
+                        scope:
+                          type: string
+                          enum:
+                          - all
+                          - helpers
+                          description: '`entries` only. `all`: every config entry.
+                            `helpers`: only the helper domains `ref grep` searches
+                            (see its `sources` parameter).'
                   skipped:
                     type: array
                     description: 'Config files this walk did not read, so the result
@@ -363,6 +427,26 @@ paths:
         required: true
         schema:
           type: string
+      - name: sources
+        in: query
+        required: false
+        schema:
+          type: string
+          default: config
+        description: "Comma-separated search sources. `config` (the default, and the
+          whole answer when this is omitted): `configuration.yaml` and every file
+          it `!include`s. `esphome`: every `*.yaml` under `esphome/`, recursively,
+          skipping dot-directories (`.esphome/`) and `secrets.yaml`; parsed with merge
+          keys (`<<: !include ...`) as ordinary keys and tagged values (`!lambda`,
+          `!secret`, `!extend`, `!include {file, vars}`) as their text, so a file
+          is unparseable only on a real syntax error, and then named in `skipped`.
+          An id built from a `${substitution}` cannot be found. `entries`: the `options`
+          of Home Assistant's config entries (`.storage/core.config_entries`), where
+          every UI-created helper keeps its source entities; an entry's `data` and
+          its subentries hold credentials and are never read. Entry hits are located
+          as `config_entry:<entry_id>` with a path under `options`. An unknown name,
+          an empty value or an empty item is a 400. `entries` covers every config
+          entry: a hit reports only `target` back."
   /v1/ref/grep:
     get:
       summary: Search every config file for a substring or pattern (read-only)
@@ -437,6 +521,29 @@ paths:
                           type: string
                           description: "The whole string that matched: the leaf's
                             value, or the key."
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                          description: 'The search source this hit came from: `config`,
+                            `esphome` or `entries`. Present whenever the request names
+                            `sources` (even `sources=config`), absent otherwise, so
+                            a request without it is answered byte for byte as before
+                            the parameter existed.'
+                        entry_id:
+                          type: string
+                          description: "`entries` hits only: the config entry's id
+                            (the part after `config_entry:` in `location`)."
+                        domain:
+                          type: string
+                          description: "`entries` hits only: the entry's integration
+                            domain, e.g. `group`, `template`."
+                        title:
+                          type: string
+                          description: "`entries` hits only: the entry's title, as
+                            HA shows it."
                   total:
                     type: integer
                     description: Every hit, including any beyond the cap.
@@ -445,8 +552,10 @@ paths:
                     description: True when `hits` holds fewer than `total`.
                   sources:
                     type: array
-                    description: One row per file with at least one hit, counted
-                      before the cap, ordered by `location`.
+                    description: 'One row per file (or config entry) with at least
+                      one hit, counted before the cap, ordered by `location`. Not
+                      the `sources` request parameter: that names search sources,
+                      these rows count hits.'
                     items:
                       type: object
                       required:
@@ -456,10 +565,62 @@ paths:
                       properties:
                         location:
                           type: string
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                          description: 'The search source this hit came from: `config`,
+                            `esphome` or `entries`. Present whenever the request names
+                            `sources` (even `sources=config`), absent otherwise, so
+                            a request without it is answered byte for byte as before
+                            the parameter existed.'
                         key_hits:
                           type: integer
                         value_hits:
                           type: integer
+                  searched:
+                    type: array
+                    description: One row per source this request covered, in the
+                      order `config`, `esphome`, `entries`. A miss is a 
+                      statement about these sources only. Present whenever the 
+                      request names `sources` (even `sources=config`), absent 
+                      otherwise.
+                    items:
+                      type: object
+                      required:
+                      - source
+                      - present
+                      properties:
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                        files:
+                          type: integer
+                          description: '`config` and `esphome`: files read (files
+                            named in `skipped` are not counted).'
+                        entries:
+                          type: integer
+                          description: '`entries`: config entries whose options were
+                            read.'
+                        present:
+                          type: boolean
+                          description: False when the source does not exist on 
+                            this instance (no `esphome/` directory, no 
+                            `.storage/core.config_entries`); its count is then 0
+                            and that is not an error.
+                        scope:
+                          type: string
+                          enum:
+                          - all
+                          - helpers
+                          description: '`entries` only. `all`: every config entry.
+                            `helpers`: only the helper domains `ref grep` searches
+                            (see its `sources` parameter).'
                   skipped:
                     type: array
                     description: 'Config files this walk did not read, so the result
@@ -498,9 +659,10 @@ paths:
         5XX:
           $ref: '#/components/responses/Error'
       description: "Read-only search for a term across the config file graph: `configuration.yaml`
-        and every file it `!include`s, the same walk as `/v1/ref/scan`. Unlike `ref
-        scan` this is substring, not whole token, and it searches mapping keys as
-        well as string leaves. There is no write counterpart; a rename is `/v1/ref/replace`,
+        and every file it `!include`s, the same walk as `/v1/ref/scan`; with `sources`,
+        also ESPHome node configs and helper config-entry options. Unlike `ref scan`
+        this is substring, not whole token, and it searches mapping keys as well as
+        string leaves. There is no write counterpart; a rename is `/v1/ref/replace`,
         on an exact id. Default: `term` is a literal substring, compared after lowercasing
         both sides one code point at a time by the simple Unicode mapping, the one
         Go's `strings.ToLower` applies (not case folding: `Küche` matches `KÜCHE`,
@@ -538,6 +700,31 @@ paths:
           type: boolean
           default: false
         description: Compare as written instead of after lowercasing.
+      - name: sources
+        in: query
+        required: false
+        schema:
+          type: string
+          default: config
+        description: "Comma-separated search sources. `config` (the default, and the
+          whole answer when this is omitted): `configuration.yaml` and every file
+          it `!include`s. `esphome`: every `*.yaml` under `esphome/`, recursively,
+          skipping dot-directories (`.esphome/`) and `secrets.yaml`; parsed with merge
+          keys (`<<: !include ...`) as ordinary keys and tagged values (`!lambda`,
+          `!secret`, `!extend`, `!include {file, vars}`) as their text, so a file
+          is unparseable only on a real syntax error, and then named in `skipped`.
+          An id built from a `${substitution}` cannot be found. `entries`: the `options`
+          of Home Assistant's config entries (`.storage/core.config_entries`), where
+          every UI-created helper keeps its source entities; an entry's `data` and
+          its subentries hold credentials and are never read. Entry hits are located
+          as `config_entry:<entry_id>` with a path under `options`. An unknown name,
+          an empty value or an empty item is a 400. Here `entries` covers the helper
+          domains only (`searched[].scope: helpers`): derivative, filter, generic_hygrostat,
+          generic_thermostat, group, history_stats, integration, min_max, mold_indicator,
+          random, statistics, switch_as_x, template, threshold, tod, trend, utility_meter.
+          Those flows keep the whole user input in `options` and ask for no credential;
+          this route returns the matching text and accepts a regex, and other integrations
+          keep API keys in options."
   /v1/ref/entities:
     get:
       summary: Enumerate every entity_id-shaped reference across config files
@@ -653,6 +840,98 @@ paths:
                             elsewhere in that file may have changed. In a dry 
                             run, says whether applying would do so. Absent 
                             otherwise.
+                  searched:
+                    type: array
+                    description: One row per source this request covered, in the
+                      order `config`, `esphome`, `entries`. A miss is a 
+                      statement about these sources only. Present whenever the 
+                      request names `sources` (even `sources=config`), absent 
+                      otherwise.
+                    items:
+                      type: object
+                      required:
+                      - source
+                      - present
+                      properties:
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                        files:
+                          type: integer
+                          description: '`config` and `esphome`: files read (files
+                            named in `skipped` are not counted).'
+                        entries:
+                          type: integer
+                          description: '`entries`: config entries whose options were
+                            read.'
+                        present:
+                          type: boolean
+                          description: False when the source does not exist on 
+                            this instance (no `esphome/` directory, no 
+                            `.storage/core.config_entries`); its count is then 0
+                            and that is not an error.
+                        scope:
+                          type: string
+                          enum:
+                          - all
+                          - helpers
+                          description: '`entries` only. `all`: every config entry.
+                            `helpers`: only the helper domains `ref grep` searches
+                            (see its `sources` parameter).'
+                  unwritable:
+                    type: array
+                    description: "Occurrences of `old` this request searched and will
+                      never write (C-19): hits in `esphome` (the node has to be recompiled
+                      and flashed) and in `entries` (HA owns `.storage`; the only
+                      write path is the integration's options flow). Reported in a
+                      dry run and on apply alike, and never rewritten. A client that
+                      promises a complete rename must refuse while this is non-empty.
+                      Present only when non-empty."
+                    items:
+                      type: object
+                      required:
+                      - source
+                      - location
+                      - path
+                      - before
+                      - after
+                      - reason
+                      properties:
+                        source:
+                          type: string
+                          enum:
+                          - esphome
+                          - entries
+                        location:
+                          type: string
+                        path:
+                          type: string
+                        before:
+                          type: string
+                        after:
+                          type: string
+                          description: What a complete rename would have 
+                            written.
+                        reason:
+                          type: string
+                          description: 'Why this was not written, for a human: `esphome
+                            (reflash needed)` or `config entry <entry_id> (use the
+                            options flow)`.'
+                        entry_id:
+                          type: string
+                          description: "`entries` hits only: the config entry's id
+                            (the part after `config_entry:` in `location`)."
+                        domain:
+                          type: string
+                          description: "`entries` hits only: the entry's integration
+                            domain, e.g. `group`, `template`."
+                        title:
+                          type: string
+                          description: "`entries` hits only: the entry's title, as
+                            HA shows it."
                   skipped:
                     type: array
                     description: 'Config files this walk did not read, so the result
@@ -690,13 +969,15 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
-      description: 'Every whole-token occurrence of `old` is rewritten to `new` in
+      description: "Every whole-token occurrence of `old` is rewritten to `new` in
         the file it lives in, across the `!include` graph. Only the bytes of each
         matching scalar change: its quotes, block style, escapes and every other line
         of the file stay exactly as they were. The rewritten file is re-parsed and
         compared against the intended result before it is written; where they disagree
         the file is re-serialized whole instead, and each of its changes carries `reformatted:
-        true`.'
+        true`. `sources` widens the search, never the write: `old` found in an ESPHome
+        node or a config entry's options is listed in `unwritable` and left as it
+        is (C-19)."
       requestBody:
         content:
           application/json:
@@ -713,6 +994,26 @@ paths:
                 dry_run:
                   type: boolean
                   default: true
+                sources:
+                  type: string
+                  default: config
+                  description: "Comma-separated search sources. `config` (the default,
+                    and the whole answer when this is omitted): `configuration.yaml`
+                    and every file it `!include`s. `esphome`: every `*.yaml` under
+                    `esphome/`, recursively, skipping dot-directories (`.esphome/`)
+                    and `secrets.yaml`; parsed with merge keys (`<<: !include ...`)
+                    as ordinary keys and tagged values (`!lambda`, `!secret`, `!extend`,
+                    `!include {file, vars}`) as their text, so a file is unparseable
+                    only on a real syntax error, and then named in `skipped`. An id
+                    built from a `${substitution}` cannot be found. `entries`: the
+                    `options` of Home Assistant's config entries (`.storage/core.config_entries`),
+                    where every UI-created helper keeps its source entities; an entry's
+                    `data` and its subentries hold credentials and are never read.
+                    Entry hits are located as `config_entry:<entry_id>` with a path
+                    under `options`. An unknown name, an empty value or an empty item
+                    is a 400. Only `config` is ever written; `esphome` and `entries`
+                    hits are reported in `unwritable`. Without `config` nothing is
+                    written at all."
         required: true
   /v1/config/templates:
     get:

@@ -1,5 +1,6 @@
 $ hactl ref replace sensor.old sensor.new
 dry-run: would rename "sensor.old" → "sensor.new" (3 occurrence(s))
+searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
 source     location          path                       status 
 config     automations.yaml  [0].triggers[0].entity_id  pending
 dashboard  (default)         views[0].cards[0].entity   pending
@@ -54,11 +55,12 @@ ws lovelace/dashboards/list: 1
 ----
 $ hactl ref replace sensor.old sensor.new --confirm
 renamed "sensor.old" → "sensor.new" (3 occurrence(s))
+searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
 source     location          path                       status 
 config     automations.yaml  [0].triggers[0].entity_id  applied
 dashboard  (default)         views[0].cards[0].entity   saved  
 dashboard  wall-panel        views[0].cards[0].entity   saved  
-companion: ref/replace dry_run=false
+companion: ref/replace dry_run=true, ref/replace dry_run=false
 ws config/entity_registry/update: 0
 ws lovelace/config: 4
 ws lovelace/config/save: 2
@@ -87,7 +89,7 @@ $ hactl ref replace sensor.old sensor.new --confirm --json
     "status": "saved"
   }
 ]
-companion: ref/replace dry_run=false
+companion: ref/replace dry_run=true, ref/replace dry_run=false
 ws config/entity_registry/update: 0
 ws lovelace/config: 4
 ws lovelace/config/save: 2
@@ -133,6 +135,7 @@ ws lovelace/dashboards/list: 1
 $ hactl ent rename sensor.old sensor.new --confirm
 renamed registry entry sensor.old -> sensor.new
 renamed "sensor.old" → "sensor.new" (3 occurrence(s))
+searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
 source     location          path                       status 
 config     automations.yaml  [0].triggers[0].entity_id  applied
 dashboard  (default)         views[0].cards[0].entity   saved  

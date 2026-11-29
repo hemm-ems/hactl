@@ -411,7 +411,9 @@ func searchEntityReferences(ctx context.Context, s entityRefSources, ids []strin
 	} else {
 		var truncated []string
 		for _, term := range entDeleteGrepTerms(ids) {
-			r, err := s.cc.RefGrep(ctx, term, true, false)
+			// The route default, on purpose (D-263 (g)): widening the delete
+			// check is an open decision, so it searches what it searched.
+			r, err := s.cc.RefGrep(ctx, term, true, false, nil)
 			if err != nil {
 				out.scope.configErr = fmt.Errorf("companion ref grep: %w", err)
 				break

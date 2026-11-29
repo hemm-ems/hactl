@@ -1604,7 +1604,7 @@ func (f *answerFilter) refHits(o map[string]json.RawMessage) (bool, error) {
 			return nil, false, err
 		}
 		loc, ok := stringField(src, "location")
-		if !ok || !f.s.readable(policy.KindFile, loc, "") {
+		if !ok || !f.sourceReadable(src, loc) {
 			f.keyed = true // counted where its hits were listed
 			return raw, false, nil
 		}
@@ -1644,6 +1644,18 @@ func (f *answerFilter) refHits(o map[string]json.RawMessage) (bool, error) {
 	return true, nil
 }
 
+// sourceReadable is a grep `sources` row's read, by the same rule as its
+// hits (D-263 (f)): an entries row by its config entry's options, any other by
+// its file.
+func (f *answerFilter) sourceReadable(src map[string]json.RawMessage, loc string) bool {
+	source, _ := stringField(src, "source")
+	if source != refSourceEntries && !strings.HasPrefix(loc, configEntryLocation) {
+		return f.s.readable(policy.KindFile, loc, "")
+	}
+	id := strings.TrimPrefix(loc, configEntryLocation)
+	return id != "" && id != loc && f.s.readable(policy.KindConfigEntry, id, "options")
+}
+
 // hitRow keeps a hit when its file is readable and so is every typed owner it
 // lies in (D-142). The owner is read from the file only when the profile can
 // deny one: a hit whose file cannot be read then is hidden (D-141).
@@ -1660,6 +1672,14 @@ func (f *answerFilter) hitRow(raw json.RawMessage) (json.RawMessage, bool, error
 	// A hit is an occurrence: each hidden one counts.
 	hidden := func() (json.RawMessage, bool, error) {
 		return raw, false, nil
+	}
+	switch source, _ := stringField(h, "source"); {
+	case source == refSourceEntries || strings.HasPrefix(loc, configEntryLocation):
+		return f.entryHitRow(raw, h, loc)
+	case source == refSourceESPHome:
+		// No automation, script or template lives in an ESPHome node file,
+		// so the file is the only resource the hit reads (D-263 (f)).
+		return raw, f.s.readable(policy.KindFile, loc, ""), nil
 	}
 	if !f.s.readable(policy.KindFile, loc, "") {
 		return hidden()
@@ -1682,6 +1702,31 @@ func (f *answerFilter) hitRow(raw json.RawMessage) (json.RawMessage, bool, error
 		}
 	}
 	return raw, true, nil
+}
+
+// The companion's names for the sources a wide read searched beyond the
+// include graph (companion D-6, hactl D-263), and the location an entries hit
+// carries: `config_entry:<entry_id>`, which is no file.
+const (
+	refSourceESPHome    = "esphome"
+	refSourceEntries    = "entries"
+	configEntryLocation = "config_entry:"
+)
+
+// entryHitRow keeps a hit in a config entry's options when
+// `read config_entry:<entry_id>/options` is allowed (D-263 (f)) — a deny on the
+// entry covers it. The entry id is the hit's own `entry_id`, or the location's
+// when an answer names none; a hit that names neither is hidden (D-141), never
+// read against `file:config_entry:…`.
+func (f *answerFilter) entryHitRow(raw json.RawMessage, h map[string]json.RawMessage, loc string) (json.RawMessage, bool, error) {
+	id, ok := stringField(h, "entry_id")
+	if !ok || id == "" {
+		id = strings.TrimPrefix(loc, configEntryLocation)
+	}
+	if id == "" || id == loc {
+		return raw, false, nil
+	}
+	return raw, f.s.readable(policy.KindConfigEntry, id, "options"), nil
 }
 
 // file reads a config file's content through the fetcher, once per answer.

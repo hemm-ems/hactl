@@ -89,6 +89,12 @@ var unidentifiedWireStructs = map[string]string{
 	"ServiceField":     "a leaf field carries no nested fields; that emptiness is what separates it from a section",
 	"WireGuardIface":   "every field is optional; nothing there separates absent from not-decoded",
 	"WireGuardMonitor": "every field is optional, and the booleans are honestly false when idle",
+	"SearchedSource": "a source the companion looked for and did not find is the answer " +
+		"`{\"source\": \"esphome\", \"present\": false}` with a zero count (D-263); every row " +
+		"is read through searchCoverage, which names an absent source rather than counting it",
+	"UnwritableHit": "a row of a list the companion sends only when non-empty (C-19); its " +
+		"location, path and reason are rendered verbatim into the refusal, so a zero decode reads " +
+		"as an empty location in the message rather than as a hit that was not there",
 	"WireGuardForward": "every field is optional: `{\"running\": false}` alone is the documented answer " +
 		"when no forward was started, and the counters are honestly zero before the first connection",
 
@@ -99,6 +105,7 @@ var unidentifiedWireStructs = map[string]string{
 	"grepRow":          "hactl's own --json output shape for `grep`",
 	"grepSource":       "hactl's own --json output shape for `grep`",
 	"grepUnread":       "hactl's own --json output shape for `grep`",
+	"grepSearched":     "hactl's own --json output shape for `grep`",
 
 	"policyShowDoc":       "hactl's own --json output shape for `policy show`",
 	"policyShowRule":      "hactl's own --json output shape for `policy show`",

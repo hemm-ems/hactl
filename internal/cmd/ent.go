@@ -1561,7 +1561,9 @@ var entRenameCmd = &cobra.Command{
 		"one command (registry first, it is the authoritative object). Dry-run by default: the " +
 		"preview resolves the old id against the registry, pre-checks the new id for collisions, and " +
 		"counts the references a confirmed run would rewrite. Requires hactl-companion (it rewrites " +
-		"the config half). A dashboard that cannot be scanned refuses the run unless --allow-partial.",
+		"the config half). A dashboard that cannot be scanned refuses the run unless --allow-partial, " +
+		"and so does a reference hactl finds but does not write — in an ESPHome node file or a config " +
+		"entry's options — which is counted apart in the preview and refused before the registry update.",
 	Args: takes(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runEntRename(cmd.Context(), cmd.OutOrStdout(), args[0], args[1])
@@ -1626,7 +1628,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 	// Both paths scan first: the preview reports the reference count, and the
 	// confirmed run must refuse a partial dashboard scan BEFORE the registry
 	// write, or the refusal would arrive with the rename already done.
-	refs, scope, err := countRenameReferences(ctx, src, oldID)
+	refs, unwritable, scope, err := countRenameReferences(ctx, src, oldID, newID)
 	if err != nil {
 		return err
 	}
@@ -1655,16 +1657,32 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 		}
 	}
 
+	// A reference in an ESPHome node or a config entry's options is found and
+	// never written (D-263 (e), companion C-19). The preview counts it apart and
+	// then refuses, exactly where the confirmed run refuses — before the
+	// registry update, so a refused rename has renamed nothing.
+	refusal := unwritableRefusal(oldID, 0, nil, unwritable)
+	if flagEntRenameAllowPartial {
+		refusal = nil
+	}
 	if !flagEntConfirm {
-		return dryRun("rename entity").
+		if err := dryRun("rename entity").
 			with("entity_id", oldID).
 			with("new_entity_id", newID).
 			withIf(entry.Platform != "", "platform", entry.Platform).
 			with("references", refs).
+			withIf(len(unwritable) > 0, "unwritable_references", len(unwritable)).
+			withIf(len(unwritable) > 0, "unwritable", renameUnwritableRows(unwritable)).
 			withPolicy(note).
 			withHint("use --confirm to rename the registry entry and rewrite every reference "+
 				"(reference detail: hactl ref scan "+oldID+")").
-			render(w)
+			render(w); err != nil {
+			return err
+		}
+		return refusal
+	}
+	if refusal != nil {
+		return refusal
 	}
 
 	if err := src.ws.EntityRegistryUpdate(ctx, oldID, map[string]any{"new_entity_id": newID}); err != nil {
@@ -1674,7 +1692,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 		_, _ = fmt.Fprintf(w, "renamed registry entry %s -> %s\n", oldID, newID)
 	}
 
-	if err := refReplaceRun(ctx, w, oldID, newID, true, flagEntRenameAllowPartial, checked); err != nil {
+	if err := refReplaceRun(ctx, w, oldID, newID, true, flagEntRenameAllowPartial, checked, true); err != nil {
 		var refusal *enforce.DeniedError
 		if errors.As(err, &refusal) {
 			return err // its report already said what was written (D-77)
@@ -1696,7 +1714,7 @@ func addRenameReferences(ctx context.Context, plan *writePlan, src *refSources, 
 		return nil, fmt.Errorf("listing dashboards: %w", err)
 	}
 	dashPlans, _ := planDashboardReplacements(ctx, src.ws, dashboards, oldID, newID)
-	dry, err := src.cc.RefReplace(ctx, oldID, newID, true)
+	dry, err := src.cc.RefReplace(ctx, oldID, newID, true, refSearchSources)
 	if err != nil {
 		return nil, fmt.Errorf("companion ref replace: %w", err)
 	}
@@ -1717,24 +1735,40 @@ func renameScopeDetail(scope sweepScope) string {
 }
 
 // countRenameReferences runs the read-only halves of the ref scan so the
-// rename preview can report how many references a confirmed run would move.
+// rename preview can report how many references a confirmed run would move —
+// and which it found and will not move (D-263 (e)): a hit in an ESPHome node
+// or a config entry's options, which the scan reports and the rewrite does not
+// write.
 //
 // It returns the whole sweepScope, not just the dashboard half: the companion
 // names the config files its walk could not read, and a file that keeps the old
 // id after a confirmed rename is a dangling pointer left behind a success
 // message. Counting the hits from a partial answer and dropping the reason was
 // how the count could look complete.
-func countRenameReferences(ctx context.Context, src *refSources, target string) (int, sweepScope, error) {
-	cfgResp, err := src.cc.RefScan(ctx, target)
+func countRenameReferences(ctx context.Context, src *refSources, target, newID string) (int, []companion.UnwritableHit, sweepScope, error) {
+	cfgResp, err := src.cc.RefScan(ctx, target, refSearchSources)
 	if err != nil {
-		return 0, sweepScope{}, fmt.Errorf("companion ref scan: %w", err)
+		return 0, nil, sweepScope{}, fmt.Errorf("companion ref scan: %w", err)
 	}
 	dashboards, err := src.ws.DashboardList(ctx)
 	if err != nil {
-		return 0, sweepScope{}, fmt.Errorf("listing dashboards: %w", err)
+		return 0, nil, sweepScope{}, fmt.Errorf("listing dashboards: %w", err)
 	}
 	hits, dashScope := scanDashboards(ctx, src.ws, dashboardScanTargets(dashboards), target)
-	return len(cfgResp.Hits) + len(hits), sweepScope{configSkipped: unreadConfigFiles(cfgResp.Skipped), dash: dashScope}, nil
+	unwritable := unwritableFromScan(cfgResp.Hits, newID)
+	writable := len(cfgResp.Hits) - len(unwritable) + len(hits)
+	return writable, unwritable, sweepScope{configSkipped: unreadConfigFiles(cfgResp.Skipped), dash: dashScope}, nil
+}
+
+// renameUnwritableRows is the preview's `unwritable` detail: each reference
+// the rename found and does not write, with why, as one line a plan's text
+// rendering can print (`ref scan` has the rows).
+func renameUnwritableRows(rows []companion.UnwritableHit) string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, fmt.Sprintf("%s at %s: %s", hitLocationText(r.Location, r.Ref()), r.Path, r.Reason))
+	}
+	return strings.Join(out, "; ")
 }
 
 // runEntSetLabel adds and/or removes labels on an entity (finding #81, H-27):

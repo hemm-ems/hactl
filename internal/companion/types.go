@@ -63,6 +63,8 @@ type RefScanResponse struct {
 	Target  string        `json:"target"`
 	Hits    []RefScanHit  `json:"hits"`
 	Skipped []SkippedFile `json:"skipped,omitempty"`
+	// Searched: as RefGrepResponse.Searched.
+	Searched []SearchedSource `json:"searched,omitempty"`
 }
 
 // SkippedFile is one config file a companion walk could not read, so its result
@@ -122,6 +124,106 @@ type RefScanHit struct {
 	Location     string `json:"location"`
 	Path         string `json:"path"`
 	MatchedValue string `json:"matched_value"`
+	// Source, EntryID, Domain, Title: see EntryRef (D-263). Spelled out, not
+	// embedded, so the contract-conformance walk sees each tag.
+	Source  string `json:"source,omitempty"`
+	EntryID string `json:"entry_id,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Title   string `json:"title,omitempty"`
+}
+
+// The sources a ref route searches (D-263, companion D-6/C-19): the include
+// graph of configuration.yaml, ESPHome node files under esphome/, and the
+// options of config entries (helpers made in the UI).
+const (
+	RefSourceConfig  = "config"
+	RefSourceESPHome = "esphome"
+	RefSourceEntries = "entries"
+)
+
+// RefSources names the sources a ref request asks for. Nil sends no
+// `sources` at all, which keeps the route's default (config) AND its answer
+// byte for byte as before the parameter existed — no `searched`, no per-hit
+// `source`. That is what policyConfigGrep and the delete commands' reference
+// checks rely on (D-186, D-248).
+type RefSources []string
+
+// RefSourcesAll is what the user-facing search and rename commands ask for
+// (D-263): every source the companion can search.
+var RefSourcesAll = RefSources{RefSourceConfig, RefSourceESPHome, RefSourceEntries}
+
+// EntryRef is a hit's or an unwritable row's source, and its helper when it
+// came from a config entry's options (all empty for any other source). It is
+// hactl's view of the fields the wire types spell out, never decoded itself.
+type EntryRef struct {
+	// Source is the source the hit came from (RefSource*). Empty when the
+	// request named no `sources` — an answer an old companion sends, or one
+	// asked for with nil RefSources; read it as "config" then.
+	Source  string
+	EntryID string
+	Domain  string
+	Title   string
+}
+
+// Ref is the hit's source and helper.
+func (h *RefScanHit) Ref() EntryRef {
+	return EntryRef{Source: h.Source, EntryID: h.EntryID, Domain: h.Domain, Title: h.Title}
+}
+
+// Ref is the hit's source and helper.
+func (h *RefGrepHit) Ref() EntryRef {
+	return EntryRef{Source: h.Source, EntryID: h.EntryID, Domain: h.Domain, Title: h.Title}
+}
+
+// Ref is the row's source and helper.
+func (h UnwritableHit) Ref() EntryRef {
+	return EntryRef{Source: h.Source, EntryID: h.EntryID, Domain: h.Domain, Title: h.Title}
+}
+
+// SourceOrConfig is Source with the pre-sources default spelled out.
+func (e EntryRef) SourceOrConfig() string {
+	if e.Source == "" {
+		return RefSourceConfig
+	}
+	return e.Source
+}
+
+// SearchedSource is one source an answer covered: its file or entry count and
+// whether it exists on the instance at all (no esphome/ directory is
+// present: false, a complete zero). Scope is set for entries only — "helpers"
+// on grep (the helper domains alone), "all" on scan and replace.
+type SearchedSource struct {
+	Source  string `json:"source"`
+	Files   int    `json:"files,omitempty"`
+	Entries int    `json:"entries,omitempty"`
+	Present bool   `json:"present"`
+	Scope   string `json:"scope,omitempty"`
+}
+
+// Searched scope values.
+const (
+	SearchedScopeHelpers = "helpers"
+	SearchedScopeAll     = "all"
+)
+
+// Count is the source's file or entry count, whichever its unit is.
+func (s SearchedSource) Count() int { return s.Files + s.Entries }
+
+// UnwritableHit is a reference `ref replace` found and does not write
+// (companion C-19): an ESPHome node needs a reflash, a config entry's options
+// change through its options flow.
+type UnwritableHit struct {
+	Location string `json:"location"`
+	Path     string `json:"path"`
+	Before   string `json:"before"`
+	After    string `json:"after"`
+	Reason   string `json:"reason"`
+	// Source, EntryID, Domain, Title: see EntryRef (D-263). Spelled out, not
+	// embedded, so the contract-conformance walk sees each tag.
+	Source  string `json:"source,omitempty"`
+	EntryID string `json:"entry_id,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Title   string `json:"title,omitempty"`
 }
 
 // RefGrepResponse is the response from GET /v1/ref/grep: where a term appears
@@ -140,6 +242,9 @@ type RefGrepResponse struct {
 	Truncated     bool            `json:"truncated"`
 	Sources       []RefGrepSource `json:"sources"`
 	Skipped       []SkippedFile   `json:"skipped,omitempty"`
+	// Searched is nil when the companion predates `sources` (or the request
+	// named none): the answer then does not say what it covered.
+	Searched []SearchedSource `json:"searched,omitempty"`
 }
 
 // The two kinds of grep hit.
@@ -157,10 +262,17 @@ type RefGrepHit struct {
 	Key          string `json:"key"`           // nearest enclosing mapping key ("" under list indices only)
 	Kind         string `json:"kind"`          // GrepKindKey | GrepKindValue
 	MatchedValue string `json:"matched_value"` // the whole string that matched
+	// Source, EntryID, Domain, Title: see EntryRef (D-263). Spelled out, not
+	// embedded, so the contract-conformance walk sees each tag.
+	Source  string `json:"source,omitempty"`
+	EntryID string `json:"entry_id,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Title   string `json:"title,omitempty"`
 }
 
 // RefGrepSource is one config file's hit counts, before the cap.
 type RefGrepSource struct {
+	Source    string `json:"source,omitempty"` // RefSource*; empty when no `sources` was named
 	Location  string `json:"location"`
 	KeyHits   int    `json:"key_hits"`
 	ValueHits int    `json:"value_hits"`
@@ -189,6 +301,10 @@ type RefReplaceResponse struct {
 	Status  string        `json:"status"` // "dry_run" | "applied"
 	Changes []RefChange   `json:"changes"`
 	Skipped []SkippedFile `json:"skipped,omitempty"`
+	// Searched: as RefGrepResponse.Searched.
+	Searched []SearchedSource `json:"searched,omitempty"`
+	// Unwritable is every hit outside the config source: found, not written.
+	Unwritable []UnwritableHit `json:"unwritable,omitempty"`
 }
 
 // RefChange is one literal rewritten (or, in dry-run, that would be rewritten)
@@ -301,7 +417,7 @@ type ScriptCreateResponse struct {
 	// value is not evidence, and the guard against it has to be structural.
 	EntityID      string `json:"entity_id"`
 	EntityCreated *bool  `json:"entity_created"`
-	Reloaded bool   `json:"reloaded"` // false when HA never loaded the new definition
+	Reloaded      bool   `json:"reloaded"` // false when HA never loaded the new definition
 	// ReloadError carries HA's own reason when Reloaded is false — its HTTP
 	// status plus a bounded excerpt of the body, or the transport error class.
 	// Absent on success. Decoded because a bare `reloaded: false` sends an

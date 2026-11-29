@@ -59,6 +59,9 @@ func startGrepCompanion(t *testing.T, status int, body string) *grepCompanion {
 	return g
 }
 
+// grepAllSources is the `sources` grep sends (D-263).
+const grepAllSources = "config,esphome,entries"
+
 // grepEmptyConfig is a config half with nothing in it.
 const grepEmptyConfig = `{"term":"x","regex":false,"case_sensitive":false,"hits":[],"total":0,"truncated":false,"sources":[]}`
 
@@ -563,7 +566,8 @@ func TestGrepReadsNoEntitySource(t *testing.T) {
 }
 
 // TestGrepSendsTheMatchingModeToTheCompanion: both halves must be asked the
-// same question, so the flags that decide the question reach the config half.
+// same question, so the flags that decide the question reach the config half —
+// and it is asked to search every source it has (D-263).
 func TestGrepSendsTheMatchingModeToTheCompanion(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
@@ -571,9 +575,9 @@ func TestGrepSendsTheMatchingModeToTheCompanion(t *testing.T) {
 		term                 string
 		want                 url.Values
 	}{
-		{name: "default", term: "Küche", want: url.Values{"term": {"Küche"}}},
-		{name: "regex", regex: true, term: "wp_(vl|rl)", want: url.Values{"term": {"wp_(vl|rl)"}, "regex": {"true"}}},
-		{name: "case_sensitive", caseSensitive: true, term: "Licht", want: url.Values{"term": {"Licht"}, "case_sensitive": {"true"}}},
+		{name: "default", term: "Küche", want: url.Values{"term": {"Küche"}, "sources": {grepAllSources}}},
+		{name: "regex", regex: true, term: "wp_(vl|rl)", want: url.Values{"term": {"wp_(vl|rl)"}, "regex": {"true"}, "sources": {grepAllSources}}},
+		{name: "case_sensitive", caseSensitive: true, term: "Licht", want: url.Values{"term": {"Licht"}, "case_sensitive": {"true"}, "sources": {grepAllSources}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cc := startGrepCompanion(t, 0, grepEmptyConfig)

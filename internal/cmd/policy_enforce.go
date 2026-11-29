@@ -397,7 +397,10 @@ func policyConfigGrep(comp func(ctx context.Context) (*companion.Client, error))
 			}
 			return enforce.ConfigGrepResult{}, err
 		}
-		r, err := cc.RefGrep(reqgate.Own(ctx), `\b`+regexp.QuoteMeta(id)+`\b`, true, false)
+		// No `sources`, ever (D-263 (g), D-186): the route default is the
+		// search these verdicts were built on, and widening it would move them.
+		// TestPolicyConfigGrepSendsNoSources holds this.
+		r, err := cc.RefGrep(reqgate.Own(ctx), `\b`+regexp.QuoteMeta(id)+`\b`, true, false, nil)
 		if err != nil {
 			return enforce.ConfigGrepResult{}, err
 		}

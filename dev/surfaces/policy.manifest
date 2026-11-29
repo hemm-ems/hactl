@@ -785,11 +785,15 @@ companion GET /v1/related/entity = proven: TestEveryReadRowIsEnforced
 # map: read (E-6 wide read): each hit by file:{location} and the typed owner
 # its path lies in (automation|script|template:{id}/config; D-142) — the owner
 # read from the file only while the profile can deny one; a hit that cannot
-# be placed is hidden (D-141); each skipped file by file:{location}.
+# be placed is hidden (D-141); each skipped file by file:{location}. With
+# `sources` (D-263 (f)): an entries hit by config_entry:{entry_id}/options, an
+# esphome hit by file:{location} with no owner lookup; `searched` names no
+# resource and passes (vectors ref-scan-sources-entries/-esphome).
 companion GET /v1/ref/scan = proven: TestEveryReadRowIsEnforced
 
 # map: read (E-6 wide read): each hit as for ref/scan; each source by
-# file:{location}, its counts and the total lowered by the hits hidden.
+# file:{location} — an entries row by config_entry:{id}/options (D-263) —
+# its counts and the total lowered by the hits hidden.
 companion GET /v1/ref/grep = proven: TestEveryReadRowIsEnforced
 
 # map: read (E-6 wide read): each row as a ref/scan hit.
@@ -1007,6 +1011,9 @@ cmd hactl dash delete = proven: TestDashReplaceCreateDeleteRefusedByTheirPlans
 # confirm; --allow-partial never overrides a denial. The confirmed run issues
 # the dry run first, checks, then writes, in one invocation; a location
 # written outside the checked plan is reported after the fact (D-77).
+# The dry run's `unwritable` rows (ESPHome node files, config-entry options,
+# D-263) are never written (companion C-19), so they map to no check; without
+# --allow-partial they refuse the command before its first write.
 # Built (stage 2b): each change is placed in its typed owner by reading the
 # file it lies in (reqmap.RefChangeOwners — by the entry's shape, a superset
 # where the path is ambiguous), in every entry sharing the changed node

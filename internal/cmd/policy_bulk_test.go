@@ -830,7 +830,11 @@ func bulkNoProfileRun(t *testing.T, args []string, body string) string {
 // with a file that puts no profile in effect, each command of this family
 // prints the same bytes and sends the same requests — no extra dry run, no file
 // read, no extra dashboard read — as it did before the policy was enforced (the
-// golden transcript, recorded from 60a8501), and writes no audit log.
+// golden transcript, recorded from 60a8501), and writes no audit log. D-263
+// changed what the commands themselves do, profile or not: `ref replace` and
+// `ent rename` name what they searched, and a confirmed `ref replace` asks the
+// companion for a dry run first, so it can refuse a reference it does not
+// write before its first write — the golden was re-recorded for that.
 func TestBulkWritesWithoutAProfileAreUnchanged(t *testing.T) {
 	want, err := os.ReadFile(bulkNoProfileGolden)
 	if err != nil {

@@ -37,8 +37,12 @@ var refCmd = family(&cobra.Command{
 var refScanCmd = &cobra.Command{
 	Use:   "scan <target>",
 	Short: "Find every reference to a value across config and dashboards",
-	Long: "Scan all YAML config files (following !include) and every dashboard for an exact string " +
-		"(typically an entity_id) and report the source, location, and path of each reference.",
+	Long: "Scan all YAML config files (following !include), the ESPHome node files under esphome/, " +
+		"the options of every config entry and every dashboard for an exact string (typically an " +
+		"entity_id) and report the source, location, and path of each reference. The line above the " +
+		"table names what was searched, with counts. Not seen: an ESPHome id built by substitution, " +
+		"config-entry data and subentries, blueprints and custom_components. Before deleting a helper, " +
+		"read this together with `hactl ent related`.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runRefScan(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -52,7 +56,9 @@ var refReplaceCmd = &cobra.Command{
 		"writable dashboard in one pass — including the default dashboard whenever it has a stored " +
 		"config. Dry-run by default; use --confirm to apply. References in YAML-mode dashboards " +
 		"cannot be rewritten over the API, and a dashboard that cannot be scanned leaves the rename " +
-		"unverifiable — both refuse loudly unless --allow-partial is given.",
+		"unverifiable — both refuse loudly unless --allow-partial is given. A reference in an ESPHome " +
+		"node file or a config entry's options is found and never written (reflash the node; step " +
+		"through the helper's options flow): it is listed apart, and refuses the same way.",
 	Args: takes(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return refReplaceWithOptions(cmd.Context(), cmd.OutOrStdout(), args[0], args[1], flagRefConfirm, flagRefAllowPartial)
@@ -157,9 +163,10 @@ func connectRefSources(ctx context.Context) (*refSources, error) {
 
 // refRow is one merged reference across sources for `ref scan`.
 type refRow struct {
-	source   string // "config" | "dashboard"
+	source   string // "config" | "esphome" | "entries" | "dashboard"
 	location string
 	path     string
+	entry    companion.EntryRef // an entries hit's helper, for the text location
 }
 
 func runRefScan(ctx context.Context, w io.Writer, target string) error {
@@ -178,17 +185,22 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 
 	var rows []refRow
 	var scope sweepScope
+	var coverage searchCoverage
 
 	// Config files (companion). This half is 21 of the 24 references to a
 	// typical id on a real instance, and its failure used to reach the caller
 	// only as a slog.Warn — so `ref scan <id> --json --timeout 2s` returned the
 	// three dashboard hits as a complete-looking array at exit 0 (#34).
-	if scan, scanErr := src.cc.RefScan(ctx, target); scanErr != nil {
+	//
+	// It searches every source the companion has (D-263): the include graph,
+	// the ESPHome node files and the options of every config entry.
+	if scan, scanErr := src.cc.RefScan(ctx, target, refSearchSources); scanErr != nil {
 		scope.configErr = scanErr
 	} else {
 		scope.configSkipped = unreadConfigFiles(scan.Skipped)
+		coverage.searched = scan.Searched
 		for _, h := range scan.Hits {
-			rows = append(rows, refRow{"config", h.Location, h.Path})
+			rows = append(rows, refRow{h.Ref().SourceOrConfig(), h.Location, h.Path, h.Ref()})
 		}
 	}
 
@@ -199,8 +211,9 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 	}
 	hits, dashScope := scanDashboards(ctx, src.ws, dashboardScanTargets(dashboards), target)
 	scope.dash = dashScope
+	coverage.dashboards = dashScope.scanned
 	for _, h := range hits {
-		rows = append(rows, refRow{"dashboard", h.dashboard, h.path})
+		rows = append(rows, refRow{source: "dashboard", location: h.dashboard, path: h.path})
 	}
 
 	// `ref scan` answers "where is X?", so it still answers over what it could
@@ -222,16 +235,25 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 			return emitEmptyList(w, "no reference to "+target+" in what could be scanned "+
 				"(see the partial-sweep note above — the rest was not searched)")
 		}
-		return emitEmptyList(w, target+": not referenced as an id in "+searchedScope+
-			" ("+notSearchedScope+"; scan matches ids, not free text — for a term or fragment: hactl grep "+target+")")
+		return emitEmptyList(w, target+": not referenced as an id in "+coverage.searchedWords()+
+			" ("+coverage.notSearchedWords()+"; scan matches ids, not free text — for a term or fragment: hactl grep "+target+")")
 	}
 
+	// The text answer says what it searched above the rows (D-263 (b)); --json
+	// stays the bare array (D-7), whose rows say their source.
+	if !flagJSON {
+		_, _ = fmt.Fprintln(w, coverage.headerLine())
+	}
 	tbl := &format.Table{
 		Headers: []string{"source", "location", "path"},
 		Rows:    make([][]string, len(rows)),
 	}
 	for i, r := range rows {
-		tbl.Rows[i] = []string{r.source, r.location, r.path}
+		location := r.location
+		if !flagJSON {
+			location = hitLocationText(r.location, r.entry)
+		}
+		tbl.Rows[i] = []string{r.source, location, r.path}
 	}
 	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: true, JSON: flagJSON})
 }
@@ -252,15 +274,17 @@ type dashReplacePlan struct {
 // switches as explicit parameters, so a composing command (`ent rename`) can
 // drive the rewrite half without mutating another command's flag globals.
 func refReplaceWithOptions(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool) error {
-	return refReplaceRun(ctx, w, oldVal, newVal, confirm, allowPartial, nil)
+	return refReplaceRun(ctx, w, oldVal, newVal, confirm, allowPartial, nil, false)
 }
 
 // refReplaceRun is ref replace. checked is the plan a composing command (`ent
 // rename`) already checked in this invocation, before its own first write; nil
 // when the rewrite checks its own plan (D-77): under a profile a confirmed run
 // first asks the companion for the rewrite as a dry run, checks it, and only
-// then sends the real one.
-func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool, checked *refCheckedPlan) error {
+// then sends the real one. prechecked says the composing command already
+// refused the references the companion does not write (`ent rename` does, from
+// its scan, before the registry update), so this run asks no dry run for them.
+func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool, checked *refCheckedPlan, prechecked bool) error {
 	// Both sides before anything is contacted: `ref replace . X` planned 2747
 	// rewrites of real config files on the reference instance, because `\b.\b`
 	// matches the dot inside every id. The client refuses this too — this is the
@@ -308,27 +332,51 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// it refuses up front — before the companion writes the config half.
 	skippedHits, skippedLabels := unwritableHits(plans)
 
+	// A confirmed run must know what the companion finds and does not write — a
+	// reference in an ESPHome node or a config entry's options (D-263 (e),
+	// companion C-19) — before its first write, and the write's own answer says
+	// so only after the config files are written. So it asks for the dry run
+	// first, unless --allow-partial already accepted them: the same dry run a
+	// profile's check reads (D-77).
+	//
+	// Without a profile a YAML-mode hit refuses the run on its own, before the
+	// companion is contacted at all (D-6); under one, the plan's check comes
+	// first, as before, and the refusal names every kind of hit.
+	checkPlan := confirm && checked == nil && policySession != nil
+	refuseUnwritable := confirm && !allowPartial
+	if refuseUnwritable && skippedHits > 0 && !checkPlan {
+		return yamlHitsError(skippedHits, skippedLabels, oldVal)
+	}
+	var dry *companion.RefReplaceResponse
+	if checkPlan || (refuseUnwritable && !prechecked) {
+		if dry, err = src.cc.RefReplace(ctx, oldVal, newVal, true, refSearchSources); err != nil {
+			return fmt.Errorf("companion ref replace (use `hactl dash replace` for dashboard-only renames): %w", err)
+		}
+	}
+
 	// The plan, under a profile (D-77): a confirmed run checks the companion's
 	// dry run of the same {old, new} before its first write. With no profile
 	// nothing is asked or checked (D-58).
-	if confirm && checked == nil && policySession != nil {
-		dry, dryErr := src.cc.RefReplace(ctx, oldVal, newVal, true)
-		if dryErr != nil {
-			return fmt.Errorf("companion ref replace (use `hactl dash replace` for dashboard-only renames): %w", dryErr)
-		}
+	if checkPlan {
 		if checked, err = checkRefReplacePlan(ctx, w, src.cc, oldVal, newVal, dry.Changes, plans, false); err != nil {
 			return err
 		}
 	}
 
-	if confirm && skippedHits > 0 && !allowPartial {
-		return yamlHitsError(skippedHits, skippedLabels, oldVal)
+	if refuseUnwritable {
+		var found []companion.UnwritableHit
+		if dry != nil {
+			found = dry.Unwritable
+		}
+		if refusal := unwritableRefusal(oldVal, skippedHits, skippedLabels, found); refusal != nil {
+			return refusal
+		}
 	}
 
 	// --- Config side (companion) ---
 	// A write that silently skips config files is exactly the failure this tool
 	// exists to prevent, so a companion error aborts before anything is written.
-	cfgResp, err := src.cc.RefReplace(ctx, oldVal, newVal, !confirm)
+	cfgResp, err := src.cc.RefReplace(ctx, oldVal, newVal, !confirm, refSearchSources)
 	if err != nil {
 		return fmt.Errorf("companion ref replace (use `hactl dash replace` for dashboard-only renames): %w", err)
 	}
@@ -347,7 +395,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	return finishRefReplace(ctx, w, src, refReplaceOutcome{
 		oldVal: oldVal, newVal: newVal, confirm: confirm, allowPartial: allowPartial,
 		plans: plans, skippedHits: skippedHits, skippedLabels: skippedLabels,
-		cfgResp: cfgResp, note: note, checked: checked,
+		cfgResp: cfgResp, note: note, checked: checked, dashboardsScanned: scope.scanned,
 	})
 }
 
@@ -361,6 +409,7 @@ type refReplaceOutcome struct {
 	cfgResp               *companion.RefReplaceResponse
 	note                  *planPolicyNote
 	checked               *refCheckedPlan
+	dashboardsScanned     int
 }
 
 // finishRefReplace reports the rewrite: it refuses a preview over unread
@@ -390,20 +439,31 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	for _, p := range o.plans {
 		total += len(p.changed)
 	}
-	if total == 0 {
-		return emitEmptyList(w, fmt.Sprintf("%q not found in %s (%s)", oldVal, searchedScope, notSearchedScope))
+	coverage := searchCoverage{searched: cfgResp.Searched, dashboards: o.dashboardsScanned}
+	if total == 0 && len(cfgResp.Unwritable) == 0 {
+		return emitEmptyList(w, fmt.Sprintf("%q not found in %s (%s)", oldVal, coverage.searchedWords(), coverage.notSearchedWords()))
 	}
 
 	if !flagJSON {
+		// What it found and does not write is counted apart (D-263 (e)): the
+		// occurrences are what the rename moves.
+		notWritten := ""
+		if n := len(cfgResp.Unwritable); n > 0 {
+			notWritten = fmt.Sprintf("; not written: %d (%s)", n, unwritableCounts(cfgResp.Unwritable))
+		}
 		if confirm {
-			_, _ = fmt.Fprintf(w, "renamed %q → %q (%d occurrence(s))\n", oldVal, newVal, total)
+			_, _ = fmt.Fprintf(w, "renamed %q → %q (%d occurrence(s))%s\n", oldVal, newVal, total, notWritten)
 		} else {
-			_, _ = fmt.Fprintf(w, "dry-run: would rename %q → %q (%d occurrence(s))\n", oldVal, newVal, total)
+			_, _ = fmt.Fprintf(w, "dry-run: would rename %q → %q (%d occurrence(s))%s\n", oldVal, newVal, total, notWritten)
 			writePolicyNoteLine(w, o.note)
 		}
+		_, _ = fmt.Fprintln(w, coverage.headerLine())
 	}
 
 	rows, saveErrs := buildReplaceRows(ctx, src.ws, cfgResp.Changes, o.plans, confirm)
+	for _, u := range cfgResp.Unwritable {
+		rows = append(rows, []string{u.Ref().SourceOrConfig(), u.Location, u.Path, "skipped: " + u.Reason})
+	}
 
 	// A confirmed write that changed a file its checked plan did not list is
 	// reported after the fact (D-77, A-7): under --json the refusal is the
@@ -412,7 +472,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	if outside != nil && flagJSON {
 		return renderWrittenOutsidePlan(w, outside)
 	}
-	if err := renderReplaceReport(w, rows, oldVal, newVal, total, confirm, o.note); err != nil {
+	if err := renderReplaceReport(w, rows, oldVal, newVal, total, len(cfgResp.Unwritable), confirm, o.note); err != nil {
 		return err
 	}
 	if !flagJSON {
@@ -423,10 +483,13 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	}
 
 	// The preview fails exactly where the confirmed run would (H-2): yaml-mode
-	// hits made the confirmed run refuse above, so the dry run reports the
-	// same refusal — after rendering the plan, so the caller sees what is stuck.
-	if !confirm && o.skippedHits > 0 && !allowPartial {
-		return yamlHitsError(o.skippedHits, o.skippedLabels, oldVal)
+	// hits and references the companion does not write made the confirmed run
+	// refuse above, so the dry run reports the same refusal — after rendering
+	// the plan, so the caller sees what is stuck.
+	if !confirm && !allowPartial {
+		if refusal := unwritableRefusal(oldVal, o.skippedHits, o.skippedLabels, cfgResp.Unwritable); refusal != nil {
+			return refusal
+		}
 	}
 	// A confirmed run over a config half with an unread file is a partial rename
 	// that already happened. It cannot be undone by refusing, so the report
@@ -436,6 +499,15 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 		return fmt.Errorf("renamed what could be read, but %s could not be read (%v) and may still "+
 			"reference %q; fix those files and re-run `hactl ref replace %q %q --confirm` (idempotent)",
 			cfgSkipped.configHalfName(), cfgSkipped.configReason(), oldVal, oldVal, newVal)
+	}
+	// A confirmed run can still meet a reference it does not write that its
+	// check before the write did not see (one written in the moment between,
+	// or `ent rename`'s scan racing the rewrite). The rename stands; the error
+	// names what kept the old id.
+	if confirm && !allowPartial && len(cfgResp.Unwritable) > 0 {
+		return fmt.Errorf("renamed what hactl writes, but %d reference(s) to %q sit where it does not write (%s) "+
+			"and still name it; change them by hand", len(cfgResp.Unwritable), oldVal,
+			unwritableCounts(cfgResp.Unwritable))
 	}
 	// A confirmed run whose dashboard saves failed is a partial rename: the
 	// config half is written, so say so loudly. Re-running is idempotent (the
@@ -450,7 +522,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 
 // renderReplaceReport renders the merged rows as a table, a dry-run plan
 // object under --json, or the plain table for a confirmed run.
-func renderReplaceReport(w io.Writer, rows [][]string, oldVal, newVal string, total int, confirm bool, note *planPolicyNote) error {
+func renderReplaceReport(w io.Writer, rows [][]string, oldVal, newVal string, total, unwritable int, confirm bool, note *planPolicyNote) error {
 	// Under --json a preview and a completed rename used to return structurally
 	// identical documents, differing only in a `status` cell reading "pending"
 	// rather than "applied". A caller must be able to tell a plan from a result
@@ -461,6 +533,7 @@ func renderReplaceReport(w io.Writer, rows [][]string, oldVal, newVal string, to
 			with("from", oldVal).
 			with("to", newVal).
 			with("occurrences", total).
+			withIf(unwritable > 0, "not_written", unwritable).
 			with("rows", rows).
 			withPolicy(note).
 			render(w)

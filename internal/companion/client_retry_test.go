@@ -98,7 +98,7 @@ func TestContentTypePerEndpoint(t *testing.T) {
 
 	c := New(srv.URL, "t")
 	ctx := context.Background()
-	_, _ = c.RefReplace(ctx, "a", "b", true)
+	_, _ = c.RefReplace(ctx, "a", "b", true, nil)
 	_, _ = c.CreateHelper(ctx, "x:\n  name: y\n", "input_boolean")
 	_, _ = c.CreateTemplate(ctx, "x", "sensor")
 	_, _ = c.WriteScriptDef(ctx, "x", "x:\n  sequence: []\n", true)

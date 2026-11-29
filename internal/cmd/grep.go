@@ -28,10 +28,12 @@ var (
 const grepHalfCap = 1000
 
 // searchedScope and notSearchedScope are what a verified negative of grep,
-// ref scan and ref replace covers, spelled the same in all three (#199).
+// ref scan and ref replace covers when the companion does not say what it
+// searched — an older companion, which walks the include graph alone (D-50).
 // "Any config file" read as "every file `config files` lists", which includes
-// esphome/ — and nothing walks that, by decision (D-50). The miss names the
-// include graph it did walk and the sources it did not.
+// esphome/ (#199), so the miss names the include graph and the sources outside
+// it. A companion that reports `searched` gets searchCoverage's words instead
+// (D-263).
 const (
 	searchedScope    = "the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard"
 	notSearchedScope = "not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states"
@@ -43,10 +45,12 @@ const grepValueWidth = 72
 
 var grepCmd = &cobra.Command{
 	Use:   "grep <term>",
-	Short: "Find where a term appears across config files and dashboards (read-only)",
-	Long: "Search every YAML config file (via the companion, following !include) and every dashboard " +
-		"for a term, and report each place it appears: config-file string values and mapping keys, " +
-		"dashboard string values. The match is a substring, case-insensitive by the simple Unicode " +
+	Short: "Find where a term appears across config files, ESPHome nodes, helper options and dashboards (read-only)",
+	Long: "Search every YAML config file (via the companion, following !include), every ESPHome node file, " +
+		"the options of every helper made in the UI, and every dashboard for a term, and report each place " +
+		"it appears: config and ESPHome string values and mapping keys, helper option values, dashboard " +
+		"string values. The answer names what it searched, with counts. The match is a substring, " +
+		"case-insensitive by the simple Unicode " +
 		"lowercase on both halves (Küche finds KÜCHE; straße does not find STRASSE); --case-sensitive " +
 		"compares as written and --regex reads the term as a pattern from the subset Python and Go read " +
 		"the same way (\\w \\d \\s \\b, lookaround and backreferences are refused). A literal term needs at " +
@@ -75,12 +79,28 @@ func init() {
 
 // grepRow is one hit, from either half.
 type grepRow struct {
-	Source   string `json:"source"`   // "config" | "dashboard"
-	Location string `json:"location"` // file name or dashboard
+	Source   string `json:"source"`   // "config" | "esphome" | "entries" | "dashboard"
+	Location string `json:"location"` // file name, config_entry:<entry_id>, or dashboard
 	Path     string `json:"path"`
 	Key      string `json:"key"`  // nearest enclosing mapping key
 	Kind     string `json:"kind"` // "key" | "value"
 	Value    string `json:"value"`
+	// An entries hit's helper (D-263); empty on every other source.
+	EntryID string `json:"entry_id,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Title   string `json:"title,omitempty"`
+}
+
+// grepSearched is one source the answer covered (D-263): the companion's
+// `searched` rows, then the dashboards. Absent from the document when the
+// companion did not report its sources (an older version).
+type grepSearched struct {
+	Source     string `json:"source"`
+	Files      *int   `json:"files,omitempty"`
+	Entries    *int   `json:"entries,omitempty"`
+	Dashboards *int   `json:"dashboards,omitempty"`
+	Present    bool   `json:"present"`
+	Scope      string `json:"scope,omitempty"`
 }
 
 // grepSource is one file's or dashboard's exact hit counts, before any cap.
@@ -108,17 +128,20 @@ type grepUnread struct {
 // grepAnswer is `grep --json`'s document, and the one value both renderings
 // are built from so the two cannot disagree about a count.
 type grepAnswer struct {
-	Term          string       `json:"term"`
-	Regex         bool         `json:"regex"`
-	CaseSensitive bool         `json:"case_sensitive"`
-	Total         int          `json:"total"`
-	Truncated     bool         `json:"truncated"`
-	Config        grepHalf     `json:"config"`
-	Dashboards    grepHalf     `json:"dashboards"`
-	Sources       []grepSource `json:"sources"`
-	Hits          []grepRow    `json:"hits"`
-	Partial       bool         `json:"partial"`
-	Unread        []grepUnread `json:"unread"`
+	Term          string         `json:"term"`
+	Regex         bool           `json:"regex"`
+	CaseSensitive bool           `json:"case_sensitive"`
+	Total         int            `json:"total"`
+	Truncated     bool           `json:"truncated"`
+	Config        grepHalf       `json:"config"`
+	Dashboards    grepHalf       `json:"dashboards"`
+	Sources       []grepSource   `json:"sources"`
+	Hits          []grepRow      `json:"hits"`
+	Searched      []grepSearched `json:"searched,omitempty"`
+	Partial       bool           `json:"partial"`
+	Unread        []grepUnread   `json:"unread"`
+
+	coverage searchCoverage // what searched says, for the text rendering
 }
 
 func runGrep(ctx context.Context, w io.Writer, term string) error {
@@ -146,7 +169,7 @@ func runGrep(ctx context.Context, w io.Writer, term string) error {
 	// pattern — the caller's input, exactly like the refusals above — so it
 	// ends the command instead of becoming "the config files could not be
 	// read" beside an answer.
-	resp, cfgErr := src.cc.RefGrep(ctx, term, flagGrepRegex, flagGrepCaseSensitive)
+	resp, cfgErr := src.cc.RefGrep(ctx, term, flagGrepRegex, flagGrepCaseSensitive, refSearchSources)
 	switch status, isStatus := haapi.HTTPStatus(cfgErr); {
 	case cfgErr == nil:
 		scope.configSkipped = unreadConfigFiles(resp.Skipped)
@@ -166,6 +189,8 @@ func runGrep(ctx context.Context, w io.Writer, term string) error {
 	matches, dashScope := matchDashboards(ctx, src.ws, targets, match)
 	scope.dash = dashScope
 	addDashboardHalf(&ans, targets, matches)
+	ans.coverage.dashboards = dashScope.scanned
+	ans.Searched = grepSearchedRows(ans.coverage)
 
 	// D-31: a search answers over what it could read and says so in the body;
 	// under --json it refuses unless the caller acknowledged a partial answer.
@@ -189,16 +214,63 @@ func runGrep(ctx context.Context, w io.Writer, term string) error {
 // addConfigHalf folds the companion's answer into ans.
 func addConfigHalf(ans *grepAnswer, resp *companion.RefGrepResponse) {
 	ans.Config = grepHalf{Total: resp.Total, Returned: len(resp.Hits), Truncated: resp.Truncated}
+	ans.coverage.searched = resp.Searched
 	for _, s := range resp.Sources {
+		source := s.Source
+		if source == "" {
+			source = companion.RefSourceConfig
+		}
 		ans.Sources = append(ans.Sources, grepSource{
-			Source: "config", Location: s.Location, KeyHits: s.KeyHits, ValueHits: s.ValueHits,
+			Source: source, Location: s.Location, KeyHits: s.KeyHits, ValueHits: s.ValueHits,
 		})
 	}
 	for _, h := range resp.Hits {
 		ans.Hits = append(ans.Hits, grepRow{
-			Source: "config", Location: h.Location, Path: h.Path, Key: h.Key, Kind: h.Kind, Value: h.MatchedValue,
+			Source: h.Ref().SourceOrConfig(), Location: h.Location, Path: h.Path, Key: h.Key, Kind: h.Kind,
+			Value: h.MatchedValue, EntryID: h.EntryID, Domain: h.Domain, Title: h.Title,
 		})
 	}
+}
+
+// grepSearchedRows is the document's `searched`: nil when the companion did not
+// report its sources, so the field is absent rather than a list that pretends.
+func grepSearchedRows(c searchCoverage) []grepSearched {
+	if !c.reported() {
+		return nil
+	}
+	out := make([]grepSearched, 0, len(c.searched)+1)
+	for _, s := range c.searched {
+		row := grepSearched{Source: s.Source, Present: s.Present, Scope: s.Scope}
+		n := s.Count()
+		if s.Source == companion.RefSourceEntries {
+			row.Entries = &n
+		} else {
+			row.Files = &n
+		}
+		out = append(out, row)
+	}
+	n := c.dashboards
+	return append(out, grepSearched{Source: "dashboard", Dashboards: &n, Present: true})
+}
+
+// grepSourceTotals is the header's per-source hit counts, "config files 2,
+// esphome 1, entries 1, dashboards 3", summed from the exact per-location
+// counts. An older companion reports one config half.
+func grepSourceTotals(ans grepAnswer) string {
+	if !ans.coverage.reported() {
+		return fmt.Sprintf("config files %d, dashboards %d", ans.Config.Total, ans.Dashboards.Total)
+	}
+	per := map[string]int{}
+	for _, s := range ans.Sources {
+		per[s.Source] += s.KeyHits + s.ValueHits
+	}
+	parts := []string{fmt.Sprintf("config files %d", per[companion.RefSourceConfig])}
+	for _, s := range ans.coverage.searched {
+		if s.Source != companion.RefSourceConfig {
+			parts = append(parts, fmt.Sprintf("%s %d", s.Source, per[s.Source]))
+		}
+	}
+	return strings.Join(append(parts, fmt.Sprintf("dashboards %d", ans.Dashboards.Total)), ", ")
 }
 
 // addDashboardHalf counts every dashboard match, then keeps the first
@@ -262,12 +334,14 @@ func renderGrepText(w io.Writer, ans grepAnswer) error {
 				"above — the rest was not searched)\n", ans.Term, grepModeWords(ans))
 			return nil
 		}
-		_, _ = fmt.Fprintf(w, "no hit for %q in %s (%s; %s)\n", ans.Term, searchedScope, grepModeWords(ans), notSearchedScope)
+		_, _ = fmt.Fprintf(w, "no hit for %q in %s (%s; %s)\n", ans.Term, ans.coverage.searchedWords(),
+			grepModeWords(ans), ans.coverage.notSearchedWords())
 		return nil
 	}
 
-	_, _ = fmt.Fprintf(w, "grep %q (%s): %d hit(s) in %d source(s) — config files %d, dashboards %d\n",
-		ans.Term, grepModeWords(ans), ans.Total, len(ans.Sources), ans.Config.Total, ans.Dashboards.Total)
+	_, _ = fmt.Fprintf(w, "grep %q (%s): %d hit(s) in %d source(s) — %s\n",
+		ans.Term, grepModeWords(ans), ans.Total, len(ans.Sources), grepSourceTotals(ans))
+	_, _ = fmt.Fprintln(w, ans.coverage.headerLine())
 
 	summary := &format.Table{Headers: []string{"source", "location", "keys", "values"}}
 	for _, s := range ans.Sources {
@@ -275,7 +349,7 @@ func renderGrepText(w io.Writer, ans grepAnswer) error {
 		if s.Source == "dashboard" {
 			keys = "-" // dashboard keys are not searched (D-48)
 		}
-		summary.Rows = append(summary.Rows, []string{s.Source, s.Location, keys, strconv.Itoa(s.ValueHits)})
+		summary.Rows = append(summary.Rows, []string{s.Source, grepLocationText(ans, s.Source, s.Location), keys, strconv.Itoa(s.ValueHits)})
 	}
 	if err := summary.Render(w, format.RenderOpts{Full: true}); err != nil {
 		return err
@@ -286,7 +360,8 @@ func renderGrepText(w io.Writer, ans grepAnswer) error {
 
 	hits := &format.Table{Headers: []string{"source", "location", "path", "key", "value"}}
 	for _, h := range ans.Hits {
-		hits.Rows = append(hits.Rows, []string{h.Source, h.Location, h.Path, h.Key, h.Value})
+		hits.Rows = append(hits.Rows, []string{h.Source, hitLocationText(h.Location,
+			companion.EntryRef{Source: h.Source, EntryID: h.EntryID, Domain: h.Domain, Title: h.Title}), h.Path, h.Key, h.Value})
 	}
 	hits.SetWidth("value", grepValueWidth)
 	return hits.Render(w, format.RenderOpts{
@@ -294,6 +369,20 @@ func renderGrepText(w io.Writer, ans grepAnswer) error {
 		Full:     flagFull,
 		MoreHint: "the counts above say where they are; narrow the term, or --top 0 / --json for every returned row",
 	})
+}
+
+// grepLocationText is a summary row's location in text: an entry's address
+// with its helper's domain and title, taken from the first hit that names it.
+func grepLocationText(ans grepAnswer, source, location string) string {
+	if source != companion.RefSourceEntries {
+		return location
+	}
+	for _, h := range ans.Hits {
+		if h.Location == location {
+			return hitLocationText(location, companion.EntryRef{Source: source, Domain: h.Domain, Title: h.Title})
+		}
+	}
+	return location
 }
 
 // writeGrepTruncation states a capped half, with its exact total.

@@ -2,10 +2,13 @@ package companion
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/haapi"
@@ -31,7 +34,7 @@ func TestRefGrep(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r, err := New(srv.URL, "t").RefGrep(context.Background(), "Küche", true, true)
+	r, err := New(srv.URL, "t").RefGrep(context.Background(), "Küche", true, true, nil)
 	if err != nil {
 		t.Fatalf("RefGrep: %v", err)
 	}
@@ -43,7 +46,7 @@ func TestRefGrep(t *testing.T) {
 		t.Errorf("decoded %+v", r)
 	}
 
-	if _, err := New(srv.URL, "t").RefGrep(context.Background(), "licht", false, false); err != nil {
+	if _, err := New(srv.URL, "t").RefGrep(context.Background(), "licht", false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if want := "term=licht"; gotQuery != want {
@@ -62,7 +65,7 @@ func TestRefGrepRefusalIsATypedStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := New(srv.URL, "t").RefGrep(context.Background(), "a(", true, false)
+	_, err := New(srv.URL, "t").RefGrep(context.Background(), "a(", true, false, nil)
 	if status, ok := haapi.HTTPStatus(err); !ok || status != http.StatusBadRequest {
 		t.Fatalf("want a typed 400, got %v", err)
 	}
@@ -72,5 +75,80 @@ func TestRefGrepRefusalIsATypedStatus(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("a 400 was sent %d times; it must not be retried", calls)
+	}
+}
+
+// TestRefSourcesOnTheWire is D-263's wire half: nil sends no `sources` at all
+// (the route default and the pre-sources answer, byte for byte, which
+// policyConfigGrep and the delete checks rely on), RefSourcesAll sends the
+// comma-separated list as a query parameter on scan and grep and as a JSON
+// string on replace, and every new field of the answer is decoded.
+func TestRefSourcesOnTheWire(t *testing.T) {
+	var queries []string
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/ref/scan", "/v1/ref/grep":
+			queries = append(queries, r.URL.Query().Get("sources")+"|"+strconv.FormatBool(r.URL.Query().Has("sources")))
+			_, _ = fmt.Fprint(w, `{"target":"sensor.x","term":"x","hits":[
+				{"location":"config_entry:01E","path":"options.entity_id","matched_value":"sensor.x","key":"entity_id","kind":"value",
+				 "source":"entries","entry_id":"01E","domain":"min_max","title":"Avg"}],
+				"total":1,"truncated":false,"sources":[{"source":"entries","location":"config_entry:01E","key_hits":0,"value_hits":1}],
+				"searched":[{"source":"config","files":3,"present":true},{"source":"esphome","files":0,"present":false},
+				            {"source":"entries","entries":7,"present":true,"scope":"all"}]}`)
+		case "/v1/ref/replace":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			bodies = append(bodies, body)
+			_, _ = fmt.Fprint(w, `{"status":"dry_run","changes":[],
+				"searched":[{"source":"config","files":3,"present":true}],
+				"unwritable":[{"source":"esphome","location":"esphome/n.yaml","path":"sensor[0].entity_id",
+				               "before":"sensor.x","after":"sensor.y","reason":"esphome (reflash needed)"}]}`)
+		}
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "t")
+	ctx := context.Background()
+
+	for _, sources := range []RefSources{nil, RefSourcesAll} {
+		scan, err := c.RefScan(ctx, "sensor.x", sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grep, err := c.RefGrep(ctx, "x", false, false, sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.RefReplace(ctx, "sensor.x", "sensor.y", true, sources); err != nil {
+			t.Fatal(err)
+		}
+		if h := scan.Hits[0]; h.Source != RefSourceEntries || h.EntryID != "01E" || h.Domain != "min_max" || h.Title != "Avg" {
+			t.Errorf("scan hit decoded %+v", h)
+		}
+		if len(scan.Searched) != 3 || scan.Searched[2].Count() != 7 || scan.Searched[2].Scope != SearchedScopeAll ||
+			scan.Searched[1].Present {
+			t.Errorf("searched decoded %+v", scan.Searched)
+		}
+		if grep.Sources[0].Source != RefSourceEntries || grep.Hits[0].EntryID != "01E" {
+			t.Errorf("grep decoded %+v", grep)
+		}
+	}
+	if want := []string{"|false", "|false", "config,esphome,entries|true", "config,esphome,entries|true"}; !slices.Equal(queries, want) {
+		t.Errorf("sources sent %q, want %q", queries, want)
+	}
+	if _, has := bodies[0]["sources"]; has {
+		t.Errorf("nil sources put `sources` in the replace body: %v", bodies[0])
+	}
+	if got := bodies[1]["sources"]; got != "config,esphome,entries" {
+		t.Errorf("replace body sources = %v, want the comma-separated string", got)
+	}
+
+	r, err := c.RefReplace(ctx, "sensor.x", "sensor.y", true, RefSourcesAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Unwritable) != 1 || r.Unwritable[0].Reason != "esphome (reflash needed)" || r.Unwritable[0].Source != RefSourceESPHome {
+		t.Errorf("unwritable decoded %+v", r.Unwritable)
 	}
 }
