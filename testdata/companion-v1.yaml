@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.11.2
+  version: 2026.11.3
   description: YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write 
     with !include resolution.
@@ -404,6 +404,229 @@ paths:
           type: string
         description: Config-relative path of a file, directory or symlink. Never
           the config directory.
+  /v1/config/trash:
+    get:
+      summary: 'List the trash: what removals moved, newest first'
+      tags:
+      - config
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - batches
+                properties:
+                  batches:
+                    type: array
+                    description: Every batch in the trash, newest first. A 
+                      restored batch is no longer listed.
+                    items:
+                      type: object
+                      required:
+                      - trash_id
+                      - trash
+                      properties:
+                        trash_id:
+                          type: string
+                          description: 'The batch: a UTC timestamp (`20261129T143012Z`,
+                            `-2`, `-3`... on a collision).'
+                        trash:
+                          type: string
+                          description: The batch's directory, config-relative 
+                            (`.hactl_backups/trash/<trash_id>`); the path sits 
+                            under it at its original relative path, and 
+                            `<trash>.manifest.json` beside it is the manifest.
+                        moved_at:
+                          type: string
+                          description: When the removal moved it, ISO 8601 UTC 
+                            (the manifest's `created`).
+                        path:
+                          type: string
+                          description: 'The original path, config-relative: where
+                            the removal took it from and a restore puts it back.'
+                        kind:
+                          type: string
+                          enum:
+                          - file
+                          - dir
+                          - symlink
+                          description: '`file`, `dir` or `symlink`. A symlink is described,
+                            and moved, as the link itself: it is never followed, so
+                            a link to `configuration.yaml` names the link and never
+                            the file it points to.'
+                        files:
+                          type: integer
+                          description: Entries the manifest lists (regular files
+                            and symlinks).
+                        bytes:
+                          type: integer
+                          description: Their sizes summed.
+                        loaded:
+                          type: boolean
+                          description: "The removal's `loaded`: Home Assistant loaded
+                            the path through `!include_dir_*` then."
+                        validated:
+                          type: boolean
+                          description: "The removal's `validated`: `check_config`
+                            ran before and after the move."
+                        occupied:
+                          type: boolean
+                          description: 'True when something exists at the original
+                            path again (a file, directory or symlink, dangling or
+                            not): a restore refuses (409) and never overwrites.'
+                        problem:
+                          type: string
+                          description: 'Present only when the batch is damaged, and
+                            then a restore refuses (409): no manifest, a manifest
+                            that cannot be read or names a path a restore may not
+                            write, or a manifest that disagrees with the disk (an
+                            entry missing, added, of another kind or size). The listing
+                            compares presence, kind and size; a restore compares every
+                            sha256 too. With an unreadable manifest only `trash_id`,
+                            `trash` and `problem` are present; the batch is still
+                            listed, never hidden, so it can be restored by hand.'
+        4XX:
+          $ref: '#/components/responses/Error'
+        5XX:
+          $ref: '#/components/responses/Error'
+      description: "Lists what `DELETE /v1/config/file` moved into `.hactl_backups/trash/`,
+        read from each batch's manifest. Read-only. There is no automatic expiry:
+        a batch stays until it is restored (or, later, emptied). A name in the trash
+        that is not a trash id is not a batch and is not listed."
+  /v1/config/trash/restore:
+    post:
+      summary: Move a trash batch back to its original path (dry-run or apply)
+      tags:
+      - config
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                - trash_id
+                - trash
+                - path
+                - kind
+                - files
+                - bytes
+                - restored
+                - recreated
+                - loaded
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - dry_run
+                    - restored
+                  trash_id:
+                    type: string
+                    description: 'The batch: a UTC timestamp (`20261129T143012Z`,
+                      `-2`, `-3`... on a collision).'
+                  trash:
+                    type: string
+                    description: The batch's directory, config-relative 
+                      (`.hactl_backups/trash/<trash_id>`); the path sits under 
+                      it at its original relative path, and 
+                      `<trash>.manifest.json` beside it is the manifest.
+                  path:
+                    type: string
+                    description: 'The original path, config-relative: where the removal
+                      took it from and a restore puts it back.'
+                  kind:
+                    type: string
+                    enum:
+                    - file
+                    - dir
+                    - symlink
+                    description: '`file`, `dir` or `symlink`. A symlink is described,
+                      and moved, as the link itself: it is never followed, so a link
+                      to `configuration.yaml` names the link and never the file it
+                      points to.'
+                  files:
+                    type: integer
+                    description: How many entries come back (regular files and 
+                      symlinks).
+                  bytes:
+                    type: integer
+                    description: Their sizes summed.
+                  restored:
+                    type: array
+                    items:
+                      type: string
+                    description: "Every entry that comes back (dry run: would come
+                      back), at its original config-relative path, sorted. The same
+                      list in the dry run as on apply, and the removal's `moved`."
+                  recreated:
+                    type: array
+                    items:
+                      type: string
+                    description: "Directories above `path` that no longer exist and
+                      are (dry run: would be) created again, config-relative, outermost
+                      first. Only the original path's own ancestors are ever created.
+                      Usually empty."
+                  loaded:
+                    type: boolean
+                    description: "True when the restore runs `check_config` before
+                      and after the move back and returns the path to the trash when
+                      the move adds an error or warning line, or when the check cannot
+                      run: the removal was validated (the manifest's `validated`),
+                      or Home Assistant would load the path now (a plain `!include`
+                      target, or a `*.yaml` an `!include_dir_*` tree reaches)."
+                  validated:
+                    type: boolean
+                    description: 'Apply only: true when `check_config` ran before
+                      and after the move back and the move added no error or warning
+                      line (one already there does not count). False when it did not
+                      run (`loaded` false, or no validator in this deployment). A
+                      failed check never reaches this field: the path goes back into
+                      the trash and the answer is a 400 naming the new lines, or a
+                      503 when the check could not run.'
+        4XX:
+          $ref: '#/components/responses/Error'
+        5XX:
+          $ref: '#/components/responses/Error'
+      description: "Moves a trash batch back to its original path with one `os.rename`.
+        Dry run by default (C-4); the dry run makes every check the apply makes (sha256
+        included) and refuses with the same answer, except that it never runs `check_config`.\n\
+        \nRefused, nothing moved: an id that is not a trash id (400); an id with no
+        batch (404); a batch already restored (409); something at the original path
+        again (409, never overwritten: C-20); a batch without a readable manifest,
+        or whose bytes disagree with it (409; restore it by hand); a parent of the
+        original path that is now a file or a symlink, or that another trash batch
+        holds (409, naming the batch to restore first); an original path or entry
+        the removal would refuse now (409: the path guard, Home Assistant's own files,
+        `hactl/`); an unreadable `configuration.yaml` (409); a rename the filesystem
+        refuses (409). A missing parent directory is created again, and only the original
+        path's own ancestors are (`recreated`). When `loaded`, `check_config` runs
+        before and after the move back: an error or warning line the move added returns
+        the path to the trash (400, naming the lines), and so does a check that cannot
+        run (503; before the move, nothing moves). After a restore the empty batch
+        directory is removed (`rmdir`) and the manifest is renamed to `<trash_id>.restored.json`,
+        never deleted (C-18)."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - trash_id
+              properties:
+                trash_id:
+                  type: string
+                  description: The batch to restore, as `GET /v1/config/trash` 
+                    lists it.
+                dry_run:
+                  type: boolean
+                  default: true
+                  description: A JSON boolean; anything else is a 400.
+        required: true
   /v1/related/entity:
     get:
       summary: Find entities related to an entity from HA config and storage 
