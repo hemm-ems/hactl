@@ -64,7 +64,7 @@ var applicability = []applicableRow{
 	{kind: KindDashboard, sub: []string{"views", "*"}, verbs: []Verb{Edit, Create, Delete}, show: "dashboard:<url_path>/views/<path>"},
 	{kind: KindConfigEntry, verbs: []Verb{Edit, Create, Delete}, show: "config_entry:<id>"},
 	{kind: KindConfigEntry, sub: []string{"options"}, verbs: []Verb{Edit}, show: "config_entry:<id>/options"},
-	{kind: KindFile, verbs: []Verb{Edit}, show: "file:<path>"},
+	{kind: KindFile, verbs: []Verb{Edit, Delete}, show: "file:<path>"},
 	{kind: KindService, verbs: []Verb{Control}, show: "service:<domain>.<service>"},
 	{kind: KindSystem, id: "wireguard", verbs: []Verb{Control, Edit}, show: "system:wireguard"},
 	{kind: KindSystem, id: "cache", verbs: []Verb{Edit, Delete}, show: "system:cache"},

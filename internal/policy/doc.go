@@ -15,7 +15,10 @@
 // consults a Policy yet: no request-layer hook, no command refusal, no listing
 // filter, no audit log, no `policy explain` (phases 2–4 of the workspace's
 // SPEC-permissions.md). The built-in, unremovable deny on `file:hactl/**`
-// (D-57, E-8) is phase 4 and is NOT part of [Policy.Decide] yet.
+// (D-57, E-8) came with `config rm` (D-268): under every profile in effect,
+// [Policy.Decide] and its deny-only and kind-wide siblings refuse every verb
+// but read on hactl's own folder before any rule, as
+// [RuleBuiltinHactlFolder].
 //
 // # The contract
 //

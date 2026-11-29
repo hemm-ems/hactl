@@ -148,6 +148,11 @@ var unidentifiedWireStructs = map[string]string{
 // deliberately does not call degeneracy.Check, keyed "<path>:<func>:<target>".
 // Keyed by name rather than by line so the table survives edits above it.
 var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys and reasons, no credential
+	// The companion's error envelope on a non-2xx answer (#201): a body that
+	// does not decode to one is printed as it came, so no zero value is ever
+	// rendered as an answer — it is an error's text either way.
+	"internal/cmd/config_rm.go:companionErrorMessage:env": "the companion's {\"error\": {\"message\"}} envelope of a refusal; a body that is not one is printed verbatim",
+	"internal/cmd/config_rm.go:companionErrorMessage:msg": "re-reads a cut envelope's message as a JSON string for an error's text; on failure the raw text is printed",
 	// Targets with no identity to check — see unidentifiedWireStructs.
 	"internal/haapi/flow.go:ConfigFlowHandlers:handlers": "decodes into []string",
 	// A string result: an empty token is refused by the method itself.
@@ -293,6 +298,17 @@ var identityFieldEvidence = map[string]string{
 	"RefGrepResponse.term": "source-read (companion src/companion/refgrep.py validate_term, hactl-companion " +
 		"#142) and observed end to end by TestE2EGrepFindsATermInBothHalves: the route answers 400 for a " +
 		"missing, empty or whitespace-only term, so a 200 always echoes a non-empty one",
+	"ConfigTreeResponse.path": "source-read (companion src/companion/routes/config.py get_config_tree, " +
+		"hactl-companion #162, v2026.11.2): the route answers 400 for a missing or out-of-tree path and 404 for " +
+		"one that does not exist, so a 200 always echoes the config-relative path it walked, never empty",
+	"ConfigTreeResponse.kind": "source-read (config.py get_config_tree, hactl-companion #162): kind is the " +
+		"walked leaf's own type, one of file, dir or symlink — a path that exists has one",
+	"ConfigRmResponse.status": "source-read (config.py delete_config_file, hactl-companion #162) and observed " +
+		"by TestE2EConfigRmOrphanFileAndDirReachTheTrash: every 200 is a dry_run or a moved answer; a refusal " +
+		"is a 4xx/5xx with a plain-text body, never a 200 without a status",
+	"ConfigRmResponse.path": "source-read (config.py delete_config_file, hactl-companion #162): the answer's " +
+		"path is the config-relative path the move was planned for, which the route refuses (400) when empty " +
+		"or the config directory itself",
 	"RefGrepHit.location": "source-read (refgrep.py collect_candidates over iter_config_trees, hactl-companion " +
 		"#142): every hit is reported against the config-relative file the walk read it from, which is " +
 		"never empty — the same walk RefScanHit.location rests on",

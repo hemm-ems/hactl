@@ -71,6 +71,7 @@ type factCache struct {
 	verifiedAutomations map[string]bool
 	optionsHandlers     map[string]string
 	refPlans            []reqmap.RefReplacePlan
+	rmPlans             []reqmap.ConfigRmPlan
 }
 
 func newFactCache(hash string) *factCache {
@@ -109,6 +110,7 @@ func (c *factCache) facts(reach *reqmap.Reach, cascadeRegistries bool) *reqmap.F
 		VerifiedAutomationIDs: maps.Clone(c.verifiedAutomations),
 		OptionsFlowHandlers:   maps.Clone(c.optionsHandlers),
 		RefReplacePlans:       append([]reqmap.RefReplacePlan(nil), c.refPlans...),
+		ConfigRmPlans:         append([]reqmap.ConfigRmPlan(nil), c.rmPlans...),
 	}
 	if c.liveRead {
 		f.Live = c.live
@@ -165,7 +167,31 @@ func (c *factCache) observe(req reqmap.Request, resp []byte) {
 		}
 	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "POST" && routeOf(req.Path) == "/v1/ref/replace":
 		c.observeRefReplace(req, resp)
+	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "DELETE" && routeOf(req.Path) == "/v1/config/file":
+		c.observeConfigRm(req, resp)
 	}
+}
+
+// observeConfigRm keeps a config rm dry run's answer as the plan the
+// confirmed move of the same ?path is mapped through (D-267). Only an answer
+// that says it is a dry run is a plan, whatever the request asked: a move's
+// answer authorises nothing further.
+func (c *factCache) observeConfigRm(req reqmap.Request, resp []byte) {
+	path := queryValue(req, "path")
+	if path == "" {
+		return
+	}
+	var got struct {
+		Status string   `json:"status"`
+		Path   string   `json:"path"`
+		Moved  []string `json:"moved"`
+	}
+	if json.Unmarshal(resp, &got) != nil || got.Status != "dry_run" {
+		return
+	}
+	c.rmPlans = append(c.rmPlans, reqmap.ConfigRmPlan{
+		Path: path, Answered: got.Path, Moved: append([]string(nil), got.Moved...), PolicyHash: c.hash,
+	})
 }
 
 // observeRefReplace keeps a dry run's answer as the plan the confirmed write

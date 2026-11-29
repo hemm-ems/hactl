@@ -116,7 +116,7 @@ profiles:
 		"system:reload/*":             {},
 		"script:*/run":                {"control", "create", "delete"},
 		"device:*":                    {"edit", "delete"},
-		"file:**":                     {"edit"},
+		"file:**":                     {"edit", "delete"},
 		"automation:pg_*":             {"read", "control", "edit", "create", "delete"},
 		"entity:*/state":              {"control"},
 	}
@@ -448,7 +448,7 @@ func TestPolicyCheckWriteJSONHoldsEachVerbsOwnDocument(t *testing.T) {
 		{"entity:light.sofa", []string{"control", "edit", "create", "delete"}},
 		{"automation:pg_heating", []string{"control", "edit", "create", "delete"}},
 		{"script:pg_x/run", []string{"control"}},
-		{"file:packages/x.yaml", []string{"edit"}},
+		{"file:packages/x.yaml", []string{"edit", "delete"}},
 		{"config_entry:e1", []string{"edit", "create", "delete"}},
 	} {
 		t.Run(tc.resource, func(t *testing.T) {

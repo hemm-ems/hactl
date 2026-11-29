@@ -480,6 +480,43 @@ func TestObservedFactsAuthorise(t *testing.T) {
 	}
 }
 
+// TestConfigRmIsMappedThroughItsDryRun (D-267, D-268): a confirmed config rm
+// is refused until a dry run of the same path was answered; then it is checked
+// for every path the answer named — a deny on one file inside the directory
+// refuses the move, and the built-in deny refuses hactl/ whatever the profile
+// allows.
+func TestConfigRmIsMappedThroughItsDryRun(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    deny:\n      \"file:appdaemon/secrets/**\": [delete]\n", nil)
+	rm := func(path, dryRun string) reqmap.Request {
+		return reqmap.Request{Transport: reqmap.Companion, Method: "DELETE", Path: "/v1/config/file?path=" + path + "&dry_run=" + dryRun}
+	}
+	var ref *enforce.DeniedError
+	if err := s.Check(ctx, rm("notebooks", "false")); !errors.As(err, &ref) || !strings.Contains(ref.Denied[0].Rule, "config rm without a checked dry run") {
+		t.Fatalf("a confirmed config rm without its dry run: %v", err)
+	}
+	if err := s.Check(ctx, rm("notebooks", "true")); err != nil {
+		t.Fatalf("a dry run with no plan yet: %v", err)
+	}
+	s.Observe(rm("notebooks", "true"), []byte(`{"status":"dry_run","path":"notebooks","kind":"dir","files":1,"bytes":3,"moved":["notebooks/a.ipynb"],"loaded":false}`))
+	if err := s.Check(ctx, rm("notebooks", "false")); err != nil {
+		t.Errorf("a confirmed config rm after its dry run: %v", err)
+	}
+	// A move's answer is no plan.
+	s.Observe(rm("appdaemon", "false"), []byte(`{"status":"moved","path":"appdaemon","kind":"dir","files":0,"bytes":0,"moved":[],"loaded":false}`))
+	if err := s.Check(ctx, rm("appdaemon", "false")); err == nil {
+		t.Error("a move's own answer authorised a confirmed move")
+	}
+	s.Observe(rm("appdaemon", "true"), []byte(`{"status":"dry_run","path":"appdaemon","kind":"dir","files":2,"bytes":3,"moved":["appdaemon/apps.yaml","appdaemon/secrets/key.txt"],"loaded":false}`))
+	if err := s.Check(ctx, rm("appdaemon", "false")); !errors.As(err, &ref) || ref.Denied[0].Resource != "file:appdaemon/secrets/key.txt" {
+		t.Errorf("a move holding a denied file: %v, want refused naming file:appdaemon/secrets/key.txt", err)
+	}
+	s.Observe(rm("hactl/notes.yaml", "true"), []byte(`{"status":"dry_run","path":"hactl/notes.yaml","kind":"file","files":1,"bytes":3,"moved":["hactl/notes.yaml"],"loaded":false}`))
+	if err := s.Check(ctx, rm("hactl/notes.yaml", "false")); !errors.As(err, &ref) || ref.Denied[0].Rule != policy.RuleBuiltinHactlFolder {
+		t.Errorf("a move under hactl/: %v, want refused by the built-in deny", err)
+	}
+}
+
 // TestRedirectHopThatMapsDifferentlyIsRefused (D-74): a hop that maps the
 // same passes without a new verdict; one that maps elsewhere is refused.
 func TestRedirectHopThatMapsDifferentlyIsRefused(t *testing.T) {

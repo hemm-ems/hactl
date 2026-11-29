@@ -428,7 +428,33 @@ const (
 	// RuleNoDeny decides a deny-only check no deny matched (D-107): the
 	// profile default and the allows do not decide it.
 	RuleNoDeny = "no deny"
+	// RuleBuiltinHactlFolder is the built-in, unremovable deny on every verb
+	// but read on hactl's own folder in the config directory (E-8). It
+	// decides before any rule of the profile, at line 0.
+	RuleBuiltinHactlFolder = `built-in: deny "file:hactl/**" [control edit create delete] (hactl's own folder)`
 )
+
+// builtinFolder is the first segment of a file id the built-in deny holds,
+// compared without regard to case as the policy glob compares.
+const builtinFolder = "hactl"
+
+// builtinDenies reports whether the built-in deny on file:hactl/** decides
+// verb v on r (E-8): any verb but read on a file whose first path segment is
+// hactl, the folder itself included.
+func builtinDenies(r Resource, v Verb) bool {
+	if r.Kind != KindFile || v == Read {
+		return false
+	}
+	first, _, _ := strings.Cut(r.ID, "/")
+	return strings.EqualFold(first, builtinFolder)
+}
+
+// builtinDeniesKindWide is builtinDenies for a check on every id of kind k:
+// every file id includes the ones under hactl/, so any write on all of them
+// is denied.
+func builtinDeniesKindWide(k Kind, v Verb) bool {
+	return k == KindFile && v != Read
+}
 
 // Verdict is the answer to one (resource, verb) question.
 type Verdict struct {
@@ -552,6 +578,10 @@ func (p *Policy) Decide(r Resource, v Verb, live Live) Verdict {
 	}
 	pr := p.view
 	out.Profile = pr.name
+	if builtinDenies(r, v) {
+		out.Rule = RuleBuiltinHactlFolder
+		return out
+	}
 
 	// Rules are held deny-first, each group in file order: the first match of
 	// the deciding effect is the one named (H-16).
@@ -629,6 +659,10 @@ func (p *Policy) DecideDenyOnly(r Resource, v Verb) Verdict {
 	}
 	pr := p.view
 	out.Profile = pr.name
+	if builtinDenies(r, v) {
+		out.Rule = RuleBuiltinHactlFolder
+		return out
+	}
 	for i := range pr.rules {
 		rule := &pr.rules[i]
 		if rule.Effect == Deny && rule.covers(r, v) {
@@ -670,6 +704,10 @@ func (p *Policy) DecideKindWideDenyOnly(k Kind, sub string, v Verb) Verdict {
 	}
 	pr := p.view
 	out.Profile = pr.name
+	if builtinDeniesKindWide(k, v) {
+		out.Rule = RuleBuiltinHactlFolder
+		return out
+	}
 	subSegs := splitPath(sub)
 	for i := range pr.rules {
 		rule := &pr.rules[i]
@@ -730,6 +768,10 @@ func (p *Policy) DecideKindWide(k Kind, sub string, v Verb) Verdict {
 	}
 	pr := p.view
 	out.Profile = pr.name
+	if builtinDeniesKindWide(k, v) {
+		out.Rule = RuleBuiltinHactlFolder
+		return out
+	}
 	subSegs := splitPath(sub)
 
 	for i := range pr.rules {

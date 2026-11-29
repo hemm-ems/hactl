@@ -419,6 +419,8 @@ const (
 	e2eSweepHelper    = "pg_sweep_helper"
 	e2eSweepHelperEnt = "input_boolean.pg_sweep_helper"
 	e2eSweepDash      = "pg-sweep"
+	// e2eSweepOrphan is a directory of /config nothing loads: `config rm`'s target.
+	e2eSweepOrphan = "pg_sweep_orphan"
 )
 
 // e2eSweepAutoYAML is the seeded automation; it switches the seeded helper,
@@ -557,6 +559,17 @@ func seedE2ESweep(t *testing.T, sweepDir string) e2eSweepSeed {
 	}
 	s.device = devices[0].ID
 
+	// `config rm`'s target: a directory Home Assistant does not load, so only
+	// the policy stands between the move and the trash (#201).
+	orphan := exec.CommandContext(t.Context(), "docker", "exec", "hactl-companion-test-ha", "sh", "-c",
+		"mkdir -p /config/"+e2eSweepOrphan+" && echo 'pg: sweep' > /config/"+e2eSweepOrphan+"/notes.yaml")
+	if out, err := orphan.CombinedOutput(); err != nil {
+		t.Fatalf("seeding %s: %v\n%s", e2eSweepOrphan, err, out)
+	}
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.Background(), "docker", "exec", "hactl-companion-test-ha", "rm", "-rf", "/config/"+e2eSweepOrphan).Run()
+	})
+
 	backups := filepath.Join(sweepDir, "backups")
 	if err := os.MkdirAll(backups, 0o700); err != nil {
 		t.Fatal(err)
@@ -597,6 +610,7 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("companion", "wireguard", "up"),
 		c("companion", "wireguard", "down"),
 		c("config", "delete", s.entry),
+		c("config", "rm", e2eSweepOrphan),
 		c("config", "options", s.entry),
 		c("config", "flow-start", "demo"),
 		c("config", "flow-step", "pg_sweep_no_such_flow", "--data", "{}"),

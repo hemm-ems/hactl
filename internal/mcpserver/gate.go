@@ -117,6 +117,7 @@ var writeCommands = map[string]bool{
 	"hactl config flow-start":          true,
 	"hactl config flow-step":           true,
 	"hactl config options":             true,
+	"hactl config rm":                  true,
 	"hactl dash create":                true,
 	"hactl dash delete":                true,
 	"hactl dash replace":               true,

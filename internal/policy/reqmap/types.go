@@ -238,6 +238,9 @@ type Facts struct {
 	// RefReplacePlans are the checked ref/replace dry runs of this
 	// invocation.
 	RefReplacePlans []RefReplacePlan
+	// ConfigRmPlans are the config rm dry runs (DELETE /v1/config/file
+	// without dry_run=false) this invocation received (D-267).
+	ConfigRmPlans []ConfigRmPlan
 	// Services is Home Assistant's service list (GET /api/services), domain
 	// → service names: which domains a homeassistant.turn_on|turn_off|toggle
 	// fans out to (D-211). Nil = not read: the reach is not narrowed.
@@ -338,6 +341,21 @@ type RefReplacePlan struct {
 	// authorises nothing (D-72, R-7).
 	PolicyHash string
 	Changes    []PlanChange
+}
+
+// ConfigRmPlan is one config rm dry run: the ?path it was asked for, the path
+// the companion answered with, and every path the move would take (D-267).
+type ConfigRmPlan struct {
+	// Path is the request's ?path, as sent.
+	Path string
+	// Answered is the answer's path: the companion's config-relative
+	// spelling of Path.
+	Answered string
+	// Moved is the answer's moved[]: every file and symlink the move takes.
+	Moved []string
+	// PolicyHash is the content hash of the policy the plan was received
+	// under; a plan from another hash authorises nothing (D-72).
+	PolicyHash string
 }
 
 // PlanChange is one change of a ref/replace plan.

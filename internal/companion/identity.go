@@ -296,3 +296,23 @@ func (a *addonEntry) Identity() []degeneracy.Field {
 func (a *addonInfo) Identity() []degeneracy.Field {
 	return []degeneracy.Field{{Name: "slug", Value: &a.Slug}}
 }
+
+// Identity reports which path was walked. Files and bytes are legitimately
+// zero — an empty directory is a real answer — but every walked path has a
+// kind.
+func (r *ConfigTreeResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "path", Value: &r.Path},
+		{Name: "kind", Value: &r.Kind},
+	}
+}
+
+// Identity reports what the remove did and to which path. Moved is
+// legitimately empty — an empty directory moves no file — but the companion
+// names the status (dry_run or moved) and the path of every answer.
+func (r *ConfigRmResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "status", Value: &r.Status},
+		{Name: "path", Value: &r.Path},
+	}
+}

@@ -27,6 +27,33 @@ type ConfigFileResponse struct {
 	Content string `json:"content"`
 }
 
+// ConfigTreeResponse is the response from GET /v1/config/tree.
+type ConfigTreeResponse struct {
+	Path      string   `json:"path"`
+	Kind      string   `json:"kind"`
+	Files     int      `json:"files"`
+	Bytes     int64    `json:"bytes"`
+	Paths     []string `json:"paths"`
+	Truncated bool     `json:"truncated"`
+	OverCap   bool     `json:"over_cap"`
+}
+
+// ConfigRmResponse is the response from DELETE /v1/config/file, the dry run
+// (Status "dry_run") and the move (Status "moved") alike. Validated, TrashID
+// and Trash are set on the move only.
+type ConfigRmResponse struct {
+	Status    string   `json:"status"`
+	Path      string   `json:"path"`
+	Kind      string   `json:"kind"`
+	Files     int      `json:"files"`
+	Bytes     int64    `json:"bytes"`
+	Moved     []string `json:"moved"`
+	Loaded    bool     `json:"loaded"`
+	Validated bool     `json:"validated"`
+	TrashID   string   `json:"trash_id"`
+	Trash     string   `json:"trash"`
+}
+
 // ConfigBlockResponse is the response from GET /v1/config/block.
 type ConfigBlockResponse struct {
 	Path    string `json:"path"`
