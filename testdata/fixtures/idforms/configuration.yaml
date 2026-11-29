@@ -1,0 +1,34 @@
+# idforms fixture — #208, #220, #227 (D-295..).
+#
+# Every name an automation, a script or a template entity can be addressed by
+# differs from every other here, so a lookup that reads one form where it means
+# another has nothing to hide behind:
+#
+#   - the automation's config id, alias slug and alias are three strings;
+#   - the script's config key is not its alias's slug;
+#   - one template entity sits in a block without a unique_id of its own, the
+#     other in a block with one (HA then prefixes the entity's unique_id in the
+#     registry: "<block>-<entity>");
+#   - names are one edit apart from a neighbour, for the near-match hint.
+#
+# The tests rename entities in the registry, so this fixture runs on an
+# instance of its own and is never shared.
+
+homeassistant:
+  name: IDForms Fixture
+  latitude: 52.0
+  longitude: 13.0
+  elevation: 0
+  unit_system: metric
+  time_zone: UTC
+  country: DE
+  currency: EUR
+
+default_config:
+
+logger:
+  default: warning
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+template: !include template.yaml

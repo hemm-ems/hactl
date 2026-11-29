@@ -305,7 +305,7 @@ func TestEntDeleteJSONPlanAndResult(t *testing.T) {
 func TestEntDeleteRefusesALiveEntity(t *testing.T) {
 	r := newEntDeleteRig(t, true).live("script.morning", "script", "").live("light.desk", "hue", "e1").entry("e1", "hue", "loaded")
 	for _, tc := range []struct{ id, want string }{
-		{"script.morning", "hactl script delete morning"},
+		{"script.morning", "hactl script delete script.morning"},
 		{"light.desk", "hactl config delete e1"},
 	} {
 		for _, extra := range [][]string{nil, {"--confirm"}, {"--confirm", "--force-refs", "--allow-partial"}} {
@@ -690,9 +690,10 @@ func TestScriptDeleteRefusesARestoredGhost(t *testing.T) {
 			t.Errorf("%v: err = %v\n%s", extra, err, out)
 		}
 	}
-	// A script that is simply not there is still "not found".
+	// A script that is simply not there is still "not found", naming the
+	// reference (D-298).
 	out, err := runPolicyCLI(t, ts.dir, "script", "delete", "nope")
-	if err == nil || !strings.Contains(err.Error(), `script "nope" not found`) {
+	if err == nil || !strings.Contains(err.Error(), `no script matches "nope"`) {
 		t.Errorf("unknown script: err = %v\n%s", err, out)
 	}
 }

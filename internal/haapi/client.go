@@ -38,6 +38,13 @@ type Client struct {
 // The root command overrides it from the global --timeout flag.
 var DefaultTimeout = 30 * time.Second
 
+// WSClient returns a websocket client for the same instance and token, for a
+// caller that holds only the REST client and needs one registry read — the
+// automation resolver's fallback to the registry's original_name (D-297).
+func (c *Client) WSClient() *WSClient {
+	return NewWSClient(c.baseURL, c.token)
+}
+
 // DialTimeout bounds connection establishment separately from DefaultTimeout,
 // so an unreachable host fails in seconds instead of consuming the full
 // request timeout (slow queries stay covered by DefaultTimeout). It is a

@@ -53,7 +53,7 @@ internal/cmd/states.go:decodeStateAttributes = proven: TestStatesDecodeErrorName
 
 # --- single-record reads: the address already carries the domain ---------------
 internal/cmd/auto.go:runAutoShow = exempt: decodes one record from /api/states/<entity_id>, and every path into that id prefixes "automation." — the decoded set is the one entity rendered, so the subset holds with nothing to filter
-internal/cmd/script.go:runScriptShow = exempt: decodes one record from /api/states/<entity_id>, and the id is prefixed "script." when it is not already — the decoded set is the one entity rendered
+internal/cmd/script.go:runScriptShow = exempt: decodes one record from /api/states/<entity_id>, the entity_id resolveScriptRef resolved — the decoded set is the one entity rendered
 internal/cmd/script.go:runScriptApply = exempt: best-effort echo of the one script it just wrote, read from /api/states/script.<id> — the decoded set is that entity and nothing else
 
 # --- whole-payload reads that impose no domain schema --------------------------

@@ -1062,15 +1062,67 @@ func blockTerminates(b *ast.BlockStmt) bool {
 }
 
 // ---------------------------------------------------------------------------
-// Automation-reference surface
+// Object-reference surfaces: automations, scripts, templates
 // ---------------------------------------------------------------------------
 
-// automationResolver is the one function that turns any identifier hactl
-// prints for an automation — config `id:`, alias, entity_id, or the entity's
-// object id — into the live automation. Every wrapper (resolveAutomationConfigID,
-// automationConfigIDFor, automationEntityIDFor) is a one-hop caller of it,
-// which is what reachesFunc follows.
-const automationResolver = "resolveAutomation"
+// objectRefFamily describes one family whose commands take a reference to one
+// of its objects, and the one resolver every such command must reach.
+//
+// Automations had this gate alone (autoref) while scripts and templates each
+// looked their target up the narrowest way — the bare config key, the bare
+// unique_id — so `script cat script.<key>` and `tpl delete <entity_id>`
+// answered "not found" for objects that existed (#220, #227). The rule was
+// never automation-specific; only its enforcement was (D-298).
+type objectRefFamily struct {
+	// surface is the manifest name under dev/surfaces.
+	surface string
+	// resolver is the one function that accepts every identifier form the
+	// family prints.
+	resolver string
+	// claim is the bold lead-in of the docs/manual.md sentence that makes the
+	// promise, e.g. "**Automation identifiers:**".
+	claim string
+	// param reports whether a run-entrypoint's target parameter is a reference
+	// of this family, by the package's naming convention.
+	param func(name string) bool
+	rule  string
+	noun  string
+}
+
+var (
+	// automationRefFamily: resolveAutomation is the one function that turns any identifier hactl
+	// prints for an automation — config `id:`, alias, entity_id, or the
+	// entity's object id — into the live automation. Every wrapper
+	// (resolveAutomationConfigID, automationConfigIDFor, automationEntityIDFor)
+	// is a one-hop caller of it, which is what reachesFunc follows.
+	automationRefFamily = objectRefFamily{
+		surface:  "autoref",
+		resolver: "resolveAutomation",
+		claim:    "**Automation identifiers:**",
+		param:    automationTargetParam,
+		rule:     "an automation reference reaches resolveAutomation, so every command accepts every identifier form the family prints",
+		noun:     "automation",
+	}
+	// scriptRefFamily: config key, script.<key>, entity_id (renamed or not),
+	// object id, name (D-295).
+	scriptRefFamily = objectRefFamily{
+		surface:  "scriptref",
+		resolver: "resolveScriptRef",
+		claim:    "**Script identifiers:**",
+		param:    func(name string) bool { return strings.Contains(strings.ToLower(name), "script") },
+		rule:     "a script reference reaches resolveScriptRef, so every command accepts every identifier form the family prints",
+		noun:     "script",
+	}
+	// templateRefFamily: unique_id (file or registry form), entity_id (D-296).
+	templateRefFamily = objectRefFamily{
+		surface:  "tplref",
+		resolver: "resolveTemplateRef",
+		claim:    "**Template identifiers:**",
+		param:    func(name string) bool { return strings.Contains(strings.ToLower(name), "tpl") },
+		rule:     "a template reference reaches resolveTemplateRef, so every command accepts every identifier form the family prints",
+		noun:     "template",
+	}
+)
 
 // automationTargetParam reports whether a run-entrypoint's target parameter is
 // an automation reference, by the package's own naming convention: the
@@ -1086,12 +1138,8 @@ func automationTargetParam(name string) bool {
 	return strings.Contains(strings.ToLower(name), "auto")
 }
 
-// automationIdentifierClaim is the line in docs/manual.md that makes the promise
-// this surface enforces.
-const automationIdentifierClaim = "**Automation identifiers:**"
-
-// commandsPromisedTheIdentifierContract reads the manual's own statement of D-1
-// and returns the `run…` entrypoints it names.
+// commandsPromisedTheIdentifierContract reads the manual's own statement of a
+// family's identifier contract and returns the `run…` entrypoints it names.
 //
 // The manual is the SPEC — "every command that takes an automation — `auto
 // show|cat|diff|apply|delete|rollback`, `trace show` — accepts any of its
@@ -1099,15 +1147,19 @@ const automationIdentifierClaim = "**Automation identifiers:**"
 // to the sentence the product ships. A command added to that list is on this
 // surface the moment the sentence is written, which is the order the project's
 // own "spec before code" ritual asks for.
-func commandsPromisedTheIdentifierContract(root string) ([]string, error) {
+//
+// A span is split on any whitespace, not on a space: the manual wraps its
+// lines, and "`auto\nshow|cat|…`" split on " " yielded nothing, so for a
+// release every `auto` verb rode on the naming convention alone.
+func commandsPromisedTheIdentifierContract(root, claimLead string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(root, "docs", "manual.md")) //nolint:gosec // a fixed path under the repository root
 	if err != nil {
 		return nil, fmt.Errorf("reading the manual: %w", err)
 	}
-	idx := strings.Index(string(raw), automationIdentifierClaim)
+	idx := strings.Index(string(raw), claimLead)
 	if idx < 0 {
 		return nil, fmt.Errorf("docs/manual.md no longer contains %q — the claim this surface enforces has moved or gone",
-			automationIdentifierClaim)
+			claimLead)
 	}
 	claim := string(raw)[idx:]
 	if end := strings.Index(claim, "accepts any of its"); end > 0 {
@@ -1116,12 +1168,12 @@ func commandsPromisedTheIdentifierContract(root string) ([]string, error) {
 	var out []string
 	for _, span := range backtickedSpans(claim) {
 		// "auto show|cat|diff|apply|delete|rollback" and "trace show".
-		family, verbs, ok := strings.Cut(span, " ")
-		if !ok {
+		fields := strings.Fields(span)
+		if len(fields) != 2 {
 			continue
 		}
-		for verb := range strings.SplitSeq(verbs, "|") {
-			out = append(out, "run"+title(family)+title(verb))
+		for verb := range strings.SplitSeq(fields[1], "|") {
+			out = append(out, "run"+title(fields[0])+title(verb))
 		}
 	}
 	sort.Strings(out)
@@ -1172,16 +1224,36 @@ func title(s string) string {
 // automatically, and doing its own resolution fails the gate until it is
 // dispositioned.
 func AutomationRefSurface(root string) (Surface, error) {
+	return objectRefSurface(root, automationRefFamily)
+}
+
+// ScriptRefSurface is AutomationRefSurface for the `script` family: every
+// entrypoint taking a script reference reaches resolveScriptRef (D-295).
+// `script cat` and `script delete` handed the reference to the companion as
+// typed, and `script show`/`run` prefixed "script." — so `script.<key>` failed
+// in one half and a renamed entity_id in the other (#227).
+func ScriptRefSurface(root string) (Surface, error) {
+	return objectRefSurface(root, scriptRefFamily)
+}
+
+// TemplateRefSurface is the same for `tpl`: every entrypoint taking a template
+// reference reaches resolveTemplateRef (D-296). `tpl delete <entity_id>` sent
+// the entity_id to the companion as a unique_id and reported its 404 (#220).
+func TemplateRefSurface(root string) (Surface, error) {
+	return objectRefSurface(root, templateRefFamily)
+}
+
+func objectRefSurface(root string, fam objectRefFamily) (Surface, error) {
 	files, err := scanSources(root)
 	if err != nil {
 		return Surface{}, err
 	}
 	s := Surface{
-		Name:       "autoref",
-		Rule:       "an automation reference reaches resolveAutomation, so every command accepts every identifier form the family prints",
+		Name:       fam.surface,
+		Rule:       fam.rule,
 		AllowEmpty: true,
 	}
-	promised, err := commandsPromisedTheIdentifierContract(root)
+	promised, err := commandsPromisedTheIdentifierContract(root, fam.claim)
 	if err != nil {
 		return Surface{}, err
 	}
@@ -1202,17 +1274,17 @@ func AutomationRefSurface(root string) (Surface, error) {
 			// Two derivations, unioned: the package's naming convention, and
 			// the manual's own list of the commands that make the promise. The
 			// first alone missed `trace show` for a release (#66).
-			byName := automationTargetParam(target)
+			byName := fam.param(target)
 			byClaim := slices.Contains(promised, fn.Name.Name)
 			if !byName && !byClaim {
 				continue
 			}
-			if reachesFunc(fn, automationResolver, cmdFuncs) {
+			if reachesFunc(fn, fam.resolver, cmdFuncs) {
 				continue
 			}
-			why := "takes " + target + " and never passes it through " + automationResolver
+			why := "takes " + target + " and never passes it through " + fam.resolver
 			if byClaim {
-				why = "docs/manual.md promises this command accepts every automation identifier, and it never reaches " + automationResolver
+				why = "docs/manual.md promises this command accepts every " + fam.noun + " identifier, and it never reaches " + fam.resolver
 			}
 			s.Sites = append(s.Sites, Site{
 				Key:  f.rel + ":" + fn.Name.Name,

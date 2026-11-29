@@ -137,7 +137,14 @@ func assertSameBodies(t *testing.T, what string, noFile, implicit []string) {
 // golden was recorded from the commands as they were before stage 2b wired
 // them (HACTL_UPDATE_GOLDEN=1 rewrites it; never do that to make this pass).
 // One line was changed by hand, on purpose: the confirmed `helper delete` now
-// names its domain with or without a policy (D-123).
+// names its domain with or without a policy (D-123). And the `script` family's
+// resolver (D-295, D-298) reads the script states and the entity registry
+// with or without a policy — the command's own reads, not the policy layer's —
+// so `script apply` and `script delete` gained `GET /api/states` and one
+// registry read (the confirmed delete keeps its one: the resolver's row
+// replaces the orphan lookup's), and the `script delete` preview names the
+// resolved `entity_id`; each diffed line against the prior golden by hand
+// (2026-11-29). The no-file and the implicit allow-all runs still match.
 func TestTypedWritesWithoutAProfileAreUnchanged(t *testing.T) {
 	var got strings.Builder
 	for _, c := range typedCommands {

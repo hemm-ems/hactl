@@ -2924,6 +2924,12 @@ func TestRunAutoShow_WithTraces(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(stateJSON)
 		},
+		// The resolver reads the list: a reference it does not find there is
+		// a not-found, no longer a guessed "automation." + ref (D-297).
+		"/api/states": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(append(append([]byte("["), stateJSON...), ']'))
+		},
 	})
 	withFlagDir(t, ts.dir)
 
@@ -4600,6 +4606,12 @@ func TestRunAutoShow_WithState(t *testing.T) {
 		"/api/states/automation.climate_schedule": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(stateJSON)
+		},
+		// The resolver reads the list: a reference it does not find there is
+		// a not-found, no longer a guessed "automation." + ref (D-297).
+		"/api/states": func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(append(append([]byte("["), stateJSON...), ']'))
 		},
 	})
 	withFlagDir(t, ts.dir)

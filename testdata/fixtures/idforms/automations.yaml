@@ -1,0 +1,16 @@
+- id: "idf_auto_cfg"
+  alias: "IDF Auto Alias"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "03:00:00"
+  actions:
+    - delay: "00:00:01"
+- id: "idf_auto_cfg2"
+  alias: "IDF Auto Other"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "04:00:00"
+  actions:
+    - delay: "00:00:01"

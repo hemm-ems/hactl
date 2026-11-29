@@ -221,8 +221,9 @@ unclean shutdown it can be up to 15 minutes behind.
 `name` is the name Home Assistant shows (`friendly_name`). That is the name set in the UI
 (entity registry) if there is one, and otherwise the config `alias:`. Observed on HA 2026.11:
 after a rename in the UI, `friendly_name` is the new name, for automations and scripts alike.
-The `alias:` is then no longer a name hactl resolves: `auto show "<old alias>"` fails, while
-the new name, the config `id:` and the entity id still work.
+The `alias:` is then shown nowhere in the state, but hactl still resolves it: the entity
+registry keeps it as the entity's original name, so `auto show "<alias>"` and `auto show
+"<new name>"` name the same automation (D-297).
 
 **The run count costs Home Assistant work, so it is bounded.** HA runs a logbook query to
 completion even after hactl gives up on it. One unbounded `--since 30d` read once used up
@@ -244,14 +245,31 @@ what the recorder still holds.
 
 **Automation identifiers:** every command that takes an automation — `auto
 show|cat|diff|apply|delete|rollback`, `trace show` — accepts any of its
-interchangeable names: the config `id:`, the alias (the `name` column; after a rename
-in the UI that is the new name, not the `alias:` in the config), the entity_id, or the
-entity_id's object id (the `id` column of `auto ls`). Copy an identifier out of
+interchangeable names: the config `id:`, the name (the `name` column; after a rename
+in the UI that is the new name), the config `alias:` (also after such a rename), the
+entity_id, or the entity_id's object id (the `id` column of `auto ls`). Copy an identifier out of
 any listing and it works in the next command. The config `id:` is the canonical
 one hactl prints (`auto ls --json`'s and `auto show --json`'s `config_id`, `auto create`'s result);
 `--pattern` matches all forms. `auto ls --json` carries `config_id` on every row — `""` for an
 automation without one, a restored ghost included — while the text table keeps its columns; it is
 the id a policy's `automation:` rules name (see Policy).
+
+**When an identifier names nothing, or more than one thing** — the same for the `auto`,
+`script` and `tpl` families (D-298):
+
+- **Nothing matches:** the command says `no <automation|script|template> matches "<ref>"`,
+  names what it compared the reference against, and adds `did you mean <x>?` for up to
+  three close spellings. It never sends a guessed address to Home Assistant and reports
+  HA's 404 as the answer.
+- **Two match** (one automation's alias is another's object id, say): the command refuses,
+  lists each candidate by its canonical id and entity_id, and picks none. Pass the
+  canonical id.
+- **Another family's id** (`script cat automation.x`): refused, naming the command that
+  takes it (`hactl auto cat automation.x`).
+
+A write command resolves first and its preview prints the resolved canonical id (the
+config id, the script's config key, the template's unique_id) beside the entity_id, so a
+resolution is visible before `--confirm`.
 
 `auto show` summarizes; `auto cat` prints the stored config itself, so it is what
 you feed back into `auto diff -f` / `auto apply -f`. It needs the companion.
@@ -293,6 +311,17 @@ hactl script cat kino_start        # the script's remote YAML, verbatim (needs c
 hactl script run kino_start        # dry-run: verify the script exists + preview
 hactl script run kino_start --confirm  # execute via script.turn_on
 ```
+
+**Script identifiers:** every command that takes a script — `script
+show|cat|run|diff|apply|delete` — accepts any of its interchangeable names: the config key
+(the script's top-level key in scripts.yaml), `script.<key>`, the entity_id — also one
+renamed in the UI, which then is no longer `script.<key>` — its object id (the `id` column
+of `script ls`), or its name (the `name` column, or the config `alias:`). hactl maps an
+entity_id to the config key through the entity registry, where Home Assistant files a
+script under its config key (D-84, D-295). The config key is the canonical id: it is what a policy's `script:` rules name and
+what Home Assistant files the script's traces under, so `script show` finds the traces of a renamed
+script too. If the registry cannot be read, the key forms still work and a not-found says
+the registry was not read. Not found, ambiguous and another family's id: as for automations.
 
 `state` column: `off` = idle, `on` = currently running. `script cat` prints the
 `scripts.yaml` top-level-key form (`kino_start:` → definition), which is exactly
@@ -799,9 +828,23 @@ hactl tpl create -f sensor_tpl.yaml --confirm        # create via companion + re
 hactl tpl create -f binary_tpl.yaml --domain binary_sensor --confirm  # non-default domain
 hactl tpl create -f trigger_block.yaml --confirm     # trigger-based (full block, see below)
 hactl tpl cat my_template_uid                        # the entry's remote YAML, verbatim
+hactl tpl cat sensor.room_temp                       # the same, by the entity_id
 hactl tpl delete my_template_uid                     # dry-run
 hactl tpl delete my_template_uid --confirm           # delete via companion + reload
 ```
+
+**Template identifiers:** every command that takes a template entity — `tpl
+cat|delete` — accepts any of its interchangeable names: the `unique_id` as template.yaml
+holds it, the `unique_id` the entity registry holds (a block with a `unique_id` of its own
+prefixes its entities' there: `<block>-<entity>`), or the entity_id. hactl maps the
+entity_id through the entity registry (platform `template`); the `unique_id` in the file is
+the canonical id, and the preview of `tpl delete` prints it beside the entities it removes
+(D-296). A template made in the UI (Settings → Helpers) is a config entry, not an entry in
+template.yaml: `tpl` refuses it and names `hactl config show <entry_id>` and
+`hactl config delete <entry_id>`, which own it. An entity the registry holds under another
+integration is refused with that integration's name. An entity the registry files under a
+template unique_id that no template file holds is not found, and the error names that
+unique_id. Not found, ambiguous and another family's id: as for automations.
 
 Requires hactl-companion. Default domain is `sensor`. A full block may declare
 any template entity domain (sensor, binary_sensor, number, select, button,

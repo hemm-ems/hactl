@@ -1,0 +1,18 @@
+# scriptref — a script reference reaches resolveScriptRef, so every command
+# accepts every identifier form the family prints: the config key,
+# script.<key>, the entity_id (also one renamed in the UI), its object id and
+# the name (docs/decisions.md D-295, D-298).
+#
+# A VIOLATION surface, autoref's sibling: internal/surfaceaudit.ScriptRefSurface
+# lists the run-entrypoints whose script target never passes through the shared
+# resolver, directly or through one helper hop. Its two derivations are the
+# naming convention (a target parameter named script…) and the manual's
+# "**Script identifiers:**" sentence. Empty is the goal, and it is empty.
+# Guarded against silently matching nothing by
+# TestScriptRefExtractorFlagsAnUnresolvedTarget.
+#
+# It was not empty (#227): `script cat` and `script delete` sent the reference
+# to the companion as typed, and `script show` and `script run` built
+# script.<ref> — so script.<key> failed in one half and a renamed entity_id in
+# the other.
+#ceiling 0

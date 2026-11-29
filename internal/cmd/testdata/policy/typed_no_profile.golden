@@ -204,9 +204,11 @@ use --confirm to apply
 -- error
 <nil>
 -- http
+GET /api/states
 GET /v1/config/script?id=wakeup
 PUT /v1/config/script?dry_run=true&id=wakeup
 -- ws
+config/entity_registry/list ×1
 validate_config ×1
 == script apply --confirm
 -- stdout
@@ -225,11 +227,13 @@ state:   script.wakeup off
 -- error
 <nil>
 -- http
+GET /api/states
 GET /v1/config/script?id=wakeup
 PUT /v1/config/script?dry_run=false&id=wakeup
 POST /api/services/script/reload
 GET /api/states/script.wakeup
 -- ws
+config/entity_registry/list ×1
 validate_config ×1
 == script create
 -- stdout
@@ -253,20 +257,24 @@ POST /v1/config/script
 == script delete
 -- stdout
 dry-run: would delete script
-  id:    wakeup
-  bytes: 57
+  id:        wakeup
+  entity_id: script.wakeup
+  bytes:     57
 use --confirm to apply
 -- error
 <nil>
 -- http
+GET /api/states
 GET /v1/config/script?id=wakeup
 -- ws
+config/entity_registry/list ×1
 == script delete --confirm
 -- stdout
 deleted script "wakeup"
 -- error
 <nil>
 -- http
+GET /api/states
 GET /v1/config/script?id=wakeup
 DELETE /v1/config/script?id=wakeup
 -- ws

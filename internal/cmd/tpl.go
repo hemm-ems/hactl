@@ -112,14 +112,25 @@ func init() {
 
 // runTplCat prints a template sensor's remote YAML config verbatim. The
 // companion returns the definition as YAML text in resp.Content.
-func runTplCat(ctx context.Context, w io.Writer, uniqueID string) error {
+func runTplCat(ctx context.Context, w io.Writer, tplRef string) error {
 	markStructuredOutput()
+	cfg, err := config.Load(flagDir)
+	if err != nil {
+		return err
+	}
 	cc, err := connectCompanion(ctx)
 	if err != nil {
 		return err
 	}
-	resp, err := cc.GetTemplate(ctx, uniqueID)
+	target, err := resolveTemplateRef(ctx, cfg, cc, "cat", tplRef)
 	if err != nil {
+		return err
+	}
+	resp, err := cc.GetTemplate(ctx, target.UniqueID)
+	if err != nil {
+		if isNotFound(err) {
+			return target.notFound(err)
+		}
 		return fmt.Errorf("fetching template: %w", err)
 	}
 	_, _ = fmt.Fprint(w, resp.Content)
@@ -338,7 +349,7 @@ func templateShape(kind tplKind) string {
 	}
 }
 
-func runTplDelete(ctx context.Context, w io.Writer, uniqueID string) error {
+func runTplDelete(ctx context.Context, w io.Writer, tplRef string) error {
 	cfg, err := config.Load(flagDir)
 	if err != nil {
 		return err
@@ -351,14 +362,26 @@ func runTplDelete(ctx context.Context, w io.Writer, uniqueID string) error {
 
 	// Resolve before planning, so the dry run fails exactly where the
 	// confirmed run would rather than describing a delete that cannot happen.
+	target, err := resolveTemplateRef(ctx, cfg, cc, "delete", tplRef)
+	if err != nil {
+		return err
+	}
+	uniqueID := target.UniqueID
 	remote, err := cc.GetTemplate(ctx, uniqueID)
 	if err != nil {
-		return fmt.Errorf("template %q not found (there is no 'tpl ls'; read the definitions with: hactl config file template.yaml): %w", uniqueID, err)
+		if isNotFound(err) {
+			return target.notFound(err)
+		}
+		return fmt.Errorf("fetching template %q: %w", uniqueID, err)
 	}
 
-	// Resolve while the entities are still real; afterwards a registry entry is
-	// indistinguishable from an older ghost.
-	orphans := templateEntityIDs(ctx, cfg, uniqueID)
+	// Resolved while the entities are still real; afterwards a registry entry
+	// is indistinguishable from an older ghost. The resolver joined the
+	// registry by every form a registry unique_id stands for — the exact match
+	// this used to make missed an entity of a block with a unique_id of its
+	// own, whose registry unique_id is "<block>-<entity>" (D-107), and left
+	// its row behind.
+	orphans := target.EntityIDs
 
 	// The plan: delete on the template + the registry cleanup that follows it.
 	note, err := checkWritePlan(w, !flagTplConfirm, deletePlan("delete template", policy.KindTemplate, uniqueID, orphans...))

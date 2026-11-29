@@ -1,0 +1,10 @@
+idf_script_key:
+  alias: "IDF Script Alias"
+  mode: single
+  sequence:
+    - delay: "00:00:00"
+idf_script_kez:
+  alias: "IDF Script Neighbour"
+  mode: single
+  sequence:
+    - delay: "00:00:00"
