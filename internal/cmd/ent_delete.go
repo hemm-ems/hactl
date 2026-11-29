@@ -60,8 +60,9 @@ const entDeleteUndo = "none through hactl. HA keeps a tombstone: if an integrati
 	"unique_id again, the entity comes back with its entity_id, area, labels and name (a tombstone " +
 	"without a config entry is purged after 30 days); the recorder history stays"
 
-// entDeleteNotSearched names what the reference search cannot see (D-248).
-const entDeleteNotSearched = "config-entry options, UI helpers' own config, sources outside /config (ESPHome)"
+// refSearchNotSearched names what the reference search cannot see (D-248),
+// for every command that runs it (`ent delete`, `device delete` — D-255).
+const refSearchNotSearched = "config-entry options, UI helpers' own config, sources outside /config (ESPHome)"
 
 var entDeleteCmd = &cobra.Command{
 	Use:   "delete [entity_id...]",
@@ -117,12 +118,32 @@ func openEntDelete(ctx context.Context) (*entDeleteSession, error) {
 		return nil, fmt.Errorf("connecting to HA: %w", connErr)
 	}
 	s := &entDeleteSession{cfg: cfg, ws: ws, rest: haapi.New(cfg.URL, cfg.Token)}
-	if companionURL, discErr := companion.Discover(ctx, cfg, ws); discErr != nil {
-		s.ccErr = fmt.Errorf("companion discovery: %w", discErr)
-	} else {
-		s.cc = companion.New(companionURL, cfg.CompanionToken).WithIngressAuth(ws)
-	}
+	s.cc, s.ccErr = discoverOptionalCompanion(ctx, cfg, ws)
 	return s, nil
+}
+
+// discoverOptionalCompanion finds the companion for a command that can run
+// without it: the error is returned for the caller to state (a reference
+// search turns it into a partial search, D-248), never ended on.
+func discoverOptionalCompanion(ctx context.Context, cfg *config.Config, ws *haapi.WSClient) (*companion.Client, error) {
+	companionURL, err := companion.Discover(ctx, cfg, ws)
+	if err != nil {
+		return nil, fmt.Errorf("companion discovery: %w", err)
+	}
+	return companion.New(companionURL, cfg.CompanionToken).WithIngressAuth(ws), nil
+}
+
+// entityRefSources is what a reference search reads: the dashboards over HA's
+// websocket, and the config files through the companion — nil when it could
+// not be found, with the reason in ccErr.
+type entityRefSources struct {
+	ws    *haapi.WSClient
+	cc    *companion.Client
+	ccErr error
+}
+
+func (s *entDeleteSession) refSources() entityRefSources {
+	return entityRefSources{ws: s.ws, cc: s.cc, ccErr: s.ccErr}
 }
 
 func (s *entDeleteSession) close() { _ = s.ws.Close() }
@@ -355,19 +376,20 @@ func entDeleteRefuseNamed(rows []entDeleteRow, hint string) error {
 	return errors.New(msg)
 }
 
-// entDeleteRefs is what the reference search found per entity, and what it
+// entityRefs is what the reference search found per entity, and what it
 // could not read.
-type entDeleteRefs struct {
+type entityRefs struct {
 	hits  map[string][]string // entity_id → "<location>: <path>"
 	scope sweepScope
 }
 
-// entDeleteReferences searches the config files and every dashboard for the
-// given entity ids at once (D-248): one word-bounded alternation per chunk of
-// ids through the companion, and one walk of every dashboard. It returns the
-// scope to its caller, which refuses on it.
-func entDeleteReferences(ctx context.Context, s *entDeleteSession, ids []string) entDeleteRefs {
-	out := entDeleteRefs{hits: map[string][]string{}}
+// searchEntityReferences searches the config files and every dashboard for
+// the given entity ids at once (D-248): one word-bounded alternation per chunk
+// of ids through the companion, and one walk of every dashboard. It returns
+// the scope to its caller, which refuses on it. `ent delete` and `device
+// delete` (D-255) both search through it.
+func searchEntityReferences(ctx context.Context, s entityRefSources, ids []string) entityRefs {
+	out := entityRefs{hits: map[string][]string{}}
 	if len(ids) == 0 {
 		return out
 	}
@@ -485,7 +507,7 @@ func runEntDelete(ctx context.Context, w io.Writer, args []string) error {
 	if err != nil {
 		return err
 	}
-	refs, err := entDeleteApplyReferences(ctx, s, rows, bulk)
+	refs, err := entDeleteApplyReferences(ctx, s.refSources(), rows, bulk)
 	if err != nil {
 		return err
 	}
@@ -529,8 +551,8 @@ func entDeleteDeleting(rows []entDeleteRow) []string {
 // entDeleteApplyReferences searches for the ghosts that would go (D-248),
 // refuses a partial search unless --allow-partial, and keeps every referenced
 // ghost unless --force-refs — which, for named entities, refuses the run.
-func entDeleteApplyReferences(ctx context.Context, s *entDeleteSession, rows []entDeleteRow, bulk bool) (entDeleteRefs, error) {
-	refs := entDeleteReferences(ctx, s, entDeleteDeleting(rows))
+func entDeleteApplyReferences(ctx context.Context, s entityRefSources, rows []entDeleteRow, bulk bool) (entityRefs, error) {
+	refs := searchEntityReferences(ctx, s, entDeleteDeleting(rows))
 	if refs.scope.partial() && !flagEntDeleteAllowPartial {
 		return refs, fmt.Errorf("%s could not be read, so this run cannot say that nothing references what it "+
 			"deletes; nothing was deleted. Re-run with --allow-partial to delete over what could be read: %s",
@@ -552,7 +574,7 @@ func entDeleteApplyReferences(ctx context.Context, s *entDeleteSession, rows []e
 	return refs, nil
 }
 
-func entDeletePreview(w io.Writer, rows []entDeleteRow, refs entDeleteRefs, note *planPolicyNote) error {
+func entDeletePreview(w io.Writer, rows []entDeleteRow, refs entityRefs, note *planPolicyNote) error {
 	p := dryRun("delete entity")
 	deleting := 0
 	for _, r := range rows {
@@ -565,8 +587,9 @@ func entDeletePreview(w io.Writer, rows []entDeleteRow, refs entDeleteRefs, note
 	}
 	return p.with("deleting", deleting).
 		with("keeping", len(rows)-deleting).
-		with("references", entDeleteRefSummary(refs, deleting)).
-		with("not_searched", entDeleteNotSearched).
+		with("references", entityRefSummary(refs, deleting, "nothing would be deleted",
+			"the entities listed as delete leave them dangling")).
+		with("not_searched", refSearchNotSearched).
 		with("undo", entDeleteUndo).
 		withPolicy(note).
 		withHint("use --confirm to remove the registry entries listed as delete").
@@ -638,8 +661,10 @@ func entDeleteFirst(where []string, n int) string {
 	return strings.Join(where[:n], "; ") + fmt.Sprintf("; and %d more", len(where)-n)
 }
 
-// entDeleteRefSummary states what the search found and over what, in one line.
-func entDeleteRefSummary(refs entDeleteRefs, deleting int) string {
+// entityRefSummary states what the search found and over what, in one line.
+// searched is how many entities were searched; idle says why there were none,
+// and forced what --force-refs leaves behind.
+func entityRefSummary(refs entityRefs, searched int, idle, forced string) string {
 	found := 0
 	for _, w := range refs.hits {
 		found += len(w)
@@ -650,13 +675,13 @@ func entDeleteRefSummary(refs entDeleteRefs, deleting int) string {
 	} else {
 		scope = "only " + scope + " (config files unread: " + refs.scope.configReason().Error() + ")"
 	}
-	if deleting == 0 {
-		return "none searched — nothing would be deleted"
+	if searched == 0 {
+		return "none searched — " + idle
 	}
 	if found == 0 {
 		return "none found in " + scope
 	}
-	return fmt.Sprintf("%d found in %s (--force-refs: the entities listed as delete leave them dangling)", found, scope)
+	return fmt.Sprintf("%d found in %s (--force-refs: %s)", found, scope, forced)
 }
 
 // entDeleteLeftBehind reads the registry and the states back until every

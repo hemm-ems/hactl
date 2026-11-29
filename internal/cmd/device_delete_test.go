@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 )
 
 // deviceDeleteRig is a small instance shaped like what TestOracleDeviceRemove
@@ -29,16 +34,29 @@ import (
 //	zbulb    zha entry (supports false)
 //	orphan   no config entry at all
 //	ghostent an entry id HA's list does not hold
+//
+// The companion is the same server (pointAtCompanion) unless a test starts
+// the rig without it; its term search answers grepBody, and the one
+// dashboard answers dashboard.
 type deviceDeleteRig struct {
 	*cmdTestServer
 
-	mu       sync.Mutex
-	removed  bool
-	veto     string            // non-empty: the remove answers this error
-	states   map[string]string // entity_id -> state; "" = no state
-	changed  map[string]string // entity_id -> last_changed
-	history  string            // the recorder's answer for every query
-	restHits map[string]int    // path prefix -> requests
+	mu        sync.Mutex
+	removed   bool
+	veto      string            // non-empty: the remove answers this error
+	states    map[string]string // entity_id -> state; "" = no state
+	changed   map[string]string // entity_id -> last_changed
+	history   string            // the recorder's answer for every query
+	restHits  map[string]int    // path prefix -> requests
+	grepBody  func(term string) string
+	grepTerms []string
+	dashboard any
+}
+
+func (r *deviceDeleteRig) terms() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.grepTerms...)
 }
 
 func (r *deviceDeleteRig) hits(path string) int {
@@ -82,6 +100,11 @@ func ddEntity(id, device, entry string, disabled bool) map[string]any {
 
 func startDeviceDeleteRig(t *testing.T) *deviceDeleteRig {
 	t.Helper()
+	return newDeviceDeleteRig(t, true)
+}
+
+func newDeviceDeleteRig(t *testing.T, withCompanion bool) *deviceDeleteRig {
+	t.Helper()
 	old := time.Now().Add(-40 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
 	r := &deviceDeleteRig{
 		// Idle by default: every judged entity has been unavailable for 40 days.
@@ -89,6 +112,12 @@ func startDeviceDeleteRig(t *testing.T) *deviceDeleteRig {
 		changed:  map[string]string{"switch.strip_main": old, "switch.outlet_1": old, "sensor.strip_tpl": old},
 		history:  `[]`,
 		restHits: map[string]int{},
+		// Referenced nowhere by default: no hit, and a dashboard naming none
+		// of the rig's entities.
+		grepBody: func(term string) string {
+			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[]}`, term)
+		},
+		dashboard: dashboardConfigWith("light.elsewhere"),
 	}
 	gone := func(id string) bool {
 		r.mu.Lock()
@@ -146,9 +175,15 @@ func startDeviceDeleteRig(t *testing.T) *deviceDeleteRig {
 			r.removed = true
 			return nil
 		}),
-		"trace/list":      []any{},
-		"system_log/list": []any{},
-		"search/related":  map[string]any{},
+		"trace/list":               []any{},
+		"system_log/list":          []any{},
+		"search/related":           map[string]any{},
+		"lovelace/dashboards/list": []any{},
+		"lovelace/config": wsAnswer(func(map[string]any) any {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.dashboard
+		}),
 	}
 	hit := func(p string) {
 		r.mu.Lock()
@@ -195,17 +230,37 @@ func startDeviceDeleteRig(t *testing.T) *deviceDeleteRig {
 			_, _ = fmt.Fprint(w, body)
 		},
 		"/api/error_log": func(w http.ResponseWriter, _ *http.Request) {},
+		"/v1/ref/grep": func(w http.ResponseWriter, req *http.Request) {
+			term := req.URL.Query().Get("term")
+			r.mu.Lock()
+			r.grepTerms = append(r.grepTerms, term)
+			body := r.grepBody(term)
+			r.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, body)
+		},
 	}
 	r.cmdTestServer = startCmdServer(t, ws, httpH)
+	if withCompanion {
+		pointAtCompanion(t, r.cmdTestServer)
+	}
 	return r
 }
 
 // withDeviceDeleteFlags sets the command's flags for one direct run and
 // restores them afterwards.
+//
+// --force-refs and --allow-partial start unset; a test that wants one sets
+// it after this call, and the cleanup restores both.
 func withDeviceDeleteFlags(t *testing.T, confirm bool, idle string, ignoreIdle, asJSON bool) {
 	t.Helper()
 	oc, oi, og, oj := flagDeviceConfirm, flagDeviceDeleteIdle, flagDeviceDeleteIgnoreIdle, flagJSON
-	t.Cleanup(func() { flagDeviceConfirm, flagDeviceDeleteIdle, flagDeviceDeleteIgnoreIdle, flagJSON = oc, oi, og, oj })
+	of, op := flagDeviceDeleteForceRefs, flagDeviceDeleteAllowPartial
+	t.Cleanup(func() {
+		flagDeviceConfirm, flagDeviceDeleteIdle, flagDeviceDeleteIgnoreIdle, flagJSON = oc, oi, og, oj
+		flagDeviceDeleteForceRefs, flagDeviceDeleteAllowPartial = of, op
+	})
+	flagDeviceDeleteForceRefs, flagDeviceDeleteAllowPartial = false, false
 	if idle == "" {
 		idle = deviceDeleteIdleDefault
 	}
@@ -469,4 +524,268 @@ func TestDeviceDeleteRefusedByItsPlan(t *testing.T) {
 func ddJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// ddGrepHit is a companion term-search answer with one hit on entityID in
+// automations.yaml, for every term that names it.
+func ddGrepHit(entityID string) func(string) string {
+	return func(term string) string {
+		if !strings.Contains(term, regexp.QuoteMeta(entityID)) {
+			return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[]}`, term)
+		}
+		return fmt.Sprintf(`{"term":%q,"regex":true,"total":1,"truncated":false,"sources":[],"hits":[
+			{"location":"automations.yaml","path":"[0].actions[0].target.entity_id","key":"entity_id","kind":"value","matched_value":%q}]}`,
+			term, entityID)
+	}
+}
+
+// TestDeviceDeleteReferenceBlocksUnlessForced — D-255: a config-file hit on
+// one entity the remove takes and a dashboard hit on another (a disabled one,
+// which goes too) each name where, refuse the preview and the confirmed run
+// before the remove, and --force-refs proceeds over them.
+func TestDeviceDeleteReferenceBlocksUnlessForced(t *testing.T) {
+	rig := startDeviceDeleteRig(t)
+	withFlagDir(t, rig.dir)
+	rig.mu.Lock()
+	rig.grepBody = ddGrepHit("switch.outlet_1")
+	rig.dashboard = dashboardConfigWith("switch.outlet_off")
+	rig.mu.Unlock()
+
+	for _, confirm := range []bool{false, true} {
+		withDeviceDeleteFlags(t, confirm, "", true, false)
+		var buf bytes.Buffer
+		err := runDeviceDelete(context.Background(), &buf, "strip", false)
+		for _, want := range []string{
+			`device "Power strip" (strip) is not removed: entities it takes are still referenced`,
+			"switch.outlet_1 in 1 place(s) (automations.yaml: [0].actions[0].target.entity_id)",
+			"switch.outlet_off in 1 place(s) (dashboard (default): views[0].cards[0].entity)",
+			"--force-refs",
+		} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("confirm=%v: err = %v, want it to contain %q", confirm, err, want)
+			}
+		}
+		if buf.Len() > 0 {
+			t.Errorf("confirm=%v: the refusal printed a plan first: %q", confirm, buf.String())
+		}
+	}
+	if n, _ := rig.removeSent(); n != 0 {
+		t.Fatalf("a referenced device was removed (%d)", n)
+	}
+
+	withDeviceDeleteFlags(t, false, "", true, true)
+	flagDeviceDeleteForceRefs = true
+	var buf bytes.Buffer
+	if err := runDeviceDelete(context.Background(), &buf, "strip", false); err != nil {
+		t.Fatalf("--force-refs preview: %v", err)
+	}
+	d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
+	if want := "2 found in the config files and 1 of 1 dashboard(s) (--force-refs: the entities listed as removed " +
+		"leave them dangling)"; d["references"] != want {
+		t.Errorf("preview references = %v, want %q", d["references"], want)
+	}
+	if d["not_searched"] != refSearchNotSearched {
+		t.Errorf("preview not_searched = %v", d["not_searched"])
+	}
+
+	withDeviceDeleteFlags(t, true, "", true, true)
+	flagDeviceDeleteForceRefs = true
+	buf.Reset()
+	if err := runDeviceDelete(context.Background(), &buf, "strip", false); err != nil {
+		t.Fatalf("--force-refs --confirm: %v", err)
+	}
+	if n, params := rig.removeSent(); n != 1 || params["device_id"] != "strip" {
+		t.Fatalf("--force-refs: remove sent %d times with %v, want once for strip", n, params)
+	}
+}
+
+// TestDeviceDeleteDoesNotSearchTheDetachedEntities — D-255: the search covers
+// what HA removes, the device's own and its children's entities, and never
+// the entity of another integration HA only detaches: it stays registered, so
+// a reference to it still resolves. One search names all three removed
+// entities at once.
+func TestDeviceDeleteDoesNotSearchTheDetachedEntities(t *testing.T) {
+	rig := startDeviceDeleteRig(t)
+	withFlagDir(t, rig.dir)
+	rig.mu.Lock()
+	rig.grepBody = ddGrepHit("sensor.strip_tpl")
+	rig.dashboard = dashboardConfigWith("sensor.strip_tpl")
+	rig.mu.Unlock()
+
+	withDeviceDeleteFlags(t, false, "", true, true)
+	var buf bytes.Buffer
+	if err := runDeviceDelete(context.Background(), &buf, "strip", false); err != nil {
+		t.Fatalf("a reference to the detached entity refused the remove: %v", err)
+	}
+	d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
+	if want := "none found in the config files and 1 of 1 dashboard(s)"; d["references"] != want {
+		t.Errorf("preview references = %v, want %q", d["references"], want)
+	}
+	if got, want := rig.terms(), []string{`\b(?:switch\.strip_main|switch\.outlet_1|switch\.outlet_off)\b`}; !slices.Equal(got, want) {
+		t.Errorf("companion terms = %q, want %q", got, want)
+	}
+}
+
+// TestDeviceDeleteRefusesAPartialSearch — D-255, the partialscope rule of
+// `ent delete`: no companion, a file the companion skipped and a dashboard
+// that could not be read each refuse the preview and the confirmed run, and
+// --allow-partial proceeds over what was read and says so. A device that
+// takes no entity has nothing to search, so nothing is partial.
+func TestDeviceDeleteRefusesAPartialSearch(t *testing.T) {
+	t.Run("no companion", deviceDeletePartialWithoutCompanion)
+	t.Run("no entity to search", func(t *testing.T) {
+		rig := newDeviceDeleteRig(t, false)
+		withFlagDir(t, rig.dir)
+		withDeviceDeleteFlags(t, false, "", true, true)
+		var buf bytes.Buffer
+		if err := runDeviceDelete(context.Background(), &buf, "hubsw", false); err != nil {
+			t.Fatalf("a device that takes no entity: %v", err)
+		}
+		d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
+		if d["references"] != "none searched — the remove takes no entity" {
+			t.Errorf("preview references = %v", d["references"])
+		}
+	})
+	for name, set := range map[string]func(r *deviceDeleteRig){
+		"skipped file": func(r *deviceDeleteRig) {
+			r.grepBody = func(string) string {
+				return `{"term":"x","hits":[],"total":0,"truncated":false,"sources":[],"skipped":[{"location":"packages/heat.yaml","reason":"unreadable"}]}`
+			}
+		},
+		"truncated": func(r *deviceDeleteRig) {
+			r.grepBody = func(string) string { return `{"term":"x","hits":[],"total":900,"truncated":true,"sources":[]}` }
+		},
+		"dashboard unreadable": func(r *deviceDeleteRig) {
+			r.dashboard = wsErrorResponse{Code: "unknown_error", Message: "boom"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rig := startDeviceDeleteRig(t)
+			withFlagDir(t, rig.dir)
+			rig.mu.Lock()
+			set(rig)
+			rig.mu.Unlock()
+			withDeviceDeleteFlags(t, true, "", true, false)
+			err := runDeviceDelete(context.Background(), &bytes.Buffer{}, "strip", false)
+			if err == nil || !strings.Contains(err.Error(), "--allow-partial") || !strings.Contains(err.Error(), "nothing was removed") {
+				t.Errorf("err = %v", err)
+			}
+			if n, _ := rig.removeSent(); n != 0 {
+				t.Errorf("a partial search removed the device (%d)", n)
+			}
+		})
+	}
+}
+
+// TestDeviceDeleteRefusalOrder — D-255's order: an integration that cannot
+// remove the device is refused before anything is searched, and a reference
+// is refused before the idle guard reads the states or the recorder.
+func TestDeviceDeleteRefusalOrder(t *testing.T) {
+	rig := startDeviceDeleteRig(t)
+	withFlagDir(t, rig.dir)
+	rig.mu.Lock()
+	rig.grepBody = ddGrepHit("switch.strip_main")
+	rig.dashboard = dashboardConfigWith("light.demo_lamp")
+	rig.states["switch.strip_main"] = "on"
+	rig.mu.Unlock()
+	withDeviceDeleteFlags(t, true, "", false, false)
+
+	err := runDeviceDelete(context.Background(), &bytes.Buffer{}, "lamp", false)
+	if err == nil || !strings.Contains(err.Error(), "has no device removal") || strings.Contains(err.Error(), "referenced") {
+		t.Errorf("lamp: err = %v, want the integration's refusal and no reference", err)
+	}
+	if terms := rig.terms(); len(terms) != 0 {
+		t.Errorf("a device its integration cannot remove was searched: %q", terms)
+	}
+
+	err = runDeviceDelete(context.Background(), &bytes.Buffer{}, "strip", false)
+	if err == nil || !strings.Contains(err.Error(), "switch.strip_main in 1 place(s)") || strings.Contains(err.Error(), "in use") {
+		t.Errorf("strip: err = %v, want the reference refusal, not the idle guard's", err)
+	}
+	if rig.hits("/api/states") != 0 || rig.hits("/api/history/period/") != 0 {
+		t.Errorf("a referenced device was judged for idleness: states %d, recorder %d", rig.hits("/api/states"), rig.hits("/api/history/period/"))
+	}
+}
+
+// TestForceRefsIsHonouredByEveryCommandThatOffersIt — flagcontract row: the
+// commands that offer --force-refs are the two deletes that search for
+// references, and on each a reference refuses without it and proceeds with
+// it (H-25: one flag, one meaning).
+func TestForceRefsIsHonouredByEveryCommandThatOffersIt(t *testing.T) {
+	var offering []string
+	walkCommandTree(rootCmd, func(c *cobra.Command) {
+		if c.Flags().Lookup("force-refs") != nil {
+			offering = append(offering, c.CommandPath())
+		}
+	})
+	sort.Strings(offering)
+	if want := []string{"hactl device delete", "hactl ent delete"}; !slices.Equal(offering, want) {
+		t.Fatalf("--force-refs is offered by %v, want %v — a new command offering it proves its meaning here", offering, want)
+	}
+
+	t.Run("ent delete", func(t *testing.T) {
+		r := newEntDeleteRig(t, true).ghost("sensor.cfg_ref", "template", "")
+		r.grepBody = ddGrepHit("sensor.cfg_ref")
+		if out, err := r.run("sensor.cfg_ref", "--confirm"); err == nil || !strings.Contains(err.Error(), "--force-refs") {
+			t.Errorf("without --force-refs: %v\n%s", err, out)
+		}
+		if out, err := r.run("sensor.cfg_ref", "--force-refs", "--confirm"); err != nil {
+			t.Errorf("with --force-refs: %v\n%s", err, out)
+		}
+	})
+	t.Run("device delete", func(t *testing.T) {
+		rig := startDeviceDeleteRig(t)
+		rig.mu.Lock()
+		rig.grepBody = ddGrepHit("switch.outlet_1")
+		rig.mu.Unlock()
+		if out, err := runPolicyCLI(t, rig.dir, "device", "delete", "strip", "--ignore-idle", "--confirm"); err == nil ||
+			!strings.Contains(err.Error(), "--force-refs") {
+			t.Errorf("without --force-refs: %v\n%s", err, out)
+		}
+		if out, err := runPolicyCLI(t, rig.dir, "device", "delete", "strip", "--ignore-idle", "--force-refs", "--confirm"); err != nil {
+			t.Errorf("with --force-refs: %v\n%s", err, out)
+		}
+	})
+}
+
+// deviceDeletePartialWithoutCompanion is TestDeviceDeleteRefusesAPartialSearch
+// without a companion: the preview and the confirmed run refuse, and
+// --allow-partial proceeds over the dashboards and says the files were unread.
+func deviceDeletePartialWithoutCompanion(t *testing.T) {
+	rig := newDeviceDeleteRig(t, false)
+	withFlagDir(t, rig.dir)
+	for _, confirm := range []bool{false, true} {
+		withDeviceDeleteFlags(t, confirm, "", true, false)
+		var buf bytes.Buffer
+		err := runDeviceDelete(context.Background(), &buf, "strip", false)
+		if err == nil || !strings.Contains(err.Error(), "config files could not be read") ||
+			!strings.Contains(err.Error(), "--allow-partial") || !strings.Contains(err.Error(), "nothing was removed") {
+			t.Errorf("confirm=%v: err = %v", confirm, err)
+		}
+		if buf.Len() > 0 {
+			t.Errorf("confirm=%v: the refusal printed a plan first: %q", confirm, buf.String())
+		}
+	}
+	if n, _ := rig.removeSent(); n != 0 {
+		t.Fatalf("a partial search removed the device (%d)", n)
+	}
+
+	withDeviceDeleteFlags(t, false, "", true, true)
+	flagDeviceDeleteAllowPartial = true
+	var buf bytes.Buffer
+	if err := runDeviceDelete(context.Background(), &buf, "strip", false); err != nil {
+		t.Fatalf("--allow-partial preview: %v", err)
+	}
+	d, _ := decodeObject(t, buf.String())["details"].(map[string]any)
+	if ref, _ := d["references"].(string); !strings.HasPrefix(ref, "none found in only 1 of 1 dashboard(s) (config files unread: companion discovery") {
+		t.Errorf("--allow-partial preview references = %q", ref)
+	}
+	withDeviceDeleteFlags(t, true, "", true, true)
+	flagDeviceDeleteAllowPartial = true
+	if err := runDeviceDelete(context.Background(), &bytes.Buffer{}, "strip", false); err != nil {
+		t.Fatalf("--allow-partial --confirm: %v", err)
+	}
+	if n, _ := rig.removeSent(); n != 1 {
+		t.Errorf("--allow-partial --confirm sent the remove %d times", n)
+	}
 }
