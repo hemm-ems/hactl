@@ -1033,8 +1033,8 @@ hactl config block automations.yaml climate_schedule  # one keyed block from a f
 hactl config block template.yaml '[3]'            # the fourth block of a list-rooted file, by position
 ```
 
-`files`/`file`/`block` read the config directory **through the companion** and
-are the only `config` subcommands that need it. `file` without `--raw` returns
+`files`/`file`/`block` read the config directory **through the companion**;
+with `rm` (below) they are the only `config` subcommands that need it. `file` without `--raw` returns
 the merged document (an `automation: !include automations.yaml` line comes back
 as the inlined list); `--raw` returns the file's own bytes. `block` matches
 `id:` or `alias:` on the direct items of a top-level list (automations.yaml),
@@ -1056,6 +1056,111 @@ accepted but does not change the output. A missing file or block is an error
 with a non-zero exit, not an empty result. `file` without `--raw` re-renders the
 document, and HA's own tags survive that rendering as tags (`!input`, `!secret`,
 `!env_var` are printed, never resolved and never quoted into strings).
+
+```bash
+hactl config rm appdaemon                         # dry-run: what would move to the trash — kind, files, bytes, the first 20 paths
+hactl config rm packages/old_sensor.yaml --confirm  # move it into the trash
+```
+
+`config rm <path>` removes a file, a symlink or a whole directory from the
+config directory, **through the companion**, and never deletes anything. The
+path is moved with one rename to `.hactl_backups/trash/<trash_id>/<path>`,
+where `trash_id` is the UTC time of the move, `20261129T143005Z` (`-2`, `-3` …
+within the same second). A manifest beside it,
+`.hactl_backups/trash/<trash_id>.manifest.json`, lists every file moved, with
+its size and sha256. Home Assistant skips dot-names, so nothing in the trash is
+ever loaded, and `config files` does not list it. Nothing expires from the
+trash (D-265). A symlink is moved as the link and never followed. A trailing
+`/` is dropped (`config rm appdaemon/` is `config rm appdaemon`).
+
+**Restoring:** `config trash restore` does not exist yet. Until then a restore
+is a manual move: in the File editor add-on (or a shell), move
+`.hactl_backups/trash/<trash_id>/<path>` back to `<path>`. The result of the
+`--confirm` run prints exactly that line. A restored file Home Assistant loads
+takes effect after a restart or the domain's reload.
+
+**Refused**, with nothing moved. The companion decides; hactl prints its
+reason verbatim and exits 1 (D-266):
+
+- `secrets.yaml` anywhere, and `.storage/` (the companion's path guard, 403);
+- Home Assistant's own files at the config root: `configuration.yaml`,
+  `automations.yaml`, `scripts.yaml`, `scenes.yaml`, `.HA_VERSION`,
+  `home-assistant_v2.db*`, `home-assistant.log*`;
+- these root directories and everything in them:
+  - `deps/`;
+  - `custom_components/`;
+  - `www/`, since a dashboard's `/local/` URL would dangle silently;
+  - `blueprints/`, since an automation's `use_blueprint` would dangle silently;
+  - `hactl/`;
+- anything inside a `.hactl_backups` directory (the backups and the trash);
+- **a file loaded through a plain `!include`.** Removing it would make the
+  config fail to load, so remove the `!include` first. A directory holding
+  such a file is refused too;
+- a directory that holds any refused path;
+- a directory over **5,000 files or 500 MB**, the removal cap;
+- a path on another filesystem than the trash (the move would have to copy and
+  delete), a special file, and a directory that cannot be read;
+- a path outside the config directory, `..`, or the config directory itself
+  (400), and a path that does not exist (404).
+
+**Validation.** `loaded: true` in the dry run means the path is a member of an
+`!include_dir_*` tree, or holds one, so Home Assistant loads it. For those
+paths only, the confirmed run asks Home Assistant's `check_config` before and
+after the move and compares the error and warning lines:
+
+- **A new line moves the path back.** The run fails with Home Assistant's
+  lines: `Config validation failed: removing <path> adds: …. Moved back;
+  nothing is in the trash.`
+- **A problem that was already there does not block.** A cleanup that repairs
+  a broken config stays possible.
+- **When the check cannot run,** nothing is moved, or the path is moved back,
+  and the run exits 1.
+
+A path Home Assistant does not load is moved without `check_config`, so a
+config that is broken elsewhere never blocks an unrelated cleanup.
+`validated: false` says so. The removal reaches Home Assistant after a restart
+or the domain's reload; hactl does neither.
+
+The dry run (exit 0) is the companion's own plan, so the `--confirm` run moves
+exactly the paths the dry run listed:
+
+```
+dry-run: would move a config path to the trash
+  path:       appdaemon
+  kind:       dir
+  files:      57
+  bytes:      1234567
+  paths:      the first 20 of 57
+    appdaemon/apps/apps.yaml
+    appdaemon/apps/heating.py
+    …
+  more:       and 37 more
+  loaded:     false
+  validation: none — Home Assistant does not load appdaemon, so it is moved without check_config
+  to:         .hactl_backups/trash/<trash_id>/appdaemon
+use --confirm to move it to the trash
+```
+
+A file has no `paths` lines. The `--confirm` run prints where the path went,
+reads the trash back through the companion (`in the trash: 57 files, 1234567
+bytes`, or a warning when that read disagrees), and gives the restore line:
+
+```
+moved appdaemon (dir, 57 files, 1234567 bytes) to .hactl_backups/trash/20261129T143005Z/appdaemon
+validated: no — Home Assistant does not load it
+in the trash: 57 files, 1234567 bytes
+restore: move .hactl_backups/trash/20261129T143005Z/appdaemon back to appdaemon (File editor or a shell; there is no config trash restore yet)
+```
+
+`--json` gives the plan as `details` (`path`, `kind`, `files`, `bytes`, `paths`,
+`more`, `loaded`, `validation`, `to`) and the result with `moved` (every path),
+`validated`, `trash_id`, `trash`, `manifest`, `in_trash` and `restore`. A
+confirmed run is sent once and never retried (D-269). If it fails with a 5xx or
+a lost answer, the path may already be in the trash, and the error says to
+look in `.hactl_backups/trash/` before running it again. Under a policy profile
+the plan is `delete file:<path>` plus `delete file:<p>` for every path the
+move takes (D-267). The built-in deny on `file:hactl/**` refuses every write
+there under every profile (D-268).
 
 `entries --json` carries values, not the table's renderings: `disabled_by` is
 `""` when the entry is enabled (the same shape `config show --json` gives) and
@@ -1093,7 +1198,7 @@ When starting a *new* integration (not reconfiguring an existing entry), use `fl
 
 To **read back** how an entry is currently configured (e.g. to confirm a value you just set via an options flow), use `config show <entry_id>` — do not infer configuration from behavior. It prints the setup summary (domain, state, source, options/reconfigure support, disabled/failure reason) plus the current configuration, sourced from the integration's diagnostics dump (secrets redacted by the integration). When the integration ships no diagnostics platform, pass `--probe-options-flow` to read current values from a transient options flow (started and immediately aborted); without the flag no options flow is started and the note tells you to add it. Under a policy that denies `edit config_entry:<entry_id>/options` the probe is skipped, nothing is started, and the note says so, naming the rule — `config show` itself still answers (D-79). The `config_source` field (`diagnostics` | `options_flow` | `unavailable`) tells you which. Read-only; needs an admin token.
 
-Every `config` command except `files`/`file`/`block` uses HA's REST API directly — no companion needed. Add `--json` for structured output suitable for LLM consumption.
+Every `config` command except `files`/`file`/`block`/`rm` uses HA's REST API directly — no companion needed. Add `--json` for structured output suitable for LLM consumption.
 
 ### Dashboards (Lovelace)
 
@@ -1751,7 +1856,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `dashboard:<url_path>`, `dashboard:<url_path>/views/<path>` | create, edit, delete |
 | `config_entry:<id>` | create, edit, delete |
 | `config_entry:<id>/options` | edit |
-| `file:<path>` | edit |
+| `file:<path>` | edit, delete |
 | `service:<domain>.<service>` | control |
 | `system:wireguard` | control, edit |
 | `system:cache` | edit, delete |
@@ -1849,6 +1954,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `ent delete <x>…` | `delete entity:{x}` for each ghost the run deletes (a refused one is not checked) |
 | `stats clear <id>…`, `stats clear --orphaned` | `delete entity:{id}/stats` for each statistic the run clears — named ids before anything else is decided, `--orphaned` for the ones its verdicts clear; an external statistic (`domain:name`) has no address and is refused under every profile (`fail-closed: no address`, D-257) |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
+| `config rm <path>` | `delete file:<path>` + `delete file:<p>` for every path the move takes — the companion's dry run lists them, a directory's every file and symlink (D-267); the `--confirm` run sends the dry run first and the move only for the same path. A path or a moved path the grammar cannot address (a `.`, `..` or `block` segment) is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
 | `config flow-start`, `config flow-step`, `config flow-inspect` | `create` on every config entry id (and `edit` too for `flow-step` and `flow-inspect`: the flow may be reconfiguring an existing entry). `flow-inspect` is checked like a step because asking Home Assistant for a flow runs its current step — it can finish the flow |
@@ -1898,7 +2004,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 
 These checks run for `auto create`, `auto apply`, `auto rollback` (the backup it restores), `script create`, `script apply` and `tpl create`, in the plan and again on the companion write that carries the candidate. They run only while the profile denies anything (D-218): a profile with no deny rule and no `default: deny` checks no candidate, so nothing above refuses it — a templated target, an unparsable template and a blueprint hactl cannot expand are written as they are — and starts (D-207) are decided the same way. A denial names the resolved entity, never a registry uuid. A profile may switch this off with `indirect: unchecked` (D-135); `policy show` then says so on its own line (`indirect: unchecked (line N) — what written automations, scripts and templates would do is not checked`, `"indirect": "unchecked"` in `--json`), and the guardrail no longer covers what written automations do.
 
-**Not covered** (guardrail, D-51). What Home Assistant does on its own after an allowed write, beyond what hactl can enumerate from its registries, is not checked: the companion reloads a domain after writing it, and an automation firing on its own trigger does whatever it does. What the agent starts is checked (a script run, `automation.trigger`, D-207); what Home Assistant runs on its own is not. (Deleting a label, area, floor or config entry *is* checked against its current holders, above.) A typed write is checked as its type (`automation:x/config`), not also as the file it lands in (`file:automations.yaml`); a `ref replace` change hactl cannot place in an automation, script or template entry is checked as its file only. Created automations, scripts, helpers and templates are checked as what they are, not as the entities Home Assistant mints for them. A template allowed `system:template` (`tpl eval`, or a written one) can read any state. Reloading scenes and restarting or stopping Home Assistant drop the scenes and groups made at run time, unchecked (D-199). A value an existing automation's template computed from a state shows in its trace only while its config reads nothing the profile denies (D-196, D-208). What a write command prints about the thing it changes is read unfiltered (D-82, D-182): its name, title and current values in the preview and the result (`ent set-label`'s current labels, `helper delete`'s domain, a delete's title), the `auto apply`/`script apply` diff of the stored config, the files, YAML paths and views `ref replace`, `ent rename` and `dash replace` would rewrite (and the ESPHome files and config entries they found and do not write, D-263), and the current options a `config options`/`config flow-step`/`config flow-inspect` form shows — a profile that denies reading a thing but allows writing it shows that thing in the write's output. A refusal's report and its `where not met` reason name the resources it checked and an entity's live area and labels. Which of several things exists can be told apart past the read rules (D-183): `helper show`/`helper cat` and `config block … <alias|[n]>` refuse a denied thing that exists and say `not found` for a missing one, and a write command's preview tells a missing target from an existing one whatever `read` says. Cross-checking typed and file writes and the built-in deny on `file:hactl/**` (E-8) come in a later version. What a *written* automation, script or template would do *is* checked (above), and so is what an existing one does when the agent starts it (D-207); what it does when Home Assistant runs it on its own trigger is not — except that a registry edit putting an entity where one of them looks is (D-186, D-212). A blueprint file edited after an automation was built from it is not re-checked (D-185). A device whose entity is read-denied is still listed and shown with its own name, and a group's, light group's or scene's `entity_id` attribute lists its members' ids unmasked (D-183); a refusal names every entity it denied, also one the profile may not read that a call's area or label reaches (D-187).
+**Not covered** (guardrail, D-51). What Home Assistant does on its own after an allowed write, beyond what hactl can enumerate from its registries, is not checked: the companion reloads a domain after writing it, and an automation firing on its own trigger does whatever it does. What the agent starts is checked (a script run, `automation.trigger`, D-207); what Home Assistant runs on its own is not. (Deleting a label, area, floor or config entry *is* checked against its current holders, above.) A typed write is checked as its type (`automation:x/config`), not also as the file it lands in (`file:automations.yaml`); a `ref replace` change hactl cannot place in an automation, script or template entry is checked as its file only. Created automations, scripts, helpers and templates are checked as what they are, not as the entities Home Assistant mints for them. A template allowed `system:template` (`tpl eval`, or a written one) can read any state. Reloading scenes and restarting or stopping Home Assistant drop the scenes and groups made at run time, unchecked (D-199). A value an existing automation's template computed from a state shows in its trace only while its config reads nothing the profile denies (D-196, D-208). What a write command prints about the thing it changes is read unfiltered (D-82, D-182): its name, title and current values in the preview and the result (`ent set-label`'s current labels, `helper delete`'s domain, a delete's title), the `auto apply`/`script apply` diff of the stored config, the files, YAML paths and views `ref replace`, `ent rename` and `dash replace` would rewrite (and the ESPHome files and config entries they found and do not write, D-263), and the current options a `config options`/`config flow-step`/`config flow-inspect` form shows — a profile that denies reading a thing but allows writing it shows that thing in the write's output. A refusal's report and its `where not met` reason name the resources it checked and an entity's live area and labels. Which of several things exists can be told apart past the read rules (D-183): `helper show`/`helper cat` and `config block … <alias|[n]>` refuse a denied thing that exists and say `not found` for a missing one, and a write command's preview tells a missing target from an existing one whatever `read` says. Cross-checking typed and file writes comes in a later version. The built-in deny on `file:hactl/**` (E-8, D-268) is built: under every profile in effect, every verb but `read` on `hactl/` and everything below it is refused before any rule of the profile, as `built-in: deny "file:hactl/**" [create, edit, delete, control] (hactl's own folder)` at line 0, and no allow lifts it; with no policy file, or under the implicit allow-all, nothing is checked (D-58). What a *written* automation, script or template would do *is* checked (above), and so is what an existing one does when the agent starts it (D-207); what it does when Home Assistant runs it on its own trigger is not — except that a registry edit putting an entity where one of them looks is (D-186, D-212). A blueprint file edited after an automation was built from it is not re-checked (D-185). A device whose entity is read-denied is still listed and shown with its own name, and a group's, light group's or scene's `entity_id` attribute lists its members' ids unmasked (D-183); a refusal names every entity it denied, also one the profile may not read that a call's area or label reaches (D-187).
 
 **MCP.** `hactl mcp` checks in this order (D-72): a server started without `--allow-writes` refuses every write command first (its own error, no policy involved); then a broken `policy.yaml` refuses (D-60); then the policy decides, exactly as on the CLI. `--allow-writes` permits writes in general; the policy decides which. The policy is read on every tool call, from the pinned instance (D-64), and nothing one call checked is trusted by the next.
 
