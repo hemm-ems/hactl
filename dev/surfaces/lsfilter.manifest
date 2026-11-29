@@ -32,6 +32,7 @@
 hactl auto ls = proven: TestFilterFlagsAgreeOnCase
 hactl device ls = proven: TestFilterFlagsAgreeOnCase
 hactl ent ls = proven: TestFilterFlagsAgreeOnCase
+hactl stats ls = proven: TestFilterFlagsAgreeOnCase
 hactl helper ls = proven: TestFilterFlagsAgreeOnCase
 hactl script ls = proven: TestFilterFlagsAgreeOnCase
 

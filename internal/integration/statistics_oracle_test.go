@@ -21,8 +21,11 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/hemm-ems/hactl/internal/hatest"
 )
 
 // statsRigHours is how many hourly rows each imported statistic carries.
@@ -407,5 +410,208 @@ func TestStatisticsEmptyWindowNamesTheNewestRow(t *testing.T) {
 	_, err := runHactlErr(t, "ent", "hist", statsMeanID, "--since", "1h")
 	if err == nil || !strings.Contains(err.Error(), "it has long-term statistics") {
 		t.Errorf("plain ent hist on a statistic-only id: err = %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// `stats ls` / `stats clear` oracles (#200, D-256…).
+//
+// These run on their own instance, statsHA: the family clears statistics and
+// configures the Energy dashboard, and an energy configuration cannot be taken
+// back to "never set up" (energy/save_prefs has no delete). Sharing `ha` would
+// leave every later test on an instance with an energy dashboard.
+// ---------------------------------------------------------------------------
+
+var (
+	statsHA     *hatest.Instance
+	statsHAOnce sync.Once
+)
+
+func getStatsHA(t *testing.T) *hatest.Instance {
+	t.Helper()
+	statsHAOnce.Do(func() {
+		statsHA = hatest.StartShared(t, hatest.WithFixture("basic"))
+		waitForRunning(t, statsHA)
+	})
+	if statsHA == nil {
+		t.Fatal("stats HA instance unavailable")
+	}
+	return statsHA
+}
+
+// importStats imports hourly sum rows for each id through HA's own recorder
+// and waits until the metadata names every one. A `domain:name` id is
+// imported as an external statistic of source `domain`.
+func importStats(t *testing.T, ws *rawWS, ids ...string) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Hour)
+	var rows []map[string]any
+	for h := 6; h >= 1; h-- {
+		rows = append(rows, map[string]any{
+			"start": now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339),
+			"state": float64(100 - h), "sum": float64(6 - h),
+		})
+	}
+	for _, id := range ids {
+		source := "recorder"
+		var name any
+		if i := strings.Index(id, ":"); i > 0 {
+			source, name = id[:i], id
+		}
+		ws.mustSucceed(t, map[string]any{"type": "recorder/import_statistics", "stats": rows, "metadata": map[string]any{
+			"statistic_id": id, "source": source, "name": name, "unit_of_measurement": "kWh",
+			"has_mean": false, "has_sum": true,
+		}})
+	}
+	waitStatsMetadata(t, ws, ids, true)
+}
+
+// statsMetadataIDs is the ids get_statistics_metadata answers for ids (leg 1).
+func statsMetadataIDs(t *testing.T, ws *rawWS, ids []string) map[string]map[string]any {
+	t.Helper()
+	env := ws.mustSucceed(t, map[string]any{"type": "recorder/get_statistics_metadata", "statistic_ids": ids})
+	var meta []map[string]any
+	if err := json.Unmarshal(env.Result, &meta); err != nil {
+		t.Fatalf("decoding metadata: %v\n%s", err, env.Result)
+	}
+	out := map[string]map[string]any{}
+	for _, m := range meta {
+		id, _ := m["statistic_id"].(string)
+		out[id] = m
+	}
+	return out
+}
+
+// waitStatsMetadata polls until every id is (present) or none is (!present).
+func waitStatsMetadata(t *testing.T, ws *rawWS, ids []string, present bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		got := statsMetadataIDs(t, ws, ids)
+		ok := true
+		for _, id := range ids {
+			if _, has := got[id]; has != present {
+				ok = false
+			}
+		}
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("metadata for %v did not become present=%v within 30s: %v", ids, present, got)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// validateStatsRaw asks recorder/validate_statistics over raw WebSocket.
+func validateStatsRaw(t *testing.T, ws *rawWS) map[string][]map[string]any {
+	t.Helper()
+	env := ws.mustSucceed(t, map[string]any{"type": "recorder/validate_statistics"})
+	var out map[string][]map[string]any
+	if err := json.Unmarshal(env.Result, &out); err != nil {
+		t.Fatalf("validate_statistics is not an object of issue lists: %v\n%s", err, env.Result)
+	}
+	return out
+}
+
+// disabledSunSensor is a sensor the basic fixture registers disabled: the sun
+// integration's solar elevation/azimuth sensors are disabled by default, carry
+// a state_class, and so are the natural "registered, no state" statistic.
+func disabledSunSensor(t *testing.T, ws *rawWS) string {
+	t.Helper()
+	env := ws.mustSucceed(t, map[string]any{"type": "config/entity_registry/list"})
+	var reg []map[string]any
+	if err := json.Unmarshal(env.Result, &reg); err != nil {
+		t.Fatalf("decoding entity registry: %v", err)
+	}
+	for _, e := range reg {
+		id, _ := e["entity_id"].(string)
+		if e["platform"] == "sun" && e["disabled_by"] != nil && strings.HasPrefix(id, "sensor.") {
+			return id
+		}
+	}
+	t.Fatalf("the basic fixture has no disabled sun sensor in its entity registry")
+	return ""
+}
+
+// TestOracleValidateStatisticsShape pins the wire shape `stats ls` decodes
+// (the blocking marker of #200): an object keyed by statistic id, each value
+// a list of {type, data}; an imported `sensor.*` statistic without a state is
+// `no_state` with data.statistic_id; an external statistic is never named.
+func TestOracleValidateStatisticsShape(t *testing.T) {
+	inst := getStatsHA(t)
+	ws := dialRawWS(t, inst.URL(), inst.Token())
+	const gone, ext = "sensor.stats_oracle_gone", "stats_oracle:ext"
+	importStats(t, ws, gone, ext)
+
+	got := validateStatsRaw(t, ws)
+	t.Logf("validate_statistics answered %d id(s)", len(got))
+	issues := got[gone]
+	if len(issues) != 1 || issues[0]["type"] != "no_state" {
+		t.Fatalf("%s: issues %v, want exactly one no_state", gone, issues)
+	}
+	data, _ := issues[0]["data"].(map[string]any)
+	if data["statistic_id"] != gone {
+		t.Errorf("no_state data = %v, want {statistic_id: %s}", issues[0]["data"], gone)
+	}
+	if _, named := got[ext]; named {
+		t.Errorf("an external statistic is named by validate_statistics: %v", got[ext])
+	}
+	for id, list := range got {
+		for _, is := range list {
+			if typ, _ := is["type"].(string); typ == "" {
+				t.Errorf("%s: an issue without a non-empty string type: %v", id, is)
+			}
+		}
+	}
+}
+
+// TestOracleValidateStatisticsDisabledSensorIsNoState pins the disabled trap:
+// a registered sensor HA writes no state for (disabled) reads as `no_state`
+// exactly like a gone one, so validate alone cannot tell them apart and the
+// registry has to.
+func TestOracleValidateStatisticsDisabledSensorIsNoState(t *testing.T) {
+	inst := getStatsHA(t)
+	ws := dialRawWS(t, inst.URL(), inst.Token())
+	disabled := disabledSunSensor(t, ws)
+	importStats(t, ws, disabled)
+
+	issues := validateStatsRaw(t, ws)[disabled]
+	if len(issues) != 1 || issues[0]["type"] != "no_state" {
+		t.Fatalf("disabled registered %s: issues %v, want exactly one no_state", disabled, issues)
+	}
+}
+
+// TestOracleClearStatisticsResultAndAbsence pins what `stats clear` reads
+// back: clear_statistics answers success with a null result once queued, and
+// the id then leaves get_statistics_metadata, statistics_during_period and
+// validate_statistics. A clear of an id HA has no metadata for is accepted
+// the same way — success says nothing about whether anything was there.
+func TestOracleClearStatisticsResultAndAbsence(t *testing.T) {
+	inst := getStatsHA(t)
+	ws := dialRawWS(t, inst.URL(), inst.Token())
+	const id = "sensor.stats_oracle_clear"
+	importStats(t, ws, id)
+
+	env := ws.send(t, map[string]any{"type": "recorder/clear_statistics", "statistic_ids": []string{id}})
+	if !env.Success {
+		t.Fatalf("clear_statistics failed: %s", env.Error)
+	}
+	if r := strings.TrimSpace(string(env.Result)); r != "null" {
+		t.Errorf("clear_statistics result = %s, want null", r)
+	}
+	waitStatsMetadata(t, ws, []string{id}, false)
+	now := time.Now()
+	if rows := statsRaw(t, ws, []string{id}, now.Add(-24*time.Hour), now, "hour"); len(rows) != 0 {
+		t.Errorf("rows survive the clear: %v", rows)
+	}
+	if issues, named := validateStatsRaw(t, ws)[id]; named {
+		t.Errorf("validate still names the cleared id: %v", issues)
+	}
+
+	unknown := ws.send(t, map[string]any{"type": "recorder/clear_statistics", "statistic_ids": []string{"sensor.stats_oracle_never"}})
+	if !unknown.Success {
+		t.Errorf("clear of an unknown id: %s (want success — HA does not look before it queues)", unknown.Error)
 	}
 }

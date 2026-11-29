@@ -118,10 +118,16 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // worth, for the same reason as `grep` — "No other commands exist" would
 // otherwise tell an agent the owner's flow does not exist. The core sat 18
 // bytes over the old bound; everything else lives in the policy family.
+//
+// And 9536 to 9568 for `stats ls|clear` (#200, D-256): its name in the full
+// command set, for the same reason again — a family missing from "No other
+// commands exist" is one an agent is told not to run. Twenty bytes on an
+// existing line; the core sat 9 bytes under the old bound, and everything
+// else about statistics lives in its family section.
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
-	if n < 4096 || n > 9536 {
-		t.Errorf("CoreText() is %d bytes, want 4096..9536 (~1-2k tokens)", n)
+	if n < 4096 || n > 9568 {
+		t.Errorf("CoreText() is %d bytes, want 4096..9568 (~1-2k tokens)", n)
 	}
 }
 

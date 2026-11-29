@@ -58,6 +58,10 @@ const (
 	// FilterStatistics — recorder/statistics_during_period: a map keyed by
 	// statistic id, filtered as FilterStatisticIDs.
 	FilterStatistics FilterKind = "statistics"
+	// FilterStatisticIssues — recorder/validate_statistics: a map keyed by
+	// statistic id, each value that statistic's issues, filtered as
+	// FilterStatisticIDs (one hidden per id).
+	FilterStatisticIssues FilterKind = "statistic_issues"
 	// FilterEnergyPrefs — energy/get_prefs: each source (and each legacy grid
 	// flow, each tracked device) by `read entity:<statistic>` for every
 	// statistic it names (D-142).

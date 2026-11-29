@@ -285,6 +285,7 @@ profiles:
 		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}, `["lock.a"]`},
 		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/history/period/x"}, `[{"entity_id":"lock.a"}]`},
 		{reqmap.Request{Transport: reqmap.WS, Type: "recorder/statistics_during_period", Params: map[string]any{}}, `[]`},
+		{reqmap.Request{Transport: reqmap.WS, Type: "recorder/validate_statistics", Params: map[string]any{}}, `[]`},
 		{reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/config/helpers"}, `[]`},
 		{reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/config/helpers"}, `{"helpers":{"a":1}}`},
 		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/services"}, `[{"domain":"x","services":[]}]`},

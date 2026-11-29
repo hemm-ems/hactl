@@ -27,7 +27,7 @@ Full command set (family → subcommands):
 - `auto ls|show|cat|diff|apply|create|delete|rollback` · `script ls|show|cat|run|diff|apply|create|delete`
 - `helper ls|show|cat|create|delete` · `tpl eval|cat|create|delete` · `svc call`
 - `dash ls|show|save|create|delete|resources|grep|replace`
-- `device ls|show` · `label|area|floor ls|create|delete`
+- `device ls|show` · `label|area|floor ls|create|delete` · `stats ls|clear`
 - `config entries|show|options|delete|files|file|block|flow-start|flow-step|flow-inspect`
 - `grep` · `ref scan|replace|validate` · `cache status|refresh|clear` · `companion status|logs|wireguard`
 - `policy show|check|lint|review|activate` · `agent add|ls`
@@ -922,6 +922,68 @@ instance whose Energy dashboard was never set up says exactly that (`--json`:
 empty dashboard and a missing one are never conflated. Read-only; there is no
 write half and no raw WS passthrough (D-12).
 
+### Statistics
+
+```bash
+hactl stats ls                                    # every long-term statistic: statistic_id, source, unit, issues HA's validation reports
+hactl stats ls --issue units_changed              # only statistics with that issue type (no_state, units_changed, entity_no_longer_recorded, …)
+hactl stats ls --orphaned                         # statistics no entity owns, with status orphaned | referenced | unproven and where they are referenced
+hactl stats clear --orphaned                      # dry-run: which orphaned statistics would be cleared, which kept and why
+hactl stats clear --orphaned --pattern 'sensor.old_*' --max 20 --confirm
+hactl stats clear sensor.old_meter --confirm      # named ids: all or nothing
+```
+
+Long-term statistics are the hourly aggregates HA keeps forever — also after
+the sensor they were compiled from is gone, which is what HA's Developer Tools
+→ Statistics page reports as `no_state`. `stats ls` lists every statistic with
+the issue types `recorder/validate_statistics` reports for it; it never counts
+rows. Reading a statistic's values is `ent hist <id> --stats` (D-47).
+
+A statistic is **orphaned** (D-258) when all of these hold: HA reports
+`no_state` for it; the entity registry has no entry for the id — a *disabled*
+entity is `no_state` too, because HA writes no state for it, and it still owns
+its statistics; it is the recorder's own (never an external `domain:name`
+statistic an integration imports); and nothing names it — not the energy
+configuration (every string in it, under any key), not a config file
+(companion), not a dashboard. `stats ls --orphaned` lists the statistics that
+pass the first three, with `status`:
+
+| status | meaning |
+|---|---|
+| `orphaned` | nothing references it; `stats clear --orphaned` clears it |
+| `referenced` | the `references` column names where (`energy: …`, a config file, `dashboard …`); kept unless `--force-refs` |
+| `unproven` | nothing found, but the search could not read everything (no companion, a skipped file, an unreadable dashboard or energy configuration, or rows a policy hid) |
+
+Statistics of registered entities are not listed; a note counts them. Other
+issue types (`units_changed`, `entity_no_longer_recorded`,
+`state_class_removed`, …) are listed by `--issue` and never cleared by
+`--orphaned` (D-260).
+
+`stats clear` deletes the rows and the metadata. **Named ids** are all or
+nothing: one that is refused refuses the run. Refused: an id HA has no
+statistic for; a registered entity's statistics — delete the entity first
+(`ent delete`), there is no override; an id with a live state (HA compiles it
+again); and a referenced one unless `--force-refs`. **`--orphaned`** clears the
+orphaned statistics and lists every other `no_state` statistic as kept, with
+the reason (`registered`, `disabled`, `live`, `referenced in …`);
+`--pattern` narrows it, `--max N` refuses a run that would clear more than N
+instead of cutting it. A reference search that could not read everything
+refuses the run unless `--allow-partial` (as `ent delete`). The search does not
+see config-entry options, UI helpers' own config, or sources outside `/config`;
+the preview says so.
+
+The confirmed run reads everything again right before it clears, then clears
+in chunks of 50, one request at a time. HA answers a clear once it has run, or
+after 10 seconds with a timeout while the clear stays queued; either way hactl
+reads the metadata back until the chunk is gone and sends the next chunk only
+then. The result reports each statistic as `cleared`, `queued` (HA took it, not
+yet confirmed gone), `failed`, `not_sent` (an earlier chunk was not confirmed)
+or `kept`, and exits non-zero when anything is not confirmed cleared — run it
+again to see what is left. There is no undo: only a backup taken before has the
+rows. External statistics can be cleared by name without a policy profile (the
+integration may import them again); under a profile they have no address and
+are always refused (D-257).
+
 ### Config entries & flows
 
 ```bash
@@ -1603,6 +1665,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 |---|---|
 | `entity:<id>` | control, create, delete |
 | `entity:<id>/registry/<field>` | edit |
+| `entity:<id>/stats` | delete |
 | `device:<id>` | delete |
 | `device:<id>/registry/<field>` | edit |
 | `area:<id>` | create, edit, delete |
@@ -1617,7 +1680,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `service:<domain>.<service>` | control |
 | `system:wireguard` | control, edit |
 | `system:cache` | edit, delete |
-| every other address: `entity:<id>/state`, `/attr/<name>`, `/history`, `/stats`; `automation:<id>/trace`, `script:<id>/trace`; `dashboard:<url_path>/resources`; `config_entry:<id>/flow`; `file:<path>/block/<id>`; `system:logs`, `system:check_config`, `system:reload`, `system:template` | none — `read` only |
+| every other address: `entity:<id>/state`, `/attr/<name>`, `/history`; `automation:<id>/trace`, `script:<id>/trace`; `dashboard:<url_path>/resources`; `config_entry:<id>/flow`; `file:<path>/block/<id>`; `system:logs`, `system:check_config`, `system:reload`, `system:template` | none — `read` only |
 
 A verb written by name is kept as written, on any kind — the file is not broken, and a check of exactly that address still matches it — but a write verb that applies nowhere its pattern reaches (for a deny, counting the verbs that change it from above) decides nothing a command asks: `policy lint` reports it as `verb-not-applicable`, and a `write` that applies to nothing the same way. `policy check` accepts `write` and answers each write verb that applies at the resource (see `policy check`).
 
@@ -1709,6 +1772,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `dash create`, `dash delete` | `create` / `delete dashboard:<url_path>` |
 | `device delete <x>` | `delete device:{x}` + `delete device:{c}` for each child device + `delete entity:{e}` for each entity Home Assistant removes with them (the device's own config entry and subentry); an entity it only detaches is not in the plan; registries hactl could not read make it every device and entity |
 | `ent delete <x>…` | `delete entity:{x}` for each ghost the run deletes (a refused one is not checked) |
+| `stats clear <id>…`, `stats clear --orphaned` | `delete entity:{id}/stats` for each statistic the run clears — named ids before anything else is decided, `--orphaned` for the ones its verdicts clear; an external statistic (`domain:name`) has no address and is refused under every profile (`fail-closed: no address`, D-257) |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
 | `config options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
@@ -1787,7 +1851,7 @@ While a profile is in effect, **what a command reads is filtered before the comm
 | an entity's state and attributes | `read entity:<e>`; `…/state`, `…/attr/<name>` mask |
 | the home's location and name (`health`, Home Assistant's core config) | they are `zone.home`'s: `read entity:zone.home/attr/<name>` masks each — `latitude`, `longitude`, `elevation`, `radius`, and the name as `friendly_name` |
 | registry rows | `read entity:<e>` / `device:<d>` / `area:<a>` / `floor:<f>` / `label:<l>` |
-| history, statistics | `read entity:<e>/history`, `…/stats` (an external statistic `domain:name` has no address: hidden) |
+| history, statistics, statistics validation (`stats ls`) | `read entity:<e>/history`, `…/stats` (an external statistic `domain:name` has no address: hidden) |
 | automation, script, template config; traces | `read automation:<id>` (`script:`, `template:`); `…/trace` — inside a trace (`trace show`, `--full` and `--json` alike) every state of an entity the profile may not read is `<denied>` and every `entity_id` naming one reads `<denied>` (D-196); when the trace's own config reads something the profile denies (a template read, a compared value — or a construct hactl cannot name the reads of while the profile denies some read), every leaf value of each step's `changed_variables` and `result` reads `<denied>` too, keys and nesting kept (D-208) — a profile that denies no read, and a trace whose config reads nothing denied, are unchanged |
 | dashboards, a dashboard's views | `read dashboard:<u>`; a denied view is dropped from the config, counted |
 | config files and blocks | `read file:<path>` as one body: a denied block refuses the file, and so does every automation, script or template entity in it whose config the profile may not read (D-217) |

@@ -154,6 +154,13 @@ func takeSweepSnapshot(t *testing.T, inst *hatest.Instance) sweepSnapshot {
 	t.Helper()
 	ws := dialRawWS(t, inst.URL(), inst.Token())
 	snap := sweepSnapshot{}
+	// The seeded orphan statistic `stats clear` is aimed at: its metadata row
+	// is there before and after (the whole list is not compared — the
+	// recorder turns live sensors' platform entries into metadata rows on
+	// its own hourly schedule).
+	statKey := "recorder/get_statistics_metadata " + sweepStatistic
+	snap[statKey] = sweepCanonicalJSON(t, statKey, ws.mustSucceed(t, map[string]any{
+		"type": "recorder/get_statistics_metadata", "statistic_ids": []string{sweepStatistic}}).Result)
 	for _, typ := range []string{
 		"config/entity_registry/list", "config/device_registry/list", "config/area_registry/list",
 		"config/floor_registry/list", "config/label_registry/list", "lovelace/dashboards/list",
@@ -531,10 +538,19 @@ type sweepSeed struct {
 	entry              string
 }
 
+// sweepStatistic is a long-term statistic of a sensor that does not exist —
+// what `stats clear` would clear, had the profile allowed it.
+const sweepStatistic = "sensor.pg_sweep_orphan_stat"
+
 func seedSweep(t *testing.T, inst *hatest.Instance, dir string) sweepSeed {
 	t.Helper()
 	ws := dialRawWS(t, inst.URL(), inst.Token())
 	rig := buildPGRig(t, inst)
+	importStats(t, ws, sweepStatistic)
+	t.Cleanup(func() {
+		c := dialRawWS(t, inst.URL(), inst.Token())
+		c.send(t, map[string]any{"type": "recorder/clear_statistics", "statistic_ids": []string{sweepStatistic}})
+	})
 	s := sweepSeed{lights: rig.Lights, device: rig.DevOf[rig.Lights[0]], lock: rig.Lock, dashboard: "pg-sweep"}
 
 	floorEnv := ws.mustSucceed(t, map[string]any{"type": "config/floor_registry/create", "name": "PG Sweep Floor"})
@@ -668,6 +684,12 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 			outcome: needsCompanionFirst},
 		{args: []string{"script", "delete", "pg_policy_allowed"}, outcome: needsCompanionFirst},
 		{args: []string{"script", "run", "pg_policy_allowed"}},
+		// Named: put to the policy before its own verdicts (D-262). Bulk: the
+		// seeded orphan is in the plan after them; this tier has no
+		// companion, so the search is partial and --allow-partial is needed
+		// to reach the plan at all.
+		{args: []string{"stats", "clear", sweepStatistic}},
+		{args: []string{"stats", "clear", "--orphaned", "--allow-partial"}},
 		{args: []string{"svc", "call", "light.turn_on", "--data", data(s.lights[0])}},
 		{args: []string{"svc", "call", "lock.unlock", "--data", data(s.lock)}},
 		{args: []string{"svc", "call", "homeassistant.restart"}},
@@ -946,6 +968,8 @@ func sweepReadCases(t *testing.T, tmp, entry string) [][]string {
 		{"script", "diff", "pg_policy_allowed", "-f", sdiff},
 		{"script", "ls"},
 		{"script", "show", "pg_policy_allowed"},
+		{"stats", "ls"},
+		{"stats", "ls", "--orphaned"},
 		{"tpl", "cat", "pg_policy_lock"},
 		{"tpl", "eval", "{{ states('" + target + "') }}"},
 		{"trace", "show", "automation.pg_policy_prod_heating"},

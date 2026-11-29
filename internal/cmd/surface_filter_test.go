@@ -134,6 +134,8 @@ var probes = map[string]filterProbe{
 	"hactl helper ls/domain": func(n string) []string {
 		return helperRowIDs(filterHelperRowsByDomain(parityHelperDomainRows(), n))
 	},
+	"hactl stats ls/pattern": func(n string) []string { return statsLsProbe(n, "") },
+	"hactl stats ls/issue":   func(n string) []string { return statsLsProbe("", n) },
 	"hactl ent ls/domain": func(n string) []string {
 		return entityIDs(filterEntitiesByDomain(parityDomainEntities(), n))
 	},
@@ -197,6 +199,23 @@ func parityHelperDomainRows() []helperRow {
 // parityDomainEntities carries one entity per domain so a --domain probe has a
 // domain to keep and a domain to drop. parityEntities' two rows differ in
 // domain AND in name, which a domain filter cannot tell apart.
+// statsLsProbe runs `stats ls`'s own filter over two statistics: one whose
+// id and issue type carry the needle (an issue type is matched whole, so the
+// fixture's type is the needle), one that carries neither.
+func statsLsProbe(pattern, issue string) []string {
+	w := &statsWorld{issues: map[string][]haapi.StatisticIssue{
+		"sensor.wozi_energy":  {{Type: "wozi"}},
+		"sensor.kitchen_temp": {{Type: "no_state"}},
+	}}
+	var out []string
+	for _, id := range []string{"sensor.wozi_energy", "sensor.kitchen_temp"} {
+		if w.lsKeeps(id, pattern, issue) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func parityDomainEntities() []entityState {
 	return []entityState{
 		{EntityID: "Wozi.ceiling", State: "on"},

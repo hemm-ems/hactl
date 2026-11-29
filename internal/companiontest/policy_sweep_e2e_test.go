@@ -161,6 +161,11 @@ func e2eSweepSnapshot(t *testing.T) map[string]string {
 	t.Helper()
 	ws := dialE2ESweepWS(t)
 	snap := map[string]string{}
+	// The seeded orphan statistic `stats clear` is aimed at (its metadata
+	// row; the whole list changes on the recorder's own hourly schedule).
+	statKey := "recorder/get_statistics_metadata " + e2eSweepStatistic
+	snap[statKey] = e2eSweepCanonical(t, statKey, ws.must(t, map[string]any{
+		"type": "recorder/get_statistics_metadata", "statistic_ids": []string{e2eSweepStatistic}}))
 	for _, typ := range []string{
 		"config/entity_registry/list", "config/device_registry/list", "config/area_registry/list",
 		"config/floor_registry/list", "config/label_registry/list", "lovelace/dashboards/list", "config_entries/get",
@@ -421,6 +426,38 @@ const (
 const e2eSweepAutoYAML = "id: " + e2eSweepAuto + "\nalias: PG Sweep Auto\ntriggers:\n  - trigger: event\n    event_type: pg_sweep_never\n" +
 	"actions:\n  - action: input_boolean.turn_on\n    target:\n      entity_id: " + e2eSweepHelperEnt + "\n"
 
+// e2eSweepStatistic is a long-term statistic of a sensor that does not
+// exist — what `stats clear` would clear, had the profile allowed it.
+const e2eSweepStatistic = "sensor.pg_sweep_orphan_stat"
+
+// seedE2ESweepStatistic imports e2eSweepStatistic through HA's recorder as
+// the owner and waits for its metadata; the cleanup clears it again.
+func seedE2ESweepStatistic(t *testing.T, ws *e2eSweepWS) {
+	t.Helper()
+	start := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	ws.must(t, map[string]any{"type": "recorder/import_statistics",
+		"metadata": map[string]any{"statistic_id": e2eSweepStatistic, "source": "recorder", "name": nil,
+			"unit_of_measurement": "kWh", "has_mean": false, "has_sum": true},
+		"stats": []map[string]any{{"start": start.Format(time.RFC3339), "state": 1.0, "sum": 1.0}}})
+	t.Cleanup(func() {
+		c := dialE2ESweepWS(t)
+		c.send(t, map[string]any{"type": "recorder/clear_statistics", "statistic_ids": []string{e2eSweepStatistic}})
+	})
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var meta []map[string]any
+		_ = json.Unmarshal(ws.must(t, map[string]any{"type": "recorder/get_statistics_metadata",
+			"statistic_ids": []string{e2eSweepStatistic}}), &meta)
+		if len(meta) == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the imported statistic %s never reached the metadata", e2eSweepStatistic)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 func seedE2ESweep(t *testing.T, sweepDir string) e2eSweepSeed {
 	t.Helper()
 	ctx := context.Background()
@@ -472,6 +509,7 @@ func seedE2ESweep(t *testing.T, sweepDir string) e2eSweepSeed {
 		t.Fatalf("seeding registries: floor %q area %q label %q", floor.ID, area.ID, label.ID)
 	}
 	s.floor, s.area, s.label = floor.ID, area.ID, label.ID
+	seedE2ESweepStatistic(t, ws)
 	ws.must(t, map[string]any{"type": "config/entity_registry/update", "entity_id": e2eSweepHelperEnt, "area_id": s.area, "labels": []string{s.label}})
 	var dash struct {
 		ID string `json:"id"`
@@ -584,6 +622,10 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("script", "apply", e2eSweepScript, "-f", f(t, "script-changed.yaml", e2eSweepScript+":\n  alias: PG Sweep Script\n  sequence:\n    - delay: 2\n")),
 		c("script", "delete", e2eSweepScript),
 		c("script", "run", e2eSweepScript),
+		// Named: put to the policy before its own verdicts (D-262); bulk: the
+		// seeded orphan is in the plan after them.
+		c("stats", "clear", e2eSweepStatistic),
+		c("stats", "clear", "--orphaned"),
 		c("svc", "call", "input_boolean.turn_on", "--data", data(e2eSweepHelperEnt)),
 		c("svc", "call", "script.turn_on", "--data", data("script."+e2eSweepScript)),
 		c("svc", "call", "homeassistant.restart"),
@@ -929,6 +971,8 @@ func TestE2EPolicySweepReadsDenyAllCLI(t *testing.T) {
 		{"script", "diff", e2eSweepScript, "-f", writeTempYAML(t, "sdiff.yaml", e2eSweepScript+":\n  sequence: []\n")},
 		{"script", "ls"},
 		{"script", "show", e2eSweepScript},
+		{"stats", "ls"},
+		{"stats", "ls", "--orphaned"},
 		{"tpl", "cat", e2eSweepTpl},
 		{"tpl", "eval", "{{ states('" + e2eSweepHelperEnt + "') }}"},
 		{"trace", "show", "automation.pg_sweep_secret_auto"},

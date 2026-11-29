@@ -81,6 +81,7 @@ var FamilySections = map[string][]string{
 	"cache":     {"### Cache & version"},
 	"companion": {"### WireGuard (companion lifeline)"},
 	"energy":    {"### Energy"},
+	"stats":     {"### Statistics"},
 	"ref":       {"### References (find and rename entity_ids)"},
 	"grep":      {"### Term search (`grep`)"},
 	"policy":    {"### Policy (permission guardrail)"},
@@ -178,7 +179,7 @@ func FamilyLabel(family string) string {
 func Families() []string {
 	return []string{
 		"auto", "cache", "companion", "config", "dash", "device", "energy",
-		"ent", "grep", "health", "helper", "label", "log", "policy", "ref", "script", "svc", "tpl",
+		"ent", "grep", "health", "helper", "label", "log", "policy", "ref", "script", "stats", "svc", "tpl",
 	}
 }
 

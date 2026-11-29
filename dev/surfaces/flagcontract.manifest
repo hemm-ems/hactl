@@ -56,8 +56,10 @@
 --json          = proven: TestJSONContract
 --label         = proven: TestFilterFlagsAgreeOnCase
 --level         = debt: two meanings, one spelling — `companion logs --level` is a minimum log level, `floor create --level` is the storey number. Both are established CLI surface.
+--max           = proven: TestMaxRefusesARunLargerThanItInsteadOfCuttingIt
 --name          = proven: TestFilterFlagsAgreeOnCase
 --options       = proven: TestFlowLookupErrorExplainsThe404Everywhere
+--orphaned      = proven: TestOrphanedMeansWhatStatsLsLists
 --pattern       = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
 --raw           = proven: TestOutputFormatSurfaceIsClosed
 --remove        = proven: TestUnmakeSurfaceIsClosed

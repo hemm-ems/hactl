@@ -497,6 +497,16 @@ ws recorder/statistics_during_period = proven: TestEveryReadRowIsEnforced
 # statistic hidden (D-141).
 ws recorder/list_statistic_ids = proven: TestEveryReadRowIsEnforced
 
+# map: read, each answer key by entity:{statistic_id}/stats — a denied id
+# hidden with its issues (stats ls, D-262). HA validates recorder statistics
+# only, so an external one never appears.
+ws recorder/validate_statistics = proven: TestEveryReadRowIsEnforced
+
+# map: delete entity:{statistic_id}/stats for each id; an external statistic
+# (domain:name) has no address: the request is refused, fail-closed (D-257).
+# Caller: stats clear, which asks the same plan first.
+ws recorder/clear_statistics = proven: TestEveryWriteRequestHasAMapping
+
 # map: read, each source, legacy grid flow and tracked device by
 # entity:{statistic}/stats for every stat_* it names and entity:{e} for every
 # entity_* (D-142); an external statistic hides its source (D-141).
@@ -1033,6 +1043,11 @@ cmd hactl device set-label = proven: TestRegistryFamilyRefusesItsPlanNamingTheRu
 # delete entity:{e} for each entity HA removes with them — the request row's
 # cascade, enumerated in the preview from the registries it already read.
 cmd hactl device delete = proven: TestDeviceDeleteRefusedByItsPlan
+
+# map: delete entity:{statistic_id}/stats for each statistic the run clears —
+# named ids before any refusal of the command's own, --orphaned after its
+# verdicts; an external statistic is a fail-closed denial (no address, D-257).
+cmd hactl stats clear = proven: TestStatsClearRefusedByItsPlan
 
 # map: delete config_entry:{entry_id} + delete entity:{e}, device:{d} for every
 # registry row naming the entry — the cascade as a deliberate superset,

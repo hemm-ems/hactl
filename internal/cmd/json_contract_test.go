@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -398,6 +398,15 @@ func buildContractFixture(t *testing.T) *contractFixture {
 		},
 		"lovelace/resources": []map[string]any{{"id": "1", "type": "module", "url": "/local/custom.js"}},
 		"energy/get_prefs":   energyPrefsFixture,
+		// stats ls: one statistic of a deleted sensor (no_state) and one of
+		// the live light — the shapes TestOracleValidateStatisticsShape pins.
+		"recorder/list_statistic_ids": []map[string]any{
+			{"statistic_id": "sensor.old_meter", "source": "recorder", "name": nil, "display_unit_of_measurement": "kWh", "has_mean": false, "has_sum": true},
+			{"statistic_id": "sensor.grid_in", "source": "recorder", "name": nil, "display_unit_of_measurement": "kWh", "has_mean": false, "has_sum": true},
+		},
+		"recorder/validate_statistics": map[string]any{
+			"sensor.old_meter": []map[string]any{{"type": "no_state", "data": map[string]any{"statistic_id": "sensor.old_meter"}}},
+		},
 		// cc ls/show discover components from loaded integration manifests
 		// (WS manifest/list); a matching update.* entity only ENRICHES an
 		// already-confirmed domain's version, it never adds one on its own.
@@ -461,6 +470,7 @@ func contractPosArgs(f *contractFixture) map[string][]string {
 		"ent related":         {"light.kitchen"},
 		"ent who":             {"light.kitchen"},
 		"energy show":         nil,
+		"stats ls":            nil,
 		"floor ls":            nil,
 		"health":              nil,
 		"config entries":      nil,
