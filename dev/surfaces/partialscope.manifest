@@ -23,6 +23,7 @@
 internal/cmd/dash.go:scanDashboards = exempt: returns the scope to its caller and prints nothing; it is the producer, so the question it answers is asked at every call site instead
 internal/cmd/dash.go:matchDashboards = exempt: returns the scope to its caller and prints nothing; scanDashboards and grep are the call sites that answer for it
 internal/cmd/ref.go:collectDashboardEntityRefs = exempt: returns the scope to its caller and prints nothing; ref validate decides what to do with it
+internal/cmd/ref.go:collectCompanionEntityRefs = exempt: fills the scope and the coverage its caller passes and prints nothing; ref validate states or refuses on them (TestRunRefValidate_SkippedConfigFilesTakeTheGate, TestRefValidateAgainstAnOlderCompanion)
 internal/cmd/ref.go:planDashboardReplacements = exempt: returns the scope to its caller and prints nothing; ref replace refuses on it before any write
 
 internal/cmd/dash.go:runDashGrep = proven: TestRunDashGrep_PartialIsStatedAndRefusesUnderJSON

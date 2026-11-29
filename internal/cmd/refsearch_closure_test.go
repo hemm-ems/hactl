@@ -163,13 +163,25 @@ func newClosureRig(t *testing.T, kind string) *closureRig {
 			}
 			writeJSON(w, map[string]any{"target": target, "hits": hits, "searched": searched})
 		},
-		"/v1/ref/entities": func(w http.ResponseWriter, _ *http.Request) {
+		"/v1/ref/entities": func(w http.ResponseWriter, req *http.Request) {
+			// The companion's answer since v2026.11.4 (#169): a row from the
+			// source the reference sits in, and `searched`, when the request
+			// names `sources`; without it, the include graph alone.
+			asked := req.URL.Query().Has("sources")
 			ents := []any{}
-			if kind == "config" {
-				ents = append(ents, map[string]any{"location": "automations.yaml", "path": "[0].triggers[0].entity_id",
-					"key": "entity_id", "matched_value": closureStat})
+			if h := companionHit(closureStat); h != nil && (asked || kind == "config") {
+				h["key"] = map[string]string{"config": "entity_id", "esphome": "entity_id", "entries": "entity_ids"}[kind]
+				delete(h, "kind")
+				if !asked {
+					delete(h, "source")
+				}
+				ents = append(ents, h)
 			}
-			writeJSON(w, map[string]any{"entities": ents})
+			body := map[string]any{"entities": ents}
+			if asked {
+				body["searched"] = searched
+			}
+			writeJSON(w, body)
 		},
 	}
 	r.cmdTestServer = startCmdServer(t, ws, httpH)
@@ -214,10 +226,6 @@ var closureReaders = []closureReader{
 	}},
 	{
 		name: "ref validate", args: []string{"ref", "validate"},
-		gaps: map[string]string{
-			"esphome": "the companion's /v1/ref/entities takes no sources: it walks the include graph alone",
-			"entries": "the companion's /v1/ref/entities takes no sources: it walks the include graph alone",
-		},
 		check: func(t *testing.T, kind, out string, err error) {
 			t.Helper()
 			source := kind

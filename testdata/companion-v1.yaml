@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.11.3
+  version: 2026.11.4
   description: YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write 
     with !include resolution.
@@ -145,12 +145,33 @@ paths:
                     type: string
                   validated:
                     type: boolean
+                    description: Apply only. True when `check_config` ran before
+                      and after the write and the write added no error or 
+                      warning line. A problem that was there before may still be
+                      there, so this does not say the config is valid. False 
+                      when the deployment has no validator (no 
+                      `SUPERVISOR_TOKEN`).
                   backup:
                     type: string
         4XX:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Writes the whole file. Dry run by default (C-4): the answer is
+        a unified diff and nothing is written. On apply the prior content is backed
+        up (C-5) and Home Assistant's `check_config` runs before and after the write.
+        An error or warning line the write added restores the backup (400, naming
+        the lines; a brand-new file is removed instead), and so does a check that
+        cannot run after the write (503); a check that cannot run before it writes
+        nothing (503). Warnings count because Home Assistant reports an integration's
+        broken config (an `input_number` without `max`) as a warning under `valid`.
+        Lines are compared with their `line N` and `column N` positions masked, and
+        counted: a problem the write only moved to another line is not new, a second
+        copy of one is. A problem already there does not block, so a write that repairs
+        part of a broken config passes. While Home Assistant cannot load the config
+        at all it reports only that error, so nothing behind it is checked. Without
+        a validator in the deployment (no `SUPERVISOR_TOKEN`) the write is kept unvalidated
+        (`validated: false`)."
       parameters:
       - name: path
         in: query
@@ -267,12 +288,12 @@ paths:
         or 500 MB, a special file, an unreadable directory or another filesystem's
         mount. A path Home Assistant loads through `!include_dir_*` is validated with
         `check_config` before and after the move: an error or warning line the move
-        added moves the path back (400, naming the lines), and so does a check that
-        cannot run (503; before the move, nothing moves). Warnings count because Home
-        Assistant reports an integration's broken config as a warning under `valid`.
-        A problem already there does not block the removal, and a path Home Assistant
-        does not load moves without validation, so an already-broken config never
-        blocks cleanup."
+        added (compared as `PUT /v1/config/file` compares them) moves the path back
+        (400, naming the lines), and so does a check that cannot run (503; before
+        the move, nothing moves). Warnings count because Home Assistant reports an
+        integration's broken config as a warning under `valid`. A problem already
+        there does not block the removal, and a path Home Assistant does not load
+        moves without validation, so an already-broken config never blocks cleanup."
       parameters:
       - name: path
         in: query
@@ -1159,6 +1180,8 @@ paths:
                 properties:
                   entities:
                     type: array
+                    description: Ordered by `location`, then `path`; several 
+                      tokens in one leaf keep their order.
                     items:
                       type: object
                       required:
@@ -1175,6 +1198,70 @@ paths:
                           type: string
                         matched_value:
                           type: string
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                          description: 'The search source this hit came from: `config`,
+                            `esphome` or `entries`. Present whenever the request names
+                            `sources` (even `sources=config`), absent otherwise, so
+                            a request without it is answered byte for byte as before
+                            the parameter existed.'
+                        entry_id:
+                          type: string
+                          description: "`entries` hits only: the config entry's id
+                            (the part after `config_entry:` in `location`)."
+                        domain:
+                          type: string
+                          description: "`entries` hits only: the entry's integration
+                            domain, e.g. `group`, `template`."
+                        title:
+                          type: string
+                          description: "`entries` hits only: the entry's title, as
+                            HA shows it."
+                  searched:
+                    type: array
+                    description: One row per source this request covered, in the
+                      order `config`, `esphome`, `entries`. A miss is a 
+                      statement about these sources only. Present whenever the 
+                      request names `sources` (even `sources=config`), absent 
+                      otherwise.
+                    items:
+                      type: object
+                      required:
+                      - source
+                      - present
+                      properties:
+                        source:
+                          type: string
+                          enum:
+                          - config
+                          - esphome
+                          - entries
+                        files:
+                          type: integer
+                          description: '`config` and `esphome`: files read (files
+                            named in `skipped` are not counted).'
+                        entries:
+                          type: integer
+                          description: '`entries`: config entries whose options were
+                            read.'
+                        present:
+                          type: boolean
+                          description: False when the source does not exist on 
+                            this instance (no `esphome/` directory, no 
+                            `.storage/core.config_entries`); its count is then 0
+                            and that is not an error.
+                        scope:
+                          type: string
+                          enum:
+                          - all
+                          - helpers
+                          description: '`entries` only. `all`: every config entry.
+                            `helpers`: only the helper domains `ref grep` searches
+                            (see its `sources` parameter).'
                   skipped:
                     type: array
                     description: 'Config files this walk did not read, so the result
@@ -1212,6 +1299,38 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: 'Every entity_id-shaped token (`domain.object_id`) in every string
+        leaf, for a caller to diff against the live entity set. Unfiltered: a service
+        name has the same shape, and `key` (the nearest mapping key) lets the caller
+        tell them apart. A leaf that embeds several tokens (a Jinja template) yields
+        one row per token. A file named in `skipped` contributes nothing, so a diff
+        over a partial answer cannot certify the config.'
+      parameters:
+      - name: sources
+        in: query
+        required: false
+        schema:
+          type: string
+          default: config
+        description: "Comma-separated search sources. `config` (the default, and the
+          whole answer when this is omitted): `configuration.yaml` and every file
+          it `!include`s. `esphome`: every `*.yaml` under `esphome/`, recursively,
+          skipping dot-directories (`.esphome/`) and `secrets.yaml`; parsed with merge
+          keys (`<<: !include ...`) as ordinary keys and tagged values (`!lambda`,
+          `!secret`, `!extend`, `!include {file, vars}`) as their text, so a file
+          is unparseable only on a real syntax error, and then named in `skipped`.
+          An id built from a `${substitution}` cannot be found. `entries`: the `options`
+          of Home Assistant's config entries (`.storage/core.config_entries`), where
+          every UI-created helper keeps its source entities; an entry's `data` and
+          its subentries hold credentials and are never read. Entry hits are located
+          as `config_entry:<entry_id>` with a path under `options`. An unknown name,
+          an empty value or an empty item is a 400. Here `entries` covers the helper
+          domains only (`searched[].scope: helpers`), as on `ref grep`: derivative,
+          filter, generic_hygrostat, generic_thermostat, group, history_stats, integration,
+          min_max, mold_indicator, random, statistics, switch_as_x, template, threshold,
+          tod, trend, utility_meter. This route returns every entity-shaped token
+          it finds, and over other integrations' options that would include fragments
+          of credentials that happen to have the shape."
   /v1/ref/replace:
     post:
       summary: Rewrite a literal reference across config files (dry-run or 

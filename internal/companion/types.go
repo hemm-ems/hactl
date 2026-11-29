@@ -346,10 +346,16 @@ type RefGrepSource struct {
 }
 
 // RefEntitiesResponse is the response from GET /v1/ref/entities: every
-// entity_id-shaped leaf across the config !include graph, unfiltered.
+// entity_id-shaped token across the config !include graph, unfiltered — and,
+// with sources, across the ESPHome node files and the helpers' options
+// (companion #169, D-10: over entries the helper domains alone).
 type RefEntitiesResponse struct {
 	Entities []RefEntity   `json:"entities"`
 	Skipped  []SkippedFile `json:"skipped,omitempty"`
+	// Searched: as RefGrepResponse.Searched. Nil from a companion older than
+	// the parameter on this route (before v2026.11.4), which walks the include
+	// graph alone.
+	Searched []SearchedSource `json:"searched,omitempty"`
 }
 
 // RefEntity is one entity_id-shaped value found in a config file. Unlike
@@ -361,6 +367,17 @@ type RefEntity struct {
 	Path         string `json:"path"`
 	Key          string `json:"key"`
 	MatchedValue string `json:"matched_value"`
+	// Source, EntryID, Domain, Title: see EntryRef (D-263). Spelled out, not
+	// embedded, so the contract-conformance walk sees each tag.
+	Source  string `json:"source,omitempty"`
+	EntryID string `json:"entry_id,omitempty"`
+	Domain  string `json:"domain,omitempty"`
+	Title   string `json:"title,omitempty"`
+}
+
+// Ref is the row's source and helper.
+func (e *RefEntity) Ref() EntryRef {
+	return EntryRef{Source: e.Source, EntryID: e.EntryID, Domain: e.Domain, Title: e.Title}
 }
 
 // RefReplaceResponse is the response from POST /v1/ref/replace.

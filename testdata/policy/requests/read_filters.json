@@ -2590,6 +2590,209 @@
    }
   },
   {
+   "id": "ref-entities-sources-esphome",
+   "why": "D-310: an esphome row by read file:<location> alone, as ref scan's (D-263 (f)) — a denied node file hides its row, another node's row stays; `searched` passes as sent",
+   "row": "companion GET /v1/ref/entities",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/ref/entities?sources=config%2Cesphome%2Centries"
+   },
+   "answer": {
+    "entities": [
+     {
+      "location": "esphome/kitchen.yaml",
+      "path": "sensor[0].entity_id",
+      "key": "entity_id",
+      "matched_value": "light.desk",
+      "source": "esphome"
+     },
+     {
+      "location": "esphome/garage.yaml",
+      "path": "binary_sensor[0].entity_id",
+      "key": "entity_id",
+      "matched_value": "light.desk",
+      "source": "esphome"
+     }
+    ],
+    "searched": [
+     {
+      "source": "config",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "esphome",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "entries",
+      "entries": 3,
+      "present": true,
+      "scope": "helpers"
+     }
+    ]
+   },
+   "expect": {
+    "answer": {
+     "entities": [
+      {
+       "location": "esphome/kitchen.yaml",
+       "path": "sensor[0].entity_id",
+       "key": "entity_id",
+       "matched_value": "light.desk",
+       "source": "esphome"
+      }
+     ],
+     "searched": [
+      {
+       "source": "config",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "esphome",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "entries",
+       "entries": 3,
+       "present": true,
+       "scope": "helpers"
+      }
+     ]
+    },
+    "hidden": 1,
+    "masked": 0
+   }
+  },
+  {
+   "id": "ref-entities-sources-entries",
+   "why": "D-310: an entries row by read config_entry:<entry_id>/options, as ref scan's (D-263 (f)) — a deny on the entry and one on its options each hide its row, another helper's row stays; the config rows keep the owner rule",
+   "row": "companion GET /v1/ref/entities",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/ref/entities?sources=config%2Cesphome%2Centries"
+   },
+   "answer": {
+    "entities": [
+     {
+      "location": "automations.yaml",
+      "path": "[0].triggers[0].entity_id",
+      "key": "entity_id",
+      "matched_value": "light.desk",
+      "source": "config"
+     },
+     {
+      "location": "automations.yaml",
+      "path": "[1].triggers[0].entity_id",
+      "key": "entity_id",
+      "matched_value": "light.desk",
+      "source": "config"
+     },
+     {
+      "location": "config_entry:01ZWAVE",
+      "path": "options.entity_id",
+      "key": "entity_id",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01ZWAVE",
+      "domain": "threshold",
+      "title": "Lock threshold"
+     },
+     {
+      "location": "config_entry:01HUEENTRY",
+      "path": "options.entities[0]",
+      "key": "entities",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01HUEENTRY",
+      "domain": "group",
+      "title": "Hue group"
+     },
+     {
+      "location": "config_entry:01GROUP",
+      "path": "options.entities[0]",
+      "key": "entities",
+      "matched_value": "light.desk",
+      "source": "entries",
+      "entry_id": "01GROUP",
+      "domain": "group",
+      "title": "Desk lights"
+     }
+    ],
+    "searched": [
+     {
+      "source": "config",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "esphome",
+      "files": 2,
+      "present": true
+     },
+     {
+      "source": "entries",
+      "entries": 3,
+      "present": true,
+      "scope": "helpers"
+     }
+    ]
+   },
+   "files": {
+    "automations.yaml": "- id: prod_heating\n  triggers:\n  - trigger: state\n    entity_id: light.desk\n- id: morning_light\n  triggers:\n  - trigger: state\n    entity_id: light.desk\n"
+   },
+   "expect": {
+    "answer": {
+     "entities": [
+      {
+       "location": "automations.yaml",
+       "path": "[1].triggers[0].entity_id",
+       "key": "entity_id",
+       "matched_value": "light.desk",
+       "source": "config"
+      },
+      {
+       "location": "config_entry:01GROUP",
+       "path": "options.entities[0]",
+       "key": "entities",
+       "matched_value": "light.desk",
+       "source": "entries",
+       "entry_id": "01GROUP",
+       "domain": "group",
+       "title": "Desk lights"
+      }
+     ],
+     "searched": [
+      {
+       "source": "config",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "esphome",
+       "files": 2,
+       "present": true
+      },
+      {
+       "source": "entries",
+       "entries": 3,
+       "present": true,
+       "scope": "helpers"
+      }
+     ]
+    },
+    "hidden": 3,
+    "masked": 0
+   }
+  },
+  {
    "id": "templates",
    "why": "rows by template:<unique_id>; one without a unique_id is hidden (D-141)",
    "row": "companion GET /v1/config/templates",
