@@ -502,6 +502,7 @@ func contractPosArgs(f *contractFixture) map[string][]string {
 		"helper ls":                  nil,
 		"helper show":                {"guest_mode"},
 		"config files":               nil,
+		"config trash ls":            nil,
 		"ref scan":                   {"light.kitchen"},
 		"grep":                       {"kitchen"},
 		"ref validate":               nil,

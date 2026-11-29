@@ -42,7 +42,8 @@ func cr201Py(t *testing.T, program, stdin string) string {
 
 // cr201Seed writes files (config-relative path → content) into /config and
 // removes the paths in drop on cleanup — and every trash batch whose manifest
-// names one of them, with that manifest.
+// (or, once restored, whose <trash_id>.restored.json record) names one of
+// them, with that manifest or record.
 func cr201Seed(t *testing.T, files map[string]string, drop ...string) {
 	t.Helper()
 	raw, _ := json.Marshal(files)
@@ -65,11 +66,12 @@ def rm(full):
         os.remove(full)
 for p in drop:
     rm(os.path.join("/config", p))
-for m in glob.glob("/config/.hactl_backups/trash/*.manifest.json"):
-    path = json.load(open(m)).get("path", "")
-    if any(path == p or path.startswith(p + "/") for p in drop):
-        rm(m[: -len(".manifest.json")])
-        rm(m)
+for suffix in (".manifest.json", ".restored.json"):
+    for m in glob.glob("/config/.hactl_backups/trash/*" + suffix):
+        path = json.load(open(m)).get("path", "")
+        if any(path == p or path.startswith(p + "/") for p in drop):
+            rm(m[: -len(suffix)])
+            rm(m)
 `)
 		cmd.Stdin = strings.NewReader(string(raw))
 		_ = cmd.Run()

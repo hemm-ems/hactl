@@ -32,9 +32,8 @@ var configRmCmd = &cobra.Command{
 		"a plain !include, and a directory over 5,000 files or 500 MB; its reason is printed as it gave it. A " +
 		"path Home Assistant loads through !include_dir_* is checked with check_config before and after the " +
 		"move and moved back when the move adds an error or warning line.\n\n" +
-		"Without --confirm it prints what would move: kind, files, bytes and the first 20 paths. Until " +
-		"'config trash restore' exists, restore by moving the path back in the File editor; the result says " +
-		"exactly which move.",
+		"Without --confirm it prints what would move: kind, files, bytes and the first 20 paths. The result " +
+		"names the trash id; 'hactl config trash restore <trash_id>' moves it back.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigRm(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -228,7 +227,7 @@ func configRmValidation(dry *companion.ConfigRmResponse) string {
 // trash holds, and the path must be gone from where it was.
 func configRmResult(ctx context.Context, w io.Writer, cc *companion.Client, moved *companion.ConfigRmResponse) error {
 	location := moved.Trash + "/" + moved.Path
-	restore := "move " + location + " back to " + moved.Path + " (File editor or a shell; there is no config trash restore yet)"
+	restore := "hactl config trash restore " + moved.TrashID
 	r := done("move a config path to the trash").
 		with("path", moved.Path).
 		with("kind", moved.Kind).

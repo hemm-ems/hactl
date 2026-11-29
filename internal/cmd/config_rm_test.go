@@ -215,7 +215,7 @@ func TestConfigRmConfirmReportsTheTrashAndTheRestore(t *testing.T) {
 		"moved notebooks (dir, 2 files, 300 bytes) to " + loc,
 		"validated: no — Home Assistant does not load it",
 		"in the trash: 2 files, 300 bytes",
-		"restore: move " + loc + " back to notebooks (File editor or a shell; there is no config trash restore yet)",
+		"restore: hactl config trash restore 20261129T120000Z",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("result lacks %q:\n%s", want, out)

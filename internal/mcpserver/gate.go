@@ -53,6 +53,7 @@ var readCommands = map[string]bool{
 	"hactl config entries":             true,
 	"hactl config file":                true,
 	"hactl config files":               true,
+	"hactl config trash ls":            true,
 	"hactl config flow-inspect":        true,
 	// config show is read-only: diagnostics is a plain GET. Its options-flow
 	// fallback is opt-in (--probe-options-flow) and, when used, starts then
@@ -118,6 +119,7 @@ var writeCommands = map[string]bool{
 	"hactl config flow-step":           true,
 	"hactl config options":             true,
 	"hactl config rm":                  true,
+	"hactl config trash restore":       true,
 	"hactl dash create":                true,
 	"hactl dash delete":                true,
 	"hactl dash replace":               true,

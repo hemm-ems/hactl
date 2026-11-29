@@ -221,7 +221,7 @@ func e2eSweepSnapshot(t *testing.T) map[string]string {
 	var out bytes.Buffer
 	c := exec.CommandContext(t.Context(), "docker", "exec", "hactl-companion-test-ha", "sh", "-c",
 		"cd /config && find . \\( -name .storage -o -name deps -o -name tts \\) -prune -o -type f \\( -name '*.yaml' -o -name '*.yml' \\) -print | sort | xargs sha1sum; "+
-			"echo '--- backups'; ls -1 .hactl_backups 2>/dev/null | sort")
+			"echo '--- backups'; ls -1 .hactl_backups 2>/dev/null | sort; echo '--- trash'; ls -1a .hactl_backups/trash 2>/dev/null | sort")
 	c.Stdout, c.Stderr = &out, &out
 	if err := c.Run(); err != nil {
 		t.Fatalf("hashing /config in the container: %v\n%s", err, out.String())
@@ -410,6 +410,8 @@ type e2eSweepSeed struct {
 	// show --probe-options-flow` would run the probe; "" when the tier's HA
 	// has none.
 	probeEntry string
+	// trashID is the seeded trash batch `config trash restore` is aimed at.
+	trashID string
 }
 
 const (
@@ -421,6 +423,9 @@ const (
 	e2eSweepDash      = "pg-sweep"
 	// e2eSweepOrphan is a directory of /config nothing loads: `config rm`'s target.
 	e2eSweepOrphan = "pg_sweep_orphan"
+	// e2eSweepTrashed is a file the seed moves into the trash, so `config trash
+	// restore` has a batch whose dry run answers and whose plan the policy sees.
+	e2eSweepTrashed = "pg_sweep_trashed.yaml"
 )
 
 // e2eSweepAutoYAML is the seeded automation; it switches the seeded helper,
@@ -570,6 +575,23 @@ func seedE2ESweep(t *testing.T, sweepDir string) e2eSweepSeed {
 		_ = exec.CommandContext(context.Background(), "docker", "exec", "hactl-companion-test-ha", "rm", "-rf", "/config/"+e2eSweepOrphan).Run()
 	})
 
+	// `config trash restore`'s target: a batch moved by the owner's client
+	// (no policy) before the sweep, so the restore's dry run names a plan.
+	trashed := exec.CommandContext(t.Context(), "docker", "exec", "hactl-companion-test-ha", "sh", "-c",
+		"echo 'pg: trashed' > /config/"+e2eSweepTrashed)
+	if out, err := trashed.CombinedOutput(); err != nil {
+		t.Fatalf("seeding %s: %v\n%s", e2eSweepTrashed, err, out)
+	}
+	moved, err := testClient.RemoveConfigPath(t.Context(), e2eSweepTrashed, false)
+	if err != nil {
+		t.Fatalf("seeding the trash: config rm %s: %v", e2eSweepTrashed, err)
+	}
+	s.trashID = moved.TrashID
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.Background(), "docker", "exec", "hactl-companion-test-ha", "sh", "-c", //nolint:gosec // G204: fixed container; the trash path is the companion's own answer
+			"rm -rf /config/"+e2eSweepTrashed+" /config/"+moved.Trash+" /config/"+moved.Trash+".manifest.json /config/"+moved.Trash+".restored.json").Run()
+	})
+
 	backups := filepath.Join(sweepDir, "backups")
 	if err := os.MkdirAll(backups, 0o700); err != nil {
 		t.Fatal(err)
@@ -611,6 +633,7 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("companion", "wireguard", "down"),
 		c("config", "delete", s.entry),
 		c("config", "rm", e2eSweepOrphan),
+		c("config", "trash", "restore", s.trashID),
 		c("config", "options", s.entry),
 		c("config", "flow-start", "demo"),
 		c("config", "flow-step", "pg_sweep_no_such_flow", "--data", "{}"),
@@ -951,6 +974,7 @@ func TestE2EPolicySweepReadsDenyAllCLI(t *testing.T) {
 		{"config", "file", "automations.yaml"},
 		{"config", "files"},
 		{"config", "show", seed.entry},
+		{"config", "trash", "ls"},
 		{"dash", "grep", e2eSweepHelperEnt},
 		{"dash", "ls"},
 		{"dash", "resources"},
