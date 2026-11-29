@@ -1079,7 +1079,7 @@ hactl config block template.yaml '[3]'            # the fourth block of a list-r
 ```
 
 `files`/`file`/`block` read the config directory **through the companion**;
-with `rm` (below) they are the only `config` subcommands that need it. `file` without `--raw` returns
+with `rm` and `trash` (below) they are the only `config` subcommands that need it. `file` without `--raw` returns
 the merged document (an `automation: !include automations.yaml` line comes back
 as the inlined list); `--raw` returns the file's own bytes. `block` matches
 `id:` or `alias:` on the direct items of a top-level list (automations.yaml),
@@ -1118,11 +1118,10 @@ ever loaded, and `config files` does not list it. Nothing expires from the
 trash (D-265). A symlink is moved as the link and never followed. A trailing
 `/` is dropped (`config rm appdaemon/` is `config rm appdaemon`).
 
-**Restoring:** `config trash restore` does not exist yet. Until then a restore
-is a manual move: in the File editor add-on (or a shell), move
-`.hactl_backups/trash/<trash_id>/<path>` back to `<path>`. The result of the
-`--confirm` run prints exactly that line. A restored file Home Assistant loads
-takes effect after a restart or the domain's reload.
+**Restoring:** `hactl config trash restore <trash_id>` moves the batch back
+(below). The result of the `--confirm` run prints that line with its id. A
+restored file Home Assistant loads takes effect after a restart or the
+domain's reload.
 
 **Refused**, with nothing moved. The companion decides; hactl prints its
 reason verbatim and exits 1 (D-266):
@@ -1194,7 +1193,7 @@ bytes`, or a warning when that read disagrees), and gives the restore line:
 moved appdaemon (dir, 57 files, 1234567 bytes) to .hactl_backups/trash/20261129T143005Z/appdaemon
 validated: no — Home Assistant does not load it
 in the trash: 57 files, 1234567 bytes
-restore: move .hactl_backups/trash/20261129T143005Z/appdaemon back to appdaemon (File editor or a shell; there is no config trash restore yet)
+restore: hactl config trash restore 20261129T143005Z
 ```
 
 `--json` gives the plan as `details` (`path`, `kind`, `files`, `bytes`, `paths`,
@@ -1210,6 +1209,126 @@ look in `.hactl_backups/trash/` before running it again. Under a policy profile
 the plan is `delete file:<path>` plus `delete file:<p>` for every path the
 move takes (D-267). The built-in deny on `file:hactl/**` refuses every write
 there under every profile (D-268).
+
+```bash
+hactl config trash ls                                  # every batch config rm left in the trash, newest first
+hactl config trash restore 20261129T143005Z            # dry-run: what would come back, and whether check_config runs
+hactl config trash restore 20261129T143005Z --confirm  # move it back to where it was
+```
+
+`config trash ls` lists what `config rm` moved into `.hactl_backups/trash/`,
+**through the companion**, one row per batch, newest first:
+
+```
+trash_id          moved_at                   path       kind  files  bytes    validated  status
+20261129T150210Z  2026-11-29T15:02:10+00:00  old.yaml   file  1      12       no         occupied
+20261129T143005Z  2026-11-29T14:30:05+00:00  appdaemon  dir   57     1234567  no         ok
+20261128T090000Z  -                          -          -     -      -        -          problem: its manifest cannot be read; restore it by hand
+```
+
+- `validated` is the removal's: `yes` when `check_config` ran before and after
+  the move.
+- `status` is `ok` when the listing finds nothing in the way of a restore,
+  `occupied` when something exists at the original path again (a restore
+  refuses and never overwrites it), and `problem: <reason>` for a damaged
+  batch, in the companion's words: no manifest, a manifest that cannot be read
+  or names a path a restore may not write, or one that disagrees with the disk.
+  A damaged batch is listed, never hidden. A restore refuses it, so the File
+  editor is the way to put it back by hand.
+- The listing compares each entry's presence, kind and size. Only the restore
+  compares every sha256, so `ok` does not promise the restore passes.
+- A batch already restored is not listed. Nothing expires from the trash.
+- An empty trash prints `the trash is empty` (`[]` under `--json`).
+- `--json` is the companion's rows as it gave them, an array of `trash_id`,
+  `trash` (the batch directory), `moved_at`, `path`, `kind`, `files`, `bytes`,
+  `loaded`, `validated`, `occupied`, and `problem` only on a damaged batch.
+  With an unreadable manifest a row has only `trash_id`, `trash` and `problem`.
+
+`config trash restore <trash_id>` moves a batch back to its original path
+with one rename, **through the companion**, and never overwrites anything. It
+is dry-run by default. The dry run makes every check the move makes, the
+sha256 of every file included, and refuses with the same answer:
+
+```
+dry-run: would restore a config path from the trash
+  trash_id:   20261129T143005Z
+  path:       appdaemon
+  kind:       dir
+  files:      57
+  bytes:      1234567
+  restored:   the first 20 of 57
+    appdaemon/apps/apps.yaml
+    appdaemon/apps/heating.py
+    …
+  more:       and 37 more
+  recreated:  none
+  loaded:     false
+  validation: none — the removal was not validated and Home Assistant does not load appdaemon now, so it is restored without check_config
+  from:       .hactl_backups/trash/20261129T143005Z/appdaemon
+use --confirm to restore it
+```
+
+`restored` is every file and symlink that comes back, the list `config rm`
+moved, and a file has its own path as the one line. `recreated` lists the
+parent directories that no longer exist and are created again, outermost
+first. Only the path's own ancestors are ever created.
+
+**Validation.** `loaded: true` means the restore runs `check_config` before
+and after the move back. That happens when the removal was validated, or when
+Home Assistant would load the path now (a plain `!include` target, or a
+`*.yaml` an `!include_dir_*` tree reaches). An error or warning line the move
+adds puts the path back into the trash, and the run fails with Home
+Assistant's lines (400). A line that was already there does not block. When
+the check cannot run, nothing is restored, or the path goes back into the
+trash, and the run exits 1 (503).
+
+**Refused**, with nothing restored. The companion decides; hactl prints its
+reason verbatim and exits 1:
+
+- an id that is not a trash id (400), and an id with no batch (404);
+- **a batch already restored** (409, naming its `<trash_id>.restored.json`
+  record). A restore is not repeatable;
+- something at the original path again, a file, a directory or a symlink,
+  dangling or not (409);
+- a damaged batch, and one whose bytes no longer match its manifest (409, with
+  no override; restore it by hand);
+- a parent of the path that is now a file or a symlink, or that another batch
+  holds (409, naming the batch to restore first);
+- a path or an entry `config rm` would refuse now: the path guard, Home
+  Assistant's own files, `hactl/` (409);
+- a rename the filesystem refuses (409).
+
+The `--confirm` run prints what came back and reads it back through the
+companion: the path in the config directory (`in place: 57 files, 1234567
+bytes`, or a warning when that read disagrees) and the trash listing, which no
+longer lists the batch (a warning when it still does):
+
+```
+restored appdaemon (dir, 57 files, 1234567 bytes) from .hactl_backups/trash/20261129T143005Z
+validated: no — check_config did not run (the removal was not validated and Home Assistant does not load it now)
+in place: 57 files, 1234567 bytes
+record: .hactl_backups/trash/20261129T143005Z.restored.json
+```
+
+A run that recreated directories adds `recreated: <dir>, …`. The restored path
+reaches Home Assistant after a restart or the domain's reload; hactl does
+neither. `--json` gives the plan as `details` (`trash_id`, `path`, `kind`,
+`files`, `bytes`, `restored` (the first 20), `more`, `recreated`, `loaded`,
+`validation`, `from`) and the result as `details` with `trash_id`, `trash`,
+`path`, `kind`, `files`, `bytes`, `restored` (every path), `recreated`,
+`loaded`, `validated`, `record`, and `in_place` (`{files, bytes}` as read back;
+absent when that read failed, which is a warning).
+
+A confirmed restore is sent once and never retried. If it fails with a 5xx or
+a lost answer, it may have happened, and the error says to check `hactl config
+trash ls` and the path before running it again; run again after a restore
+that did happen, it is a 409. A validation that fails after the move (400)
+says the batch is back in the trash. Under a policy profile the plan is
+`create file:<path>` plus `create file:<p>` for every path in `restored` and
+every directory in `recreated` (D-282): the confirmed run sends the dry run
+first, and the restore only for the same id. The built-in deny on
+`file:hactl/**` refuses a restore into `hactl/` under every profile (D-268).
+`config trash ls` is `read file:*` on every file (D-281).
 
 `entries --json` carries values, not the table's renderings: `disabled_by` is
 `""` when the entry is enabled (the same shape `config show --json` gives) and
@@ -1905,7 +2024,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 | `dashboard:<url_path>`, `dashboard:<url_path>/views/<path>` | create, edit, delete |
 | `config_entry:<id>` | create, edit, delete |
 | `config_entry:<id>/options` | edit |
-| `file:<path>` | edit, delete |
+| `file:<path>` | create, edit, delete |
 | `service:<domain>.<service>` | control |
 | `system:wireguard` | control, edit |
 | `system:cache` | edit, delete |
@@ -2004,6 +2123,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `stats clear <id>…`, `stats clear --orphaned` | `delete entity:{id}/stats` for each statistic the run clears — named ids before anything else is decided, `--orphaned` for the ones its verdicts clear; an external statistic (`domain:name`) has no address and is refused under every profile (`fail-closed: no address`, D-257) |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
 | `config rm <path>` | `delete file:<path>` + `delete file:<p>` for every path the move takes — the companion's dry run lists them, a directory's every file and symlink (D-267); the `--confirm` run sends the dry run first and the move only for the same path. A path or a moved path the grammar cannot address (a `.`, `..` or `block` segment) is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
+| `config trash restore <id>` | `create file:<path>` + `create file:<p>` for every path in the companion's dry run's `restored` and every directory in its `recreated` (D-282); the `--confirm` run sends the dry run first and the restore only for the same id. A path the grammar cannot address is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
 | `config flow-start`, `config flow-step`, `config flow-inspect` | `create` on every config entry id (and `edit` too for `flow-step` and `flow-inspect`: the flow may be reconfiguring an existing entry). `flow-inspect` is checked like a step because asking Home Assistant for a flow runs its current step — it can finish the flow |
@@ -2086,6 +2206,7 @@ While a profile is in effect, **what a command reads is filtered before the comm
 | dashboards, a dashboard's views | `read dashboard:<u>`; a denied view is dropped from the config, counted |
 | config files and blocks | `read file:<path>` as one body: a denied block refuses the file, and so does every automation, script or template entity in it whose config the profile may not read (D-217) |
 | `grep` and `ref scan` hits | config: `read file:<path>`, plus the typed owner a hit lies in; esphome: `read file:<path>` alone; entries: `read config_entry:<entry_id>/options` (D-263) |
+| the trash (`config trash ls`) | `read file:*` on every file, kind-wide: a row names an original path and a trash directory the request cannot name, so a read deny on any file refuses the listing (D-281) |
 | config entries, flows | `read config_entry:<id>` |
 | logs, repairs | `read system:logs` |
 | logbook (`changes`) | each row by `read entity:<e>`; a row without an entity is shown, unless the profile reads nothing at all (D-214); the row's context (`context_entity_id`, its name, state and message) masked without `read entity:<context>` (D-196) |
