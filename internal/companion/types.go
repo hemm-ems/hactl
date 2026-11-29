@@ -54,6 +54,46 @@ type ConfigRmResponse struct {
 	Trash     string   `json:"trash"`
 }
 
+// ConfigTrashResponse is the response from GET /v1/config/trash: every batch
+// config rm left in the trash and no restore has closed, newest first.
+type ConfigTrashResponse struct {
+	Batches []TrashBatch `json:"batches"`
+}
+
+// TrashBatch is one batch in the trash. A batch whose manifest cannot be read
+// carries only TrashID, Trash and Problem; the pointer fields stay nil then,
+// so a field the companion did not send is never rendered as a zero.
+type TrashBatch struct {
+	TrashID   string  `json:"trash_id"`
+	Trash     string  `json:"trash"`
+	MovedAt   *string `json:"moved_at,omitempty"`
+	Path      *string `json:"path,omitempty"`
+	Kind      *string `json:"kind,omitempty"`
+	Files     *int    `json:"files,omitempty"`
+	Bytes     *int64  `json:"bytes,omitempty"`
+	Loaded    *bool   `json:"loaded,omitempty"`
+	Validated *bool   `json:"validated,omitempty"`
+	Occupied  *bool   `json:"occupied,omitempty"`
+	Problem   *string `json:"problem,omitempty"`
+}
+
+// TrashRestoreResponse is the response from POST /v1/config/trash/restore,
+// the dry run (Status "dry_run") and the restore (Status "restored") alike.
+// Validated is set on the restore only.
+type TrashRestoreResponse struct {
+	Status    string   `json:"status"`
+	TrashID   string   `json:"trash_id"`
+	Trash     string   `json:"trash"`
+	Path      string   `json:"path"`
+	Kind      string   `json:"kind"`
+	Files     int      `json:"files"`
+	Bytes     int64    `json:"bytes"`
+	Restored  []string `json:"restored"`
+	Recreated []string `json:"recreated"`
+	Loaded    bool     `json:"loaded"`
+	Validated bool     `json:"validated"`
+}
+
 // ConfigBlockResponse is the response from GET /v1/config/block.
 type ConfigBlockResponse struct {
 	Path    string `json:"path"`

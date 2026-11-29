@@ -316,3 +316,24 @@ func (r *ConfigRmResponse) Identity() []degeneracy.Field {
 		{Name: "path", Value: &r.Path},
 	}
 }
+
+// Identity reports which batch a trash row is. Every other field is absent on
+// a batch whose manifest cannot be read, which is a real answer the listing
+// shows as a problem; the id and the directory it names are always sent.
+func (b *TrashBatch) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "trash_id", Value: &b.TrashID},
+		{Name: "trash", Value: &b.Trash},
+	}
+}
+
+// Identity reports what the restore did, which batch it was and where it
+// lands. Restored and recreated are legitimately empty — an empty directory
+// restores no file, a parent that exists is not recreated.
+func (r *TrashRestoreResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "status", Value: &r.Status},
+		{Name: "trash_id", Value: &r.TrashID},
+		{Name: "path", Value: &r.Path},
+	}
+}

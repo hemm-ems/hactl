@@ -196,6 +196,38 @@ func (c *Client) RemoveConfigPath(ctx context.Context, path string, dryRun bool)
 	return &r, decodeResponse("/v1/config/file", data, &r)
 }
 
+// ListTrash calls GET /v1/config/trash: every batch config rm left in the
+// trash that no restore has closed, newest first (D-280).
+func (c *Client) ListTrash(ctx context.Context) (*ConfigTrashResponse, error) {
+	data, err := c.doGet(ctx, "/v1/config/trash", nil)
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigTrashResponse
+	return &r, decodeResponse("/v1/config/trash", data, &r)
+}
+
+// RestoreTrash calls POST /v1/config/trash/restore with {trash_id, dry_run}:
+// it moves a trash batch back to its original path (companion D-8, C-20). The
+// dry run writes nothing; the confirmed restore is sent exactly once (D-283),
+// because it is not repeatable — a retry after a restore that happened is a
+// 409, and a 500 after the rename means the path is back already.
+func (c *Client) RestoreTrash(ctx context.Context, trashID string, dryRun bool) (*TrashRestoreResponse, error) {
+	body, err := json.Marshal(map[string]any{"trash_id": trashID, "dry_run": dryRun})
+	if err != nil {
+		return nil, fmt.Errorf("encoding trash restore body: %w", err)
+	}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doPostBody(ctx, "/v1/config/trash/restore", nil, string(body), mimeJSON)
+	if err != nil {
+		return nil, err
+	}
+	var r TrashRestoreResponse
+	return &r, decodeResponse("/v1/config/trash/restore", data, &r)
+}
+
 // ReadConfigBlock calls GET /v1/config/block?path=<path>&id=<id>.
 func (c *Client) ReadConfigBlock(ctx context.Context, path, id string) (*ConfigBlockResponse, error) {
 	q := url.Values{"path": {path}, "id": {id}}

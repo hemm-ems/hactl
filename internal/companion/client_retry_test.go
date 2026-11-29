@@ -99,11 +99,12 @@ func TestContentTypePerEndpoint(t *testing.T) {
 	c := New(srv.URL, "t")
 	ctx := context.Background()
 	_, _ = c.RefReplace(ctx, "a", "b", true, nil)
+	_, _ = c.RestoreTrash(ctx, "20261129T143005Z", true)
 	_, _ = c.CreateHelper(ctx, "x:\n  name: y\n", "input_boolean")
 	_, _ = c.CreateTemplate(ctx, "x", "sensor")
 	_, _ = c.WriteScriptDef(ctx, "x", "x:\n  sequence: []\n", true)
 
-	wantJSON := []string{"POST /v1/ref/replace", "POST /v1/config/helper"}
+	wantJSON := []string{"POST /v1/ref/replace", "POST /v1/config/helper", "POST /v1/config/trash/restore"}
 	for _, key := range wantJSON {
 		if seen[key] != mimeJSON {
 			t.Errorf("%s Content-Type = %q, want %q", key, seen[key], mimeJSON)
@@ -117,11 +118,63 @@ func TestContentTypePerEndpoint(t *testing.T) {
 	}
 }
 
-// TestConfirmedConfigRmIsNeverRetried (D-269): the move a confirmed `config rm`
-// sends is idempotent by method but not by effect — a 5xx after the rename
-// would, retried, find the path gone and answer 404 over a move that happened.
-// It is sent once; the dry run, which changes nothing, still retries.
-func TestConfirmedConfigRmIsNeverRetried(t *testing.T) {
+// TestConfirmedWritesAreNeverRetried (D-269, D-283): the confirmed send of a
+// write that is not repeatable goes out exactly once, whatever comes back — a
+// 5xx or a connection dropped before the answer. `config rm`'s move would,
+// retried, find the path gone and answer 404 over a move that happened; a
+// `config trash restore` that happened answers a retry 409. Only the signed-401
+// re-sign survives the send-once mark. The rm dry run, a DELETE that changes
+// nothing, still retries a 5xx.
+func TestConfirmedWritesAreNeverRetried(t *testing.T) {
+	sends := []struct {
+		name string
+		send func(*Client) error
+	}{
+		{"config rm --confirm", func(c *Client) error {
+			_, err := c.RemoveConfigPath(context.Background(), "x", false)
+			return err
+		}},
+		{"config trash restore --confirm", func(c *Client) error {
+			_, err := c.RestoreTrash(context.Background(), "20261129T143005Z", false)
+			return err
+		}},
+	}
+	failures := []struct {
+		name string
+		fail func(http.ResponseWriter)
+	}{
+		{"503", func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }},
+		{"500", func(w http.ResponseWriter) { w.WriteHeader(http.StatusInternalServerError) }},
+		{"connection dropped", func(w http.ResponseWriter) {
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				panic("the test server's writer cannot be hijacked")
+			}
+			conn, _, err := hj.Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+		}},
+	}
+	for _, s := range sends {
+		for _, f := range failures {
+			t.Run(s.name+"/"+f.name, func(t *testing.T) {
+				var calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					calls.Add(1)
+					f.fail(w)
+				}))
+				defer srv.Close()
+				if err := s.send(New(srv.URL, "t")); err == nil {
+					t.Fatalf("a %s was reported as success", f.name)
+				}
+				if got := calls.Load(); got != 1 {
+					t.Errorf("sent %d times, want exactly 1", got)
+				}
+			})
+		}
+	}
+
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if calls.Add(1) == 1 {
@@ -132,20 +185,10 @@ func TestConfirmedConfigRmIsNeverRetried(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"dry_run","path":"x","kind":"file","files":1,"bytes":1,"moved":["x"],"loaded":false}`))
 	}))
 	defer srv.Close()
-	c := New(srv.URL, "t")
-
-	if _, err := c.RemoveConfigPath(context.Background(), "x", true); err != nil {
-		t.Fatalf("the dry run should recover after one 5xx: %v", err)
+	if _, err := New(srv.URL, "t").RemoveConfigPath(context.Background(), "x", true); err != nil {
+		t.Fatalf("the rm dry run should recover after one 5xx: %v", err)
 	}
 	if got := calls.Load(); got != 2 {
-		t.Errorf("the dry run was sent %d times, want 2 (one retry)", got)
-	}
-
-	calls.Store(0)
-	if _, err := c.RemoveConfigPath(context.Background(), "x", false); err == nil {
-		t.Fatal("the confirmed move answered 503 and was reported as success")
-	}
-	if got := calls.Load(); got != 1 {
-		t.Errorf("the confirmed move was sent %d times, want exactly 1 (D-269)", got)
+		t.Errorf("the rm dry run was sent %d times, want 2 (one retry)", got)
 	}
 }
