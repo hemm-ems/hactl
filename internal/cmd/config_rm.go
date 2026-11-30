@@ -122,10 +122,56 @@ func configRmError(path string, err error, confirmed bool) error {
 			out.text += ": " + msg
 		}
 	}
+	switch validationRefusalOf(err) {
+	case validationUnavailable:
+		out.text += " — nothing changed: " + path + " is where it was and nothing is in the trash"
+		return out
+	case validationAddedProblems:
+		out.text += " — moved back: " + path + " is where it was and nothing is in the trash"
+		return out
+	}
 	if status, ok := haapi.HTTPStatus(err); confirmed && (!ok || status >= 500) {
 		out.text += " — the move may have happened: look in .hactl_backups/trash/ before running it again"
 	}
 	return out
+}
+
+// validationRefusal is which of the companion's two validation refusals an
+// error is (D-311): the change was undone or never made, and the companion
+// says which. Every write the companion validates (PUT, DELETE of a config
+// path, a trash restore) answers through the same check (its C-6, D-9).
+type validationRefusal int
+
+const (
+	notAValidationRefusal validationRefusal = iota
+	// validationAddedProblems is the 400 "Config validation failed: <change>
+	// adds: <lines>. <undo>": check_config after the change has an error or
+	// warning line it did not have before, and the change was undone.
+	validationAddedProblems
+	// validationUnavailable is the 503 "Config validation could not run:
+	// <reason>. <note>": before the change, nothing was done; after it, the
+	// change was undone. Either way nothing changed, so it is not one of the
+	// 5xx that may have happened (D-269, D-283). An undo that fails is the
+	// companion's 500, which keeps that hedge.
+	validationUnavailable
+)
+
+// validationRefusalOf reads the refusal off the status and the start of the
+// companion's message, which survives the client's 500-byte cap on the body
+// even when the undo note at its end does not.
+func validationRefusalOf(err error) validationRefusal {
+	var se *haapi.HTTPStatusError
+	if !errors.As(err, &se) {
+		return notAValidationRefusal
+	}
+	msg := companionErrorMessage(se.Body)
+	switch {
+	case se.Status == http.StatusBadRequest && strings.HasPrefix(msg, "Config validation failed:"):
+		return validationAddedProblems
+	case se.Status == http.StatusServiceUnavailable && strings.HasPrefix(msg, "Config validation could not run:"):
+		return validationUnavailable
+	}
+	return notAValidationRefusal
 }
 
 // configRmFailedError is the error config rm ends with: its own wording over the
@@ -215,6 +261,15 @@ func configRmPreview(w io.Writer, dry *companion.ConfigRmResponse, note *planPol
 		render(w)
 }
 
+// validatedMeaning is what `validated: yes` says (D-311): the change added no
+// error or warning line to check_config's report, compared with the report
+// before it with line and column numbers ignored and each line counted
+// (companion D-9). It does not say the configuration is free of problems: a
+// line that was already there stays, and never blocks the change.
+func validatedMeaning(change string) string {
+	return "the " + change + " added no error or warning line to check_config's report (problems already there may remain)"
+}
+
 func configRmValidation(dry *companion.ConfigRmResponse) string {
 	if dry.Loaded {
 		return "check_config before and after the move — a new error or warning line moves it back"
@@ -244,7 +299,7 @@ func configRmResult(ctx context.Context, w io.Writer, cc *companion.Client, move
 		text("moved %s (%s, %d files, %d bytes) to %s", moved.Path, moved.Kind, moved.Files, moved.Bytes, location)
 	switch {
 	case moved.Validated:
-		r.text("validated: yes — check_config found no new error or warning line")
+		r.text("validated: yes — %s", validatedMeaning("move"))
 	case moved.Loaded:
 		r.text("validated: no — this deployment has no config validator")
 	default:

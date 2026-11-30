@@ -69,13 +69,19 @@ var refReplaceCmd = &cobra.Command{
 var refValidateCmd = &cobra.Command{
 	Use:   "validate",
 	Short: "Find dangling entity references — pointers to entities that no longer exist",
-	Long: "Sweep every YAML config file (via the companion, following !include) and every dashboard for " +
-		"entity_id references, then report the ones that no longer map to a live Home Assistant entity. " +
+	Long: "Sweep every YAML config file (via the companion, following !include), the ESPHome node files " +
+		"under esphome/, the options of every helper config entry and every dashboard for entity_id " +
+		"references, then report the ones that no longer map to a live Home Assistant entity. The line " +
+		"above the findings names what was searched, with counts; the options of config entries other " +
+		"than helpers are not read (the companion reads the helper domains alone here), and a companion " +
+		"older than v2026.11.4 reads the include graph alone, which the answer says. " +
 		"The live set is the union of the entity registry and the current states, so state-only entities " +
 		"(sun.sun, zone.home, weather.*, template sensors) are not falsely flagged.\n\n" +
 		"Conservative by design: only values in known entity-holding positions are checked " +
 		"(entity_id/entity in config; entity/entities/badges/camera_image in dashboards), so service " +
-		"names like `light.turn_on` are never mistaken for entities. Two blind spots are the accepted " +
+		"names like `light.turn_on` are never mistaken for entities; an ESPHome node is read like a config " +
+		"file, a helper's options by the keys its config flow keeps entities under (entities, entity_ids, " +
+		"entity_id, source, heater, target_sensor, …). Two blind spots are the accepted " +
 		"trade for zero false positives: entities embedded in templates (`{{ states('sensor.x') }}`) and " +
 		"entities under non-standard custom-card keys are not detected. validate reports; it does not fix " +
 		"— rename each dangling id with `hactl ref replace <old> <new>`.\n\n" +
@@ -83,7 +89,8 @@ var refValidateCmd = &cobra.Command{
 		"restored ghost — registered, only its restored state left, the entities `ent delete` removes — " +
 		"is reported with status ghost, and counts toward --exit-code; --ghosts=false counts it as live.\n\n" +
 		"validate reads these sources: the entity registry and live states (whose union is the live set), " +
-		"the config files, every dashboard, the energy configuration, and — for the ghost rule — the " +
+		"the config files, the ESPHome node files and the helpers' options, every dashboard, the energy " +
+		"configuration, and — for the ghost rule — the " +
 		"config entries. Any source it could not read makes the answer partial, " +
 		"and the answer says so: in plain text the report body names each unread source, why, and how " +
 		"many dashboards of how many were swept. Under --exit-code or --json — where the answer is a CI " +
@@ -755,16 +762,47 @@ var (
 	dashEntityKeys   = map[string]bool{
 		"entity": true, "entity_id": true, "camera_image": true, "entities": true, "badges": true,
 	}
+	// helperOptionEntityKeys is the same allowlist for a helper config
+	// entry's options (D-310): the option keys the helper domains the
+	// companion reads over `entries` (D-10) keep their source entities under,
+	// read off each domain's config flow (its EntitySelector fields, HA
+	// 2026.11.2; random, template and tod have none). A
+	// template helper's `state` and the like are Jinja, the blind spot config
+	// files have too, so they are not on it.
+	helperOptionEntityKeys = map[string]bool{
+		// filter, history_stats, statistics, switch_as_x, threshold, trend
+		"entity_id": true, "entity": true,
+		"entities":   true, // group
+		"entity_ids": true, // min_max
+		"source":     true, // derivative, integration, utility_meter
+		// generic_thermostat; target_sensor and humidifier also generic_hygrostat
+		"heater": true, "target_sensor": true, "humidifier": true,
+		// mold_indicator
+		"indoor_temp_sensor": true, "outdoor_temp_sensor": true, "indoor_humidity_sensor": true,
+	}
 )
+
+// entityPosition reports whether a /v1/ref/entities row sits in a known
+// entity-holding position of its source (D-310): an ESPHome node file names
+// Home Assistant entities under the same keys as a config file
+// (`platform: homeassistant` + `entity_id`, an action's `entity_id`), a
+// helper's options under helperOptionEntityKeys.
+func entityPosition(e *companion.RefEntity) bool {
+	if e.Ref().SourceOrConfig() == companion.RefSourceEntries {
+		return helperOptionEntityKeys[e.Key]
+	}
+	return configEntityKeys[e.Key]
+}
 
 // danglingRef is one entity reference found in a known entity position whose
 // value is not in the live set.
 type danglingRef struct {
-	source   string // "config" | "dashboard" | "energy"
+	source   string // "config" | "esphome" | "entries" | "dashboard" | "energy"
 	location string
 	path     string
 	entity   string
-	status   string // refStatusDangling | refStatusGhost (D-287)
+	status   string             // refStatusDangling | refStatusGhost (D-287)
+	entry    companion.EntryRef // an entries row's helper, for the text location
 }
 
 // The two statuses of a `ref validate` row (D-287).
@@ -776,21 +814,22 @@ const (
 // collectEnergyEntityRefs is validate's energy half (D-285): every
 // entity-shaped string of the energy configuration, under any key. No
 // configuration is a complete zero.
-func collectEnergyEntityRefs(ctx context.Context, ws *haapi.WSClient) ([]danglingRef, error) {
+//
+// words is the half's words for the `searched:` line, as ref scan's.
+func collectEnergyEntityRefs(ctx context.Context, ws *haapi.WSClient) (refs []danglingRef, words string, err error) {
 	doc, err := ws.EnergyPrefsDocument(ctx)
 	switch {
 	case isEnergyAbsent(err):
-		return nil, nil
+		return nil, "energy none (not set up)", nil
 	case err != nil:
-		return nil, fmt.Errorf("energy/get_prefs: %w", err)
+		return nil, "energy unread", fmt.Errorf("energy/get_prefs: %w", err)
 	}
-	var refs []danglingRef
 	walkEnergyStrings(doc, "", func(path, value string) {
 		if isEntityIDShaped(value) {
 			refs = append(refs, danglingRef{source: "energy", location: "energy", path: path, entity: value})
 		}
 	})
-	return refs, nil
+	return refs, "energy", nil
 }
 
 // ghostRefs is the rows of refs whose entity is live but a restored ghost by
@@ -1143,17 +1182,16 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 	// could not read in `skipped` (a renamed !include target, a file the path
 	// guard refuses), and references in those are unknown, so the same gate
 	// applies to both shapes of the same fact.
-	if resp, entErr := src.cc.RefEntities(ctx); entErr != nil {
-		scope.configErr = entErr
-		slog.Warn("companion config entity scan failed; config files were not validated", "error", entErr)
-	} else {
-		scope.configSkipped = unreadConfigFiles(resp.Skipped)
-		for _, e := range resp.Entities {
-			if configEntityKeys[e.Key] {
-				refs = append(refs, danglingRef{source: "config", location: e.Location, path: e.Path, entity: e.MatchedValue})
-			}
-		}
-	}
+	//
+	// It reads every source the other reference readers search (D-288,
+	// D-310): the include graph, the ESPHome node files and the helpers'
+	// options (companion #169; over entries the helper domains alone, D-10).
+	// An older companion ignores `sources`, walks the include graph alone and
+	// says nothing about it (no `searched`): that is not partial — the answer
+	// is complete for what it read, as D-284 rules for the deletes — but the
+	// text says the other two were not read.
+	var coverage searchCoverage
+	refs = append(refs, collectCompanionEntityRefs(ctx, src.cc, &scope, &coverage)...)
 	if gateErr := validateScanGateError(scope.configHalfName(), scope.configReason(),
 		answersAMachine, flagRefAllowPartial); gateErr != nil {
 		return gateErr
@@ -1174,11 +1212,13 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 		return gateErr
 	}
 	scope.dash = dashScope
+	coverage.dashboards = dashScope.scanned
 	refs = append(refs, dashRefs...)
 
 	// The energy configuration (D-285): every entity-shaped string in it is a
 	// statistic id, and the recorder's own are entity_ids.
-	energyRefs, energyErr := collectEnergyEntityRefs(ctx, src.ws)
+	energyRefs, energyWords, energyErr := collectEnergyEntityRefs(ctx, src.ws)
+	coverage.energy = energyWords
 	if energyErr != nil {
 		scope.energyErr = energyErr
 	}
@@ -1211,7 +1251,13 @@ func runRefValidate(ctx context.Context, w io.Writer) error {
 	dangling = dedupeSortRefs(dangling)
 
 	// The scope prefixes the findings: whatever follows — a table or a clean
-	// bill of health — is only as complete as this line says it is.
+	// bill of health — is only as complete as these lines say it is. The
+	// `searched:` line is the companion's own statement of what it read
+	// (D-310); --json stays the bare array (D-7), whose rows say their source.
+	if !flagJSON && scope.configErr == nil {
+		_, _ = fmt.Fprintln(w, validateSearchedLine(coverage))
+		_, _ = fmt.Fprintln(w, validateNotCoveredLine(coverage))
+	}
 	reportSweepScope(w, scope)
 
 	if len(dangling) == 0 {
@@ -1395,7 +1441,76 @@ func renderValidateTable(w io.Writer, refs []danglingRef) error {
 		Rows:    make([][]string, len(refs)),
 	}
 	for i, r := range refs {
-		tbl.Rows[i] = []string{r.source, r.location, r.path, r.entity, r.status}
+		location := r.location
+		if !flagJSON {
+			location = hitLocationText(r.location, r.entry)
+		}
+		tbl.Rows[i] = []string{r.source, location, r.path, r.entity, r.status}
 	}
 	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: true, JSON: flagJSON})
+}
+
+// collectCompanionEntityRefs is validate's companion half: every row of
+// /v1/ref/entities over refSearchSources in a known entity position of its
+// source. A failure or an unread file lands in scope; what the companion says
+// it searched lands in coverage (nil from an older companion).
+func collectCompanionEntityRefs(ctx context.Context, cc *companion.Client, scope *sweepScope, coverage *searchCoverage) []danglingRef {
+	resp, err := cc.RefEntities(ctx, refSearchSources)
+	if err != nil {
+		scope.configErr = err
+		slog.Warn("companion config entity scan failed; config files were not validated", "error", err)
+		return nil
+	}
+	scope.configSkipped = unreadConfigFiles(resp.Skipped)
+	coverage.searched = resp.Searched
+	var refs []danglingRef
+	for i := range resp.Entities {
+		e := &resp.Entities[i]
+		if entityPosition(e) {
+			refs = append(refs, danglingRef{source: e.Ref().SourceOrConfig(), location: e.Location, path: e.Path,
+				entity: e.MatchedValue, entry: e.Ref()})
+		}
+	}
+	return refs
+}
+
+// validateSearchedLine is the `searched:` line above validate's findings
+// (D-310): the companion's `searched` with counts, then the dashboards and
+// the energy configuration hactl read itself. An older companion's answer
+// names no sources, and then the line says it read the include graph alone.
+func validateSearchedLine(c searchCoverage) string {
+	if !c.reported() {
+		parts := []string{"config files (configuration.yaml and everything it includes)",
+			fmt.Sprintf("dashboards %d", c.dashboards)}
+		if c.energy != "" {
+			parts = append(parts, c.energy)
+		}
+		return "searched: " + strings.Join(parts, " · ")
+	}
+	return "searched: " + c.searchedWords()
+}
+
+// validateNotCoveredLine names what validate's verdict does not cover, built
+// from what was searched, so a source the companion did read is never listed
+// (D-310). The options of config entries other than helpers are always among
+// them: the companion reads the helper domains alone on this route (D-10).
+func validateNotCoveredLine(c searchCoverage) string {
+	var out []string
+	if !c.reported() {
+		out = append(out, "esphome/ and the helpers' options — "+olderCompanionNote+
+			" and reads the include graph alone; hactl-companion v2026.11.4 reads both —")
+	} else {
+		if _, ok := c.has(companion.RefSourceESPHome); !ok {
+			out = append(out, "esphome/")
+		}
+		if _, ok := c.has(companion.RefSourceEntries); !ok {
+			out = append(out, "config-entry options (helpers made in the UI)")
+		}
+	}
+	out = append(out, "the options of config entries other than helpers", "entities inside templates",
+		"blueprints", "custom_components")
+	if _, ok := c.has(companion.RefSourceESPHome); ok {
+		out = append(out, "an ESPHome id built by substitution (${name}_x)")
+	}
+	return "not validated: " + strings.Join(out, ", ")
 }

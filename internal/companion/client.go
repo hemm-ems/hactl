@@ -317,9 +317,20 @@ func (s RefSources) addTo(q url.Values) {
 
 // RefEntities calls GET /v1/ref/entities and returns every entity_id-shaped
 // value across the config file !include graph, each tagged with its enclosing
-// key. Unfiltered by design — the caller decides which keys are real entities.
-func (c *Client) RefEntities(ctx context.Context) (*RefEntitiesResponse, error) {
-	data, err := c.doGet(ctx, "/v1/ref/entities", nil)
+// key — and, with sources, across the other sources it names (companion #169;
+// over entries the helper domains alone, D-10). Unfiltered by design — the
+// caller decides which keys are real entities.
+//
+// An older companion (before v2026.11.4) ignores `sources` and answers over
+// the include graph alone, without `searched`: the caller tells the two apart
+// by Searched == nil, as on RefScan.
+func (c *Client) RefEntities(ctx context.Context, sources RefSources) (*RefEntitiesResponse, error) {
+	q := url.Values{}
+	sources.addTo(q)
+	if len(q) == 0 {
+		q = nil
+	}
+	data, err := c.doGet(ctx, "/v1/ref/entities", q)
 	if err != nil {
 		return nil, err
 	}

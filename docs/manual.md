@@ -1287,13 +1287,25 @@ reason verbatim and exits 1 (D-266):
 paths only, the confirmed run asks Home Assistant's `check_config` before and
 after the move and compares the error and warning lines:
 
-- **A new line moves the path back.** The run fails with Home Assistant's
-  lines: `Config validation failed: removing <path> adds: …. Moved back;
-  nothing is in the trash.`
+- **A new line moves the path back.** The run fails (400) with Home
+  Assistant's lines: `Config validation failed: removing <path> adds: ….
+  Moved back; nothing is in the trash.` hactl adds `— moved back: <path> is
+  where it was and nothing is in the trash`, which stays when a long list of
+  lines cuts the companion's own note off.
 - **A problem that was already there does not block.** A cleanup that repairs
-  a broken config stays possible.
-- **When the check cannot run,** nothing is moved, or the path is moved back,
-  and the run exits 1.
+  a broken config stays possible. Lines are compared with their `line N` and
+  `column N` positions ignored, so a line that only moved is not new, and each
+  line is counted, so a second copy of one already there is.
+- **When the check cannot run** (503, `Config validation could not run: …`),
+  nothing is moved, or the path is moved back, and the run exits 1 with
+  `— nothing changed: <path> is where it was and nothing is in the trash`. It
+  is not one of the failures that may have moved the path (below): the
+  companion says what it did. Only a move back that fails too is a 500, which
+  names where the path is.
+
+`validated: yes` means exactly this check passed: **the move added no error or
+warning line** to `check_config`'s report. Problems that were there before may
+remain; the text says so (D-311).
 
 A path Home Assistant does not load is moved without `check_config`, so a
 config that is broken elsewhere never blocks an unrelated cleanup.
@@ -1340,7 +1352,9 @@ that read failed, which is a warning) and `restore`. A path that still answers
 where it was after the move is a warning too. A
 confirmed run is sent once and never retried (D-269). If it fails with a 5xx or
 a lost answer, the path may already be in the trash, and the error says to
-look in `.hactl_backups/trash/` before running it again. Under a policy profile
+look in `.hactl_backups/trash/` before running it again. The companion's
+validation refusals (400, 503 — above) are not among them: it says what it
+did. Under a policy profile
 the plan is `delete file:<path>` plus `delete file:<p>` for every path the
 move takes (D-267). The built-in deny on `file:hactl/**` refuses every write
 there under every profile (D-268).
@@ -1413,9 +1427,15 @@ and after the move back. That happens when the removal was validated, or when
 Home Assistant would load the path now (a plain `!include` target, or a
 `*.yaml` an `!include_dir_*` tree reaches). An error or warning line the move
 adds puts the path back into the trash, and the run fails with Home
-Assistant's lines (400). A line that was already there does not block. When
-the check cannot run, nothing is restored, or the path goes back into the
-trash, and the run exits 1 (503).
+Assistant's lines (400). A line that was already there does not block; lines
+are compared as `config rm` compares them (positions ignored, each line
+counted). When the check cannot run (503, `Config validation could not run:
+…`), nothing is restored, or the path goes back into the trash, and the run
+exits 1 with `— nothing changed: the batch is still in the trash (config trash
+ls lists it) and nothing was restored` — not the "may have happened" of a
+lost answer, since the companion says what it did (D-311). `validated: yes`
+means the restore added no error or warning line to `check_config`'s report;
+problems already there may remain.
 
 **Refused**, with nothing restored. The companion decides; hactl prints its
 reason verbatim and exits 1:
@@ -1861,10 +1881,41 @@ entity-shaped string in it (`stat_energy_from`, `stat_consumption`, `stat_rate`,
 …) — those are statistic ids, and the recorder's own ones are entity_ids. Two
 blind spots are the accepted price of zero
 false positives: **entities inside templates** (`{{ states('sensor.x') }}`) and
-entities under non-standard custom-card keys. The config half reads the
-include graph alone: the companion's `/v1/ref/entities` takes no sources, so
-ESPHome node files and entry options are not validated (`ref scan` finds those
-references by id). `validate` reports; it never fixes — rename with `ref replace`.
+entities under non-standard custom-card keys. `validate` reports; it never
+fixes — rename with `ref replace`.
+
+**The companion half reads every source the other reference readers search**
+(D-310): the config files (`configuration.yaml` and everything it includes),
+the ESPHome node files under `esphome/`, and the options of every helper config
+entry — the helpers made in the UI (group, min_max, derivative, threshold, …).
+An ESPHome node is checked like a config file (`entity_id`/`entity`); a
+helper's options by the keys its config flow keeps entities under (`entities`,
+`entity_ids`, `entity_id`, `entity`, `source`, `heater`, `target_sensor`,
+`humidifier`, and mold_indicator's three sensors) — a template helper's
+`state` is a template, the blind spot above. The two lines above the findings
+say what was read and what the verdict does not cover:
+
+```
+searched: config 12 files · esphome 3 files · entries 9 helper entries · dashboards 4 · energy
+not validated: the options of config entries other than helpers, entities inside templates, blueprints, custom_components, an ESPHome id built by substitution (${name}_x)
+source   location                                  path                       entity           status
+entries  config_entry:01JX… (min_max "Avg temp")   options.entity_ids[0]      sensor.old_temp  dangling
+esphome  esphome/garage.yaml                       sensor[0].entity_id        sensor.old_door  dangling
+```
+
+`entries` counts helper entries only: the companion reads the helper domains
+alone on this route (its D-10), so an integration's options (Z-Wave, Hue, …)
+are never validated, and the `not validated:` line always says so — `ref scan`
+finds such a reference by id. An entries row's location is
+`config_entry:<entry_id>`, with the helper's domain and title in the text
+(`--json` keeps the bare location; each row's `source` says where it sits).
+**With a companion older than v2026.11.4** the request's source list is
+ignored: the answer covers the include graph alone, and says nothing about it.
+`validate` then keeps that answer — it is complete for what it read, so it is
+not a partial sweep, and `--exit-code` and `--json` still answer — and says
+on the `searched:`/`not validated:` lines that `esphome/` and the helpers'
+options were not read. `--json` is the bare array in both cases (D-7); the two
+lines are text only.
 
 **A restored ghost is not live** (D-287). Each row has a `status`: `dangling`
 (the id is in neither the registry nor the states) or `ghost` — the id has a
@@ -1879,8 +1930,8 @@ before; reading config entries is part of the ghost rule, so an unreadable
 entry list is a partial sweep (`--ghosts=false` does not read it).
 
 **A partial sweep never passes as a clean tree — and never as a short answer.**
-`validate` reads its sources — entity registry, live states, config files,
-dashboards, the energy configuration, and (for ghosts) the config entries — and states its scope when one is unreadable: in plain text it still
+`validate` reads its sources — entity registry, live states, config files
+(with the ESPHome node files and the helpers' options), dashboards, the energy configuration, and (for ghosts) the config entries — and states its scope when one is unreadable: in plain text it still
 answers, with one `partial sweep: …` line per unread source; under `--exit-code`
 or `--json` it **refuses** with a non-zero exit, because those modes feed a CI
 gate or a parser that cannot see a stderr warning, and certifying a half-read
