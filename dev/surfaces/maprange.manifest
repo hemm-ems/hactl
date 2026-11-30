@@ -34,6 +34,7 @@ internal/cmd/wireguard_cmd.go:writeWireguardMonitor = proven: TestWriteWireguard
 # --- walks whose order is destroyed before anything reads it ------------------
 internal/cmd/flow.go:fetchEntryOwnership = exempt: sums device counts per entry into a map; addition commutes, and the render loop walks the sorted-by-HA entries slice, never this map
 internal/cmd/ent_delete.go:entityRefSummary = exempt: sums the number of reference locations over every entity into one count; addition commutes, and nothing from the map is rendered in its order
+internal/cmd/script.go:scriptTraceKeys = exempt: collects the registry rows only to build a map from each script's entity_id to its trace key; every key is a function of its own row (the map's key is the entity_id, so no two rows compete), and nothing is rendered in the walk's order
 internal/cmd/stats.go:runStatsLs = exempt: collects the statistic ids of the metadata and the validation into one slice that is sort.Strings-ed before anything reads it
 internal/cmd/stats.go:searchStatisticReferences = exempt: sorts each id's reference slice in place; the walk writes no output, and every reader looks the slices up by id
 internal/cmd/stats.go:statsClearSelect = exempt: collects the orphan candidates into a slice that is sort.Strings-ed before it is returned

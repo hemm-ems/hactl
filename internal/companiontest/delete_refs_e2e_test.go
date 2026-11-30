@@ -265,3 +265,55 @@ func TestE2ERefValidateReportsAGhost(t *testing.T) {
 		t.Errorf("ref validate --ghosts=false: %s is a row (%v), want it counted as live", ghost, got)
 	}
 }
+
+// TestE2EEntRenameReportsAnEnergyPref — #234 (D-340): `ent rename` of an
+// entity the energy configuration uses names the energy path, refuses before
+// the registry update, and with --allow-partial renames the entity and reports
+// the energy reference skipped — the energy configuration is left as it was.
+func TestE2EEntRenameReportsAnEnergyPref(t *testing.T) {
+	const source = "sensor.ref234_energy_source"
+	const renamed = "sensor.ref234_energy_renamed"
+	refSrcFlow(t, "template", map[string]any{"next_step_id": "sensor"},
+		map[string]any{"name": "ref234 energy source", "state": "{{ 1 }}"})
+	waitForHAState(t, source)
+	saveEnergyPrefs(t, map[string]any{"device_consumption": []any{map[string]any{"stat_consumption": source}}})
+
+	const where = "energy: device_consumption[0].stat_consumption (change it in the Energy dashboard)"
+	for _, extra := range [][]string{nil, {"--confirm"}} {
+		out, err := runHactlE2E(t, append([]string{"ent", "rename", source, renamed}, extra...)...)
+		t.Logf("ent rename %v (energy), err=%v:\n%s", extra, err, out)
+		if err == nil || !strings.Contains(out, where) || !strings.Contains(out, "Energy dashboard's settings") {
+			t.Errorf("%v: the energy reference was not named in a refusal: %v\n%s", extra, err, out)
+		}
+	}
+	if _, _, ok := haStateOf(t, source); !ok {
+		t.Fatalf("the refused rename renamed %s anyway", source)
+	}
+
+	out, err := runHactlE2E(t, "ent", "rename", source, renamed, "--confirm", "--allow-partial")
+	t.Logf("ent rename --confirm --allow-partial (energy), err=%v:\n%s", err, out)
+	if err != nil {
+		t.Fatalf("ent rename --allow-partial: %v\n%s", err, out)
+	}
+	for _, want := range []string{"renamed registry entry " + source + " -> " + renamed,
+		"skipped: change it in the Energy dashboard", "device_consumption[0].stat_consumption"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("--allow-partial report lacks %q:\n%s", want, out)
+		}
+	}
+	waitForHAState(t, renamed)
+
+	ws := haapi.NewWSClient(haURL, haToken)
+	if err = ws.Connect(t.Context()); err != nil {
+		t.Fatalf("connecting to HA: %v", err)
+	}
+	defer func() { _ = ws.Close() }()
+	doc, err := ws.EnergyPrefsDocument(t.Context())
+	if err != nil {
+		t.Fatalf("energy/get_prefs: %v", err)
+	}
+	raw, _ := json.Marshal(doc["device_consumption"])
+	if !strings.Contains(string(raw), source) {
+		t.Errorf("the energy configuration changed although hactl does not write it: %s", raw)
+	}
+}

@@ -5,7 +5,9 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -223,6 +225,7 @@ func TestIdentifierFormsAfterUIRenames(t *testing.T) {
 			t.Fatalf("script run by the renamed object id: %v", err)
 		}
 		waitForScriptTrace(t, r.inst, "idf_script_key")
+		r.assertScriptLsCountsTheRenamedRun(dir)
 		for _, ref := range []string{"idf_script_key", "script.idf_script_key", "script.idf_script_renamed", "idf_script_renamed", "IDF Script Alias"} {
 			out, err := runHactlDirErr(t, dir, "script", "show", ref)
 			if err != nil {
@@ -232,7 +235,11 @@ func TestIdentifierFormsAfterUIRenames(t *testing.T) {
 			if !strings.Contains(out, "script.idf_script_renamed") || strings.Contains(out, "traces: none") || !strings.Contains(out, "trc:") {
 				t.Errorf("script show %q: want the renamed entity and its trace (filed under the config key):\n%s", ref, out)
 			}
+			if !strings.Contains(out, "config key: idf_script_key\n") { // #237 (D-341)
+				t.Errorf("script show %q: want the config key named, it differs from the object id:\n%s", ref, out)
+			}
 		}
+		r.assertScriptShowJSONNamesTheConfigKey(dir)
 		out, err := runHactlDirErr(t, dir, "script", "run", "script.idf_script_key")
 		if err != nil || !strings.Contains(out, "script:    idf_script_key") || !strings.Contains(out, "entity_id: script.idf_script_renamed") {
 			t.Errorf("script run preview by script.<key>: %v\n%s", err, out)
@@ -262,5 +269,53 @@ func TestIdentifierFormsAfterUIRenames(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), `no automation matches "IDF Auto Other"`) || strings.Contains(err.Error(), "/api/states/automation.") {
 			t.Errorf("auto show by the replaced alias: %v", err)
 		}
+	}
+}
+
+// assertScriptLsCountsTheRenamedRun (#236) — `script ls` reads a renamed
+// script's traces under script.<config key>, where HA files them, so the run
+// the caller just made is counted on the renamed row.
+func (r *idformsRig) assertScriptLsCountsTheRenamedRun(dir string) {
+	r.t.Helper()
+	out, err := runHactlDirErr(r.t, dir, "script", "ls", "--json")
+	if err != nil {
+		r.t.Fatalf("script ls --json: %v\n%s", err, out)
+	}
+	var rows []map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &rows); jsonErr != nil {
+		r.t.Fatalf("script ls --json is not an array: %v\n%s", jsonErr, out)
+	}
+	for _, row := range rows {
+		if row["id"] != "idf_script_renamed" {
+			continue
+		}
+		r.t.Logf("script ls row of the renamed script: %v", row)
+		// The table's JSON carries the count as the cell's text.
+		if n, convErr := strconv.Atoi(fmt.Sprint(row["runs_24h"])); convErr != nil || n < 1 {
+			r.t.Errorf("script ls: runs_24h of the renamed script = %v, want >= 1 (its trace is filed under script.idf_script_key)", row["runs_24h"])
+		}
+		return
+	}
+	r.t.Errorf("script ls lists no row idf_script_renamed:\n%s", out)
+}
+
+// assertScriptShowJSONNamesTheConfigKey (#237, D-341) — `script show --json`
+// of the renamed script carries config_key beside the unchanged object id.
+func (r *idformsRig) assertScriptShowJSONNamesTheConfigKey(dir string) {
+	t := r.t
+	t.Helper()
+	out, err := runHactlDirErr(t, dir, "script", "show", "idf_script_renamed", "--json")
+	if err != nil {
+		t.Errorf("script show --json: %v\n%s", err, out)
+		return
+	}
+	var shown map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &shown); jsonErr != nil {
+		t.Errorf("script show --json is not an object: %v\n%s", jsonErr, out)
+		return
+	}
+	if shown["id"] != "idf_script_renamed" || shown["config_key"] != "idf_script_key" || shown["entity_id"] != "script.idf_script_renamed" {
+		t.Errorf("script show --json: id %v, config_key %v, entity_id %v; want idf_script_renamed, idf_script_key, script.idf_script_renamed",
+			shown["id"], shown["config_key"], shown["entity_id"])
 	}
 }

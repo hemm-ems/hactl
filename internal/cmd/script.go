@@ -231,7 +231,7 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 	}
 
 	// Run counts come later, for the rows that survive the filters (D-232).
-	rows := buildScriptRows(scripts, traces, cutoff)
+	rows := buildScriptRows(scripts, traces, scriptTraceKeys(rc, scripts), cutoff)
 	// Before any filter runs — see emptyListing.
 	total := len(rows)
 
@@ -346,13 +346,18 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 	// answered "traces: none" for a script that had run.
 	traceKey := "script." + target.Key
 	if flagJSON {
-		return renderScriptShowJSON(ctx, w, cfg, ent, traceKey)
+		return renderScriptShowJSON(ctx, w, cfg, ent, target.Key, traceKey)
 	}
 
 	_, _ = fmt.Fprintf(w, "%s  state=%s  mode=%s  last_triggered=%s\n",
 		ent.EntityID, ent.State,
 		ent.Attributes.Mode,
 		formatShortTime(ent.Attributes.LastTriggered))
+	// The config key only when it is not the object id the header shows — a
+	// script renamed in the UI (D-341).
+	if target.Key != strings.TrimPrefix(ent.EntityID, "script.") {
+		_, _ = fmt.Fprintf(w, "config key: %s\n", target.Key)
+	}
 
 	// Fetch traces
 	traces, wsErr := fetchScriptTraceList(ctx, cfg)
@@ -404,7 +409,11 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 // scriptShowResult is the structured form of `script show`, used verbatim
 // for --json output: a flat config summary plus the trace list.
 type scriptShowResult struct {
+	// ID is the entity's object id; ConfigKey is the key in scripts.yaml,
+	// which the traces, `script cat` and policy rules use. The two differ
+	// once the entity_id is renamed in the UI (D-295, D-341).
 	ID            string            `json:"id"`
+	ConfigKey     string            `json:"config_key"`
 	EntityID      string            `json:"entity_id"`
 	State         string            `json:"state"`
 	Mode          string            `json:"mode"`
@@ -425,9 +434,10 @@ type scriptShowTrace struct {
 // renderScriptShowJSON writes the --json form of `script show`. Nothing
 // precedes it on stdout — no human header line, so the whole of stdout
 // parses strictly as JSON.
-func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, ent scriptEntity, traceKey string) error {
+func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, ent scriptEntity, configKey, traceKey string) error {
 	result := scriptShowResult{
 		ID:            strings.TrimPrefix(ent.EntityID, "script."),
+		ConfigKey:     configKey,
 		EntityID:      ent.EntityID,
 		State:         ent.State,
 		Mode:          ent.Attributes.Mode,
@@ -505,9 +515,31 @@ func fetchScriptTraceList(ctx context.Context, cfg *config.Config) (haapi.TraceL
 	return result, nil
 }
 
+// scriptTraceKeys maps each script's entity_id to the key HA files its traces
+// under, script.<config key> (D-295): the same registry join resolveScriptRef
+// uses (scriptCandidates). A script the registry does not hold, or every
+// script when the registry was not read, keeps its entity_id — the two agree
+// until the entity_id is renamed in the UI.
+func scriptTraceKeys(rc *registryContext, scripts []scriptEntity) map[string]string {
+	var rows []haapi.EntityRegistryEntry
+	if rc != nil {
+		rows = make([]haapi.EntityRegistryEntry, 0, len(rc.entityByID))
+		for _, e := range rc.entityByID {
+			rows = append(rows, e)
+		}
+	}
+	keys := make(map[string]string, len(scripts))
+	for _, c := range scriptCandidates(rows, scripts) {
+		keys[c.EntityIDs[0]] = "script." + c.Key
+	}
+	return keys
+}
+
 // buildScriptRows counts runs from the traces; the logbook's count replaces
 // it later, once the listing is filtered and the logbook asked (D-232).
-func buildScriptRows(scripts []scriptEntity, traces haapi.TraceListResult, cutoff time.Time) []scriptRow {
+// traceKeys is scriptTraceKeys: a renamed script's traces sit under its config
+// key, not its entity_id (#236 — the row read zero runs and zero errors).
+func buildScriptRows(scripts []scriptEntity, traces haapi.TraceListResult, traceKeys map[string]string, cutoff time.Time) []scriptRow {
 	rows := make([]scriptRow, 0, len(scripts))
 	for _, s := range scripts {
 		id := strings.TrimPrefix(s.EntityID, "script.")
@@ -520,6 +552,9 @@ func buildScriptRows(scripts []scriptEntity, traces haapi.TraceListResult, cutof
 		}
 
 		key := s.EntityID
+		if k, ok := traceKeys[s.EntityID]; ok {
+			key = k
+		}
 		var latestErr time.Time
 		tracedRuns := 0
 		if ts, ok := traces[key]; ok {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
@@ -204,6 +205,25 @@ func TestScriptRefRenamedEntityID(t *testing.T) {
 	}
 	if !strings.Contains(out, "script.wake_up") || strings.Contains(out, "traces: none") || !strings.Contains(out, "trc:") {
 		t.Errorf("script show by key: want the renamed entity's state and its trace:\n%s", out)
+	}
+	// #237 (D-341): the config key, named in text because it is not the
+	// object id, and in --json beside the unchanged id.
+	if !strings.Contains(out, "config key: morning\n") {
+		t.Errorf("script show of a renamed script does not name its config key:\n%s", out)
+	}
+	out, err = runPolicyCLI(t, r.ts.dir, "script", "show", "wake_up", "--json")
+	if err != nil {
+		t.Fatalf("script show --json: %v\n%s", err, out)
+	}
+	var shown scriptShowResult
+	if jsonErr := json.Unmarshal([]byte(out), &shown); jsonErr != nil {
+		t.Fatalf("script show --json: %v\n%s", jsonErr, out)
+	}
+	if shown.ID != "wake_up" || shown.ConfigKey != "morning" || shown.EntityID != "script.wake_up" || len(shown.Traces) != 1 {
+		t.Errorf("script show --json = %+v, want id wake_up, config_key morning, entity_id script.wake_up and its trace", shown)
+	}
+	if out, err = runPolicyCLI(t, r.ts.dir, "script", "show", "evening"); err != nil || strings.Contains(out, "config key:") {
+		t.Errorf("script show of a script whose key is its object id names the key anyway (or failed: %v):\n%s", err, out)
 	}
 	out, err = runPolicyCLI(t, r.ts.dir, "script", "run", "morning")
 	if err != nil {
@@ -543,5 +563,60 @@ func TestAutoShowNotFoundNamesAnUnreadRegistry(t *testing.T) {
 	_, err := runPolicyCLI(t, ts.dir, "auto", "show", "Old Alias")
 	if err == nil || !strings.Contains(err.Error(), "the entity registry, which holds the config alias") {
 		t.Errorf("err = %v, want the unread registry named", err)
+	}
+}
+
+// TestScriptLsCountsARenamedScriptsTraces — #236: `script ls` reads a
+// script's traces under script.<config key> (D-295), so a script whose
+// entity_id was renamed in the UI shows its runs and errors, not zeros. The
+// logbook answers nothing, so runs_24h is the trace count.
+func TestScriptLsCountsARenamedScriptsTraces(t *testing.T) {
+	start := func(ago time.Duration) map[string]any {
+		return map[string]any{"start": time.Now().Add(-ago).UTC().Format(time.RFC3339Nano)}
+	}
+	ts := startCmdServer(t, map[string]any{
+		"config/entity_registry/list": []any{
+			map[string]any{"entity_id": "script.wake_up", "platform": "script", "unique_id": "morning"},
+			map[string]any{"entity_id": "script.evening", "platform": "script", "unique_id": "evening"},
+		},
+		"config/area_registry/list":   []any{},
+		"config/label_registry/list":  []any{},
+		"config/floor_registry/list":  []any{},
+		"config/device_registry/list": []any{},
+		"trace/list": []map[string]any{
+			{"run_id": "r1", "domain": "script", "item_id": "morning", "state": "stopped",
+				"script_execution": "finished", "last_step": "sequence/0", "timestamp": start(time.Hour)},
+			{"run_id": "r2", "domain": "script", "item_id": "morning", "state": "stopped",
+				"script_execution": "error", "error": "boom", "last_step": "sequence/1", "timestamp": start(2 * time.Hour)},
+		},
+	}, map[string]http.HandlerFunc{
+		"/api/states": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[
+				{"entity_id":"script.wake_up","state":"off","attributes":{"friendly_name":"Wake Up","mode":"single"}},
+				{"entity_id":"script.evening","state":"off","attributes":{"friendly_name":"Evening","mode":"single"}}]`)
+		},
+		"/api/logbook/": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[]`)
+		},
+	})
+	out, err := runPolicyCLI(t, ts.dir, "script", "ls", "--json")
+	if err != nil {
+		t.Fatalf("script ls --json: %v\n%s", err, out)
+	}
+	var rows []map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &rows); jsonErr != nil {
+		t.Fatalf("not an array: %v\n%s", jsonErr, out)
+	}
+	got := map[string]map[string]any{}
+	for _, r := range rows {
+		got[fmt.Sprint(r["id"])] = r
+	}
+	if r := got["wake_up"]; r == nil || fmt.Sprint(r["runs_24h"]) != "2" || fmt.Sprint(r["errors"]) != "1" {
+		t.Errorf("the renamed script's row = %v, want runs_24h 2 and errors 1 (traces under script.morning)", got["wake_up"])
+	}
+	if r := got["evening"]; r == nil || fmt.Sprint(r["runs_24h"]) != "0" {
+		t.Errorf("evening's row = %v, want no runs", got["evening"])
 	}
 }

@@ -320,7 +320,10 @@ of `script ls`), or its name (the `name` column, or the config `alias:`). hactl 
 entity_id to the config key through the entity registry, where Home Assistant files a
 script under its config key (D-84, D-295). The config key is the canonical id: it is what a policy's `script:` rules name and
 what Home Assistant files the script's traces under, so `script show` finds the traces of a renamed
-script too. If the registry cannot be read, the key forms still work and a not-found says
+script too, and `script ls` counts them (`errors`, `last_err`, and `runs_24h` when the logbook has
+no answer) on the renamed row. `script show` names the config key on a `config key:` line under its
+header only when it differs from the entity's object id (a script renamed in the UI); `script show
+--json` always carries `config_key` beside `id` (the object id, unchanged) and `entity_id`. If the registry cannot be read, the key forms still work and a not-found says
 the registry was not read. Not found, ambiguous and another family's id: as for automations.
 
 `state` column: `off` = idle, `on` = currently running. `script cat` prints the
@@ -475,14 +478,20 @@ rewrite half fails after the registry half succeeded, the error names the
 completed half and the idempotent remediation (`ref replace <old> <new>
 --confirm`). Requires hactl-companion; `--allow-partial` mirrors `ref
 replace`. It searches what `ref replace` searches, ESPHome node files and
-config-entry options included, and writes what `ref replace` writes: a
-reference in an ESPHome node or a helper's options is counted apart in the
-preview (`references` is what the rename rewrites, `unwritable_references` and
-`unwritable` what it found and cannot write) and refuses the run without
-`--allow-partial` — a confirmed run refuses **before the registry update**, so
-nothing is renamed. With `--allow-partial` the registry entry and the config
-and dashboard references are renamed, and the others are reported
-`skipped: <reason>` for you to change by hand. Under `--json`, the dry run is
+config-entry options included, and also the energy configuration (as `ref
+scan` reads it), and writes what `ref replace` writes: a reference in an
+ESPHome node, a helper's options or the energy configuration is counted apart
+in the preview (`references` is what the rename rewrites,
+`unwritable_references` and `unwritable` what it found and cannot write — an
+energy reference reads `energy: <path> (change it in the Energy dashboard)`,
+e.g. `energy: device_consumption[0].stat_consumption`) and refuses the run
+without `--allow-partial` — a confirmed run refuses **before the registry
+update**, so nothing is renamed. With `--allow-partial` the registry entry and
+the config and dashboard references are renamed, and the others are reported
+`skipped: <reason>` for you to change by hand; hactl never writes the energy
+configuration, so pick the new entity in the Energy dashboard's settings. An
+energy configuration that cannot be read refuses the run as an unread
+dashboard does (`--allow-partial` proceeds); none set up is nothing to search. Under `--json`, the dry run is
 one plan object; a confirmed run returns the reference report (registry success
 is the exit code).
 

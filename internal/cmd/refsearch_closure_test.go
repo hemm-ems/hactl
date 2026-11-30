@@ -240,6 +240,28 @@ var closureReaders = []closureReader{
 			}
 		},
 	},
+	// ent rename (D-263 (e), D-340): a reference it writes is counted in the
+	// preview; one it finds and does not write refuses the preview, named.
+	{
+		name: "ent rename", args: []string{"ent", "rename", closureGhost, closureGhost + "_renamed"},
+		check: func(t *testing.T, kind, out string, err error) {
+			t.Helper()
+			unwritable := map[string]string{
+				"esphome": "esphome/garage.yaml at sensor[0].entity_id: esphome (reflash needed)",
+				"entries": `config_entry:01JX (min_max "Avg") at options.entity_ids[0]: config entry 01JX (use the options flow)`,
+				"energy":  "energy: device_consumption[0].stat_consumption (change it in the Energy dashboard)",
+			}
+			if words, ok := unwritable[kind]; ok {
+				if err == nil || !strings.Contains(err.Error(), words) {
+					t.Errorf("err = %v, want a refusal naming %q\n%s", err, words, out)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(strings.Join(strings.Fields(out), " "), "references: 1") {
+				t.Errorf("err = %v, want a preview counting the %s reference:\n%s", err, kind, out)
+			}
+		},
+	},
 }
 
 // TestEveryReferenceReaderCoversEverySource — D-288: every reader sees every
