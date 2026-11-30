@@ -1485,6 +1485,216 @@ first, and the restore only for the same id. The built-in deny on
 `file:hactl/**` refuses a restore into `hactl/` under every profile (D-268).
 `config trash ls` is `read file:*` on every file (D-281).
 
+```bash
+hactl config trash empty --older 30d            # dry-run: which batches and records are at least 30 days old, and what that frees
+hactl config trash empty --older 30d --confirm  # delete them for good
+hactl config trash empty --older 0 --confirm    # delete everything in the trash
+```
+
+`config trash empty --older <dur>` deletes trash batches and restore records
+that are at least `<dur>` old, **through the companion**. It is the one
+command that deletes for good: nothing in the trash expires by itself (D-265),
+and what this removes cannot be restored. It is dry-run by default.
+
+- `--older` is required. It takes `--since`'s spelling (`90m`, `12h`, `30d`).
+  `0` means everything in the trash. A negative or unreadable value is an error
+  before anything is sent.
+- A batch's age is its manifest's `created`, the time `config rm` moved it.
+  A damaged batch, one whose manifest cannot be read, is aged by its
+  directory's modification time, so it can still be emptied. A
+  `<trash_id>.restored.json` record (what a restore leaves) goes by the same
+  rule.
+- The companion only deletes below the trash's real path, and never follows a
+  link.
+
+The dry run lists exactly what the confirmed run deletes, oldest first:
+
+```
+dry-run: would empty the trash of what is at least 30d old
+  older:              30d
+  older_than_seconds: 2592000
+  batches:            2
+    20261028T090000Z  packages/old_sensor.yaml  32d  1 file    1204 bytes
+    20261029T101500Z  appdaemon                 31d  57 files  1234567 bytes
+  records:            1
+    20261027T080000Z  .hactl_backups/trash/20261027T080000Z.restored.json  33d  212 bytes
+  files:              61
+  bytes:              1235983
+  kept:               3 (younger than 30d)
+use --confirm to delete them for good
+```
+
+- A batch line is its trash id, its original path (or `problem: <reason>` for a
+  damaged batch), its age, and the files and bytes deleted. `files` counts the
+  batch directory as it is on disk, not what the manifest says. `bytes` and the
+  totals include the manifests and records.
+- `kept` is what stays: batches and records younger than `--older`.
+- With nothing old enough, the dry run says `nothing in the trash is at least
+  30d old`, and the `--confirm` run says the same and sends nothing.
+
+The `--confirm` run deletes what the dry run listed and reads the trash back
+through the companion:
+
+```
+deleted 2 batches and 1 record from the trash (61 files, 1235983 bytes)
+  20261028T090000Z  packages/old_sensor.yaml
+  20261029T101500Z  appdaemon
+  20261027T080000Z  .hactl_backups/trash/20261027T080000Z.restored.json
+kept: 3
+in the trash: 3 batches
+```
+
+- **The confirmed run never deletes more than its dry run listed.** It sends a
+  threshold raised by the seconds since the dry run, plus two. A batch that
+  turned old enough in between, or one `config rm` added meanwhile, stays. So
+  does one younger than that raise, even with `--older 0`; the result says
+  `not deleted: <n> items the dry run listed, …; run it again`. A batch the
+  answer names that the dry run did not is a warning, and the run exits 1.
+- A batch the trash still lists after the run is a warning too.
+- `--json` gives the plan as `details`: `older` (as typed), `older_than_seconds`,
+  `batches`, `records` (the companion's rows: `trash_id`, `trash`, `path`,
+  `moved_at`, `age_seconds`, `files`, `bytes`, and `problem` on a damaged batch;
+  a record has `trash_id`, `record`, `age_seconds`, `bytes`), `files`, `bytes`
+  and `kept`. The result's `details` are `older_than_seconds` (the threshold
+  sent), `batches`, `records`, `files`, `bytes`, `kept`, and `in_trash` (the
+  batch count as read back; absent when that read failed, which is a warning).
+- A confirmed run is sent once and never retried. If it fails with a 5xx or a
+  lost answer, part of it may have happened; the error says to check `hactl
+  config trash ls` before running it again. A 500 from the companion names the
+  batch it stopped at and every batch deleted before it.
+- Against a companion older than v2026.11.5 the run fails: `this companion does
+  not serve POST /v1/config/trash/empty: it needs hactl-companion v2026.11.5 or
+  later; update the add-on`.
+
+Under a policy profile the plan comes from the dry run (D-324). Each batch is
+`delete file:<trash>` and `delete file:<trash>.manifest.json`. A batch with a
+readable manifest also gets `delete file:<path>`, since emptying it destroys
+what was at that path. A record is `delete file:<record>`. The dry run itself
+is `read file:*` on every file, as `config trash ls` is (D-281), because its
+answer names original paths. The confirmed run is mapped only through a dry
+run under the same policy, and only with a threshold at least that dry run's
+plus the seconds since it, so it deletes nothing the plan did not list. A profile that keeps the
+trash denies `delete` on `file:.hactl_backups/**`.
+
+```bash
+hactl config block-rm configuration.yaml shell_command.old_backup            # dry-run: the exact lines that would go
+hactl config block-rm configuration.yaml shell_command.old_backup --confirm  # remove them, with a backup
+hactl config block-rm packages/garden.yaml '[2]'                            # a list item, by its position
+```
+
+`config block-rm <file> <yaml-path>` removes one YAML key, with its value, or
+one list item, at any depth, from a config file, **through the companion**. It
+changes no other byte of the file. It is dry-run by default.
+
+- The address is the one `ref scan` prints in its `path` column:
+  `shell_command.old_backup`, `sensor[0]`, `[3].sensor[0]`. A hit pastes back.
+- The address is matched against the file's own keys, so a key that holds a
+  dot matches as written. An address that reads two ways is refused, naming
+  both readings.
+- The removal takes the key line through the node's last line, and the
+  comment lines directly above it at its own indentation. Blank lines and
+  comments after it stay.
+
+The dry run shows exactly what goes:
+
+```
+dry-run: would remove a YAML node from a config file
+  path:         configuration.yaml
+  key:          shell_command.old_backup
+  domain:       shell_command
+  loaded:       true
+  lines:        41–43
+  comments:     1
+  removed:      3 lines
+    -  # replaced by the backup add-on
+    -  old_backup: >-
+    -    rsync -a /config /backup
+  orphaned:     none
+  validation:   check_config before and after the write — a new error or warning line restores the backup
+  takes_effect: after a restart of Home Assistant or a reload of shell_command
+nothing was written; use --confirm to remove it
+```
+
+- `removed` is the companion's text as it sits in the file, each line after a
+  `-`.
+- `domain` is the integration the node belongs to as Home Assistant loads it:
+  the top-level key, or the key inside a package. It is `(none)` for a file
+  Home Assistant does not load.
+- `loaded: true` means Home Assistant loads the file: `configuration.yaml`, or
+  a file it reaches through `!include`, `!include_dir_*` or a package.
+- `orphaned` lists the files Home Assistant loads only through an `!include`
+  inside the node, so it stops loading them. They stay on disk, and the
+  `--confirm` run names `hactl config rm <file>` for each.
+
+**Refused**, with nothing written. The companion decides, and hactl prints its
+reason verbatim and exits 1:
+
+- **typed config.** An automation, a script, a template entity or a helper
+  (`input_*`, `counter`, `timer`, `schedule`), or a node that holds or lies
+  inside one, is refused. The refusal names the command that deletes one as one
+  body: `hactl auto delete <id>`, `script delete`, `tpl delete`, `helper delete`
+  (409);
+- a removal that would need the file re-written:
+  `reformatted would be needed`, with the reason. Examples are a parent in flow
+  style (`{…}`, `[…]`), a node sharing its first line with its parent (a compact
+  `- key:`), and an anchor the rest of the file aliases (409). There is no
+  whole-file fallback;
+- the last entry of a mapping or a list, since its parent would become null;
+  remove the parent instead (409);
+- the only top-level entry; remove the file with `config rm` instead (409);
+- an address that runs into an `!include` (404, naming the file to address
+  instead), an address that is not in the file (404), and an address that
+  reads two ways (400);
+- `secrets.yaml` and `.storage/` (403), a file in `hactl/` (409, E-8) or in a
+  `.hactl_backups` directory (409), a file that is not `*.yaml`/`*.yml` (400),
+  and a file that does not exist (404);
+- a file that changed while the request ran (409; run it again).
+
+**Validation.** For a file Home Assistant loads, the confirmed run asks
+`check_config` before and after the write and compares the error and warning
+lines. A line the removal adds restores the backup, and the run fails with Home
+Assistant's lines (400). A line that was already there does not block. When the
+check cannot run, nothing is written, or the backup is restored, and the run
+exits 1 (503). A file Home Assistant does not load is written without
+`check_config`.
+
+The `--confirm` run is sent once and never retried. It prints the removal and
+reads the file back through the companion. The file must be the text it held
+before the removal, minus the removed lines:
+
+```
+removed shell_command.old_backup from configuration.yaml (lines 41–43, 1 comment)
+validated: yes — check_config found no new error or warning line
+backup: .hactl_backups/configuration.yaml.bak.20261130T101500Z
+takes effect: after a restart of Home Assistant or a reload of shell_command
+read back: configuration.yaml holds its text before, without the removed lines
+```
+
+- An orphaned file adds `orphaned: <file> — Home Assistant no longer loads it;
+  remove it with: hactl config rm <file>`.
+- A read-back that disagrees is a warning, and so is a file that changed
+  between hactl's read and the removal. Either way the run exits 1.
+- The removal reaches Home Assistant after a restart or the domain's reload
+  (`takes_effect`); hactl does neither.
+- If the run fails with a 5xx or a lost answer, the file may already be
+  written, and the error says to check the file and its backup before running
+  it again.
+- `--json` gives the plan as `details` (`path`, `key`, `domain`, `loaded`,
+  `lines` `[first, last]`, `comments`, `removed` (the text as one string),
+  `orphaned`, `validation`, `takes_effect`) and the result as `details` with
+  the same fields plus `validated`, `backup` and `read_back` (`ok`, `differs`,
+  `changed_before`, or `failed`).
+- Against a companion older than v2026.11.5 the run fails: `this companion does
+  not serve DELETE /v1/config/block: it needs hactl-companion v2026.11.5 or
+  later; update the add-on`.
+
+Under a policy profile the plan is `edit file:<file>` plus `read file:<file>`,
+because the answer carries the file's bytes (D-321). It is known from the
+arguments, so it is checked before anything is sent. A deny on a block in the
+file (`file:<file>/block/<id>`) holds the edit too. The built-in deny on
+`file:hactl/**` refuses a file in `hactl/` locally, without asking the
+companion (D-268).
+
 `entries --json` carries values, not the table's renderings: `disabled_by` is
 `""` when the entry is enabled (the same shape `config show --json` gives) and
 `options` is a boolean.
@@ -2390,6 +2600,8 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
 | `config rm <path>` | `delete file:<path>` + `delete file:<p>` for every path the move takes — the companion's dry run lists them, a directory's every file and symlink (D-267); the `--confirm` run sends the dry run first and the move only for the same path. A path or a moved path the grammar cannot address (a `.`, `..` or `block` segment) is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config trash restore <id>` | `create file:<path>` + `create file:<p>` for every path in the companion's dry run's `restored` and every directory in its `recreated` (D-282); the `--confirm` run sends the dry run first and the restore only for the same id. A path the grammar cannot address is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
+| `config trash empty --older <dur>` | `delete file:<trash>` + `delete file:<trash>.manifest.json` for every batch the companion's dry run lists, + `delete file:<path>` for a batch whose original path it names, + `delete file:<record>` for every restore record (D-324); the dry run is `read file:*` on every file, as `config trash ls` (D-281). The `--confirm` run sends the dry run first, and the deletion only under the same policy with a threshold at least the dry run's plus the seconds since it, so it deletes nothing the plan did not list. A path the grammar cannot address is refused |
+| `config block-rm <file> <yaml-path>` | `edit file:<file>` + `read file:<file>`, the answer carries the file's bytes (D-321); known from the arguments and checked before anything is sent, so a deny on a block in the file (`file:<file>/block/<id>`) and the built-in deny on `file:hactl/**` (D-268) refuse it locally |
 | `config options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
 | `config flow-start`, `config flow-step`, `config flow-inspect` | `create` on every config entry id (and `edit` too for `flow-step` and `flow-inspect`: the flow may be reconfiguring an existing entry). `flow-inspect` is checked like a step because asking Home Assistant for a flow runs its current step — it can finish the flow |

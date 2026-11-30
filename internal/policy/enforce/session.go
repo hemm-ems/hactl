@@ -334,7 +334,7 @@ func (s *Session) Observe(req reqmap.Request, resp []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cache = s.cache.forHash(s.pol.Hash())
-	s.cache.observe(req, resp)
+	s.cache.observe(req, resp, s.now())
 }
 
 // StoredDashboard is a dashboard's stored config read as the session's own —
@@ -423,6 +423,7 @@ func (s *Session) anyDenied(checks []reqmap.Check) bool {
 func (s *Session) factsFor(reach *reqmap.Reach, cascade bool) *reqmap.Facts {
 	f := s.cache.facts(reach, cascade)
 	f.IndirectUnchecked = !s.pol.IndirectChecked()
+	f.Now = s.now()
 	return f
 }
 

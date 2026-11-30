@@ -337,3 +337,39 @@ func (r *TrashRestoreResponse) Identity() []degeneracy.Field {
 		{Name: "path", Value: &r.Path},
 	}
 }
+
+// Identity reports what the removal did and to which node. Orphaned is
+// legitimately empty and Domain nil for a file Home Assistant does not load,
+// but every answer names its status, its file and the node's address.
+func (r *ConfigBlockRmResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "status", Value: &r.Status},
+		{Name: "path", Value: &r.Path},
+		{Name: "key", Value: &r.Key},
+	}
+}
+
+// Identity reports which batch an empty deletes. Path is absent on a damaged
+// batch; the id and its directory are always sent.
+func (b *TrashEmptyBatch) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "trash_id", Value: &b.TrashID},
+		{Name: "trash", Value: &b.Trash},
+	}
+}
+
+// Identity reports which restore record an empty deletes.
+func (r *TrashEmptyRecord) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "trash_id", Value: &r.TrashID},
+		{Name: "record", Value: &r.Record},
+	}
+}
+
+// Identity reports what the empty did. Batches and records are legitimately
+// empty (nothing old enough), but every answer names its status.
+func (r *TrashEmptyResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "status", Value: &r.Status},
+	}
+}

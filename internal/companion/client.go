@@ -228,6 +228,46 @@ func (c *Client) RestoreTrash(ctx context.Context, trashID string, dryRun bool) 
 	return &r, decodeResponse("/v1/config/trash/restore", data, &r)
 }
 
+// EmptyTrash calls POST /v1/config/trash/empty with {older_than_seconds,
+// dry_run}: it deletes every trash batch and restore record at least that old
+// for good (companion D-12, C-18). The dry run writes nothing; the confirmed
+// deletion is sent exactly once (D-323), because a retry after one that
+// happened, or half happened, finds less and answers as though the first
+// never ran.
+func (c *Client) EmptyTrash(ctx context.Context, olderThanSeconds int64, dryRun bool) (*TrashEmptyResponse, error) {
+	body, err := json.Marshal(map[string]any{"older_than_seconds": olderThanSeconds, "dry_run": dryRun})
+	if err != nil {
+		return nil, fmt.Errorf("encoding trash empty body: %w", err)
+	}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doPostBody(ctx, "/v1/config/trash/empty", nil, string(body), mimeJSON)
+	if err != nil {
+		return nil, err
+	}
+	var r TrashEmptyResponse
+	return &r, decodeResponse("/v1/config/trash/empty", data, &r)
+}
+
+// RemoveConfigBlock calls DELETE /v1/config/block?path=<path>&key=<key>&dry_run=<dryRun>:
+// it removes one YAML key or list item from a config file, byte for byte
+// (companion D-11). The dry run writes nothing and is retried like any read;
+// the confirmed removal is sent exactly once (D-320): a retry after a lost
+// answer finds the node gone and answers 404 though the removal happened.
+func (c *Client) RemoveConfigBlock(ctx context.Context, path, key string, dryRun bool) (*ConfigBlockRmResponse, error) {
+	q := url.Values{"path": {path}, "key": {key}, "dry_run": {strconv.FormatBool(dryRun)}}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doDelete(ctx, "/v1/config/block", q)
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigBlockRmResponse
+	return &r, decodeResponse("/v1/config/block", data, &r)
+}
+
 // ReadConfigBlock calls GET /v1/config/block?path=<path>&id=<id>.
 func (c *Client) ReadConfigBlock(ctx context.Context, path, id string) (*ConfigBlockResponse, error) {
 	q := url.Values{"path": {path}, "id": {id}}

@@ -150,6 +150,8 @@ var (
 		compRow("POST", "/v1/ref/replace", Write, mapRefReplace),
 		compRow("DELETE", "/v1/config/file", Write, mapConfigRm),
 		compRow("POST", "/v1/config/trash/restore", Write, mapTrashRestore),
+		compRow("POST", "/v1/config/trash/empty", Write, mapTrashEmpty),
+		compRow("DELETE", "/v1/config/block", Write, mapConfigBlockRm),
 		compRow("POST", "/v1/config/template", Write, mapTemplateCreate),
 		compRow("DELETE", "/v1/config/template", Write, queryID(policy.Delete, policy.KindTemplate, "")),
 		compRow("PUT", "/v1/config/script", Write, queryID(policy.Edit, policy.KindScript, "config")),

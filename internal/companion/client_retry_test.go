@@ -100,11 +100,12 @@ func TestContentTypePerEndpoint(t *testing.T) {
 	ctx := context.Background()
 	_, _ = c.RefReplace(ctx, "a", "b", true, nil)
 	_, _ = c.RestoreTrash(ctx, "20261129T143005Z", true)
+	_, _ = c.EmptyTrash(ctx, 60, true)
 	_, _ = c.CreateHelper(ctx, "x:\n  name: y\n", "input_boolean")
 	_, _ = c.CreateTemplate(ctx, "x", "sensor")
 	_, _ = c.WriteScriptDef(ctx, "x", "x:\n  sequence: []\n", true)
 
-	wantJSON := []string{"POST /v1/ref/replace", "POST /v1/config/helper", "POST /v1/config/trash/restore"}
+	wantJSON := []string{"POST /v1/ref/replace", "POST /v1/config/helper", "POST /v1/config/trash/restore", "POST /v1/config/trash/empty"}
 	for _, key := range wantJSON {
 		if seen[key] != mimeJSON {
 			t.Errorf("%s Content-Type = %q, want %q", key, seen[key], mimeJSON)
@@ -118,7 +119,7 @@ func TestContentTypePerEndpoint(t *testing.T) {
 	}
 }
 
-// TestConfirmedWritesAreNeverRetried (D-269, D-283): the confirmed send of a
+// TestConfirmedWritesAreNeverRetried (D-269, D-283, D-320, D-323): the confirmed send of a
 // write that is not repeatable goes out exactly once, whatever comes back — a
 // 5xx or a connection dropped before the answer. `config rm`'s move would,
 // retried, find the path gone and answer 404 over a move that happened; a
@@ -136,6 +137,17 @@ func TestConfirmedWritesAreNeverRetried(t *testing.T) {
 		}},
 		{"config trash restore --confirm", func(c *Client) error {
 			_, err := c.RestoreTrash(context.Background(), "20261129T143005Z", false)
+			return err
+		}},
+		// D-320: a removal retried after it happened would be refused as a key
+		// no longer in the file, over a cut that was written.
+		{"config block-rm --confirm", func(c *Client) error {
+			_, err := c.RemoveConfigBlock(context.Background(), "packages/a.yaml", "shell_command.x", false)
+			return err
+		}},
+		// D-323: deletions for good; a retry would report less than went.
+		{"config trash empty --confirm", func(c *Client) error {
+			_, err := c.EmptyTrash(context.Background(), 60, false)
 			return err
 		}},
 	}

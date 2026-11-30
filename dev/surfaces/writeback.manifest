@@ -168,6 +168,18 @@ hactl config rm = proven: TestE2EConfigRmOrphanFileAndDirReachTheTrash
 # companion without the batch.
 hactl config trash restore = proven: TestE2EConfigTrashRoundTripFileAndDir
 #
+# config block-rm: the Docker test seeds a shell_command block in a package
+# file on the bind mount, previews (file unchanged), confirms, and reads the
+# bind-mount file itself — exactly the seeded text without the removed lines,
+# the backup there.
+hactl config block-rm = proven: TestE2EConfigBlockRmShellCommandChild
+#
+# config trash empty: the Docker test fills the trash with config rm,
+# previews (the batch still on disk), confirms, and reads the container's
+# trash directory — the batch directory and its manifest gone — and the
+# companion's listing without it.
+hactl config trash empty = proven: TestE2EConfigTrashEmptyAfterConfigRm
+#
 # config options: reads the new option value back out of a fresh HA options flow's
 # seeded form default, asserts the dry run changed nothing, and asserts the
 # restore.
