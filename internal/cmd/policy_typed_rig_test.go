@@ -219,7 +219,8 @@ func typedHelperRoute(w http.ResponseWriter, req *http.Request) {
 	switch req.Method {
 	case http.MethodGet:
 		if id == "guest_mode" {
-			typedJSON(w, http.StatusOK, map[string]string{"id": id, "domain": "input_boolean", "content": typedGuestMode, "source": "yaml"})
+			typedJSON(w, http.StatusOK, map[string]string{"id": id, "domain": "input_boolean", "content": typedGuestMode, "source": "yaml",
+				"path": "helpers.yaml", "entity_id": "input_boolean.guest_mode"})
 			return
 		}
 		http.Error(w, "Helper not found: "+id, http.StatusNotFound)
@@ -227,7 +228,11 @@ func typedHelperRoute(w http.ResponseWriter, req *http.Request) {
 		created, d := typedBodyKey(req), req.URL.Query().Get("domain")
 		typedJSON(w, http.StatusCreated, map[string]any{"status": "created", "id": created, "entity_id": d + "." + created, "reloaded": true, "entity_created": true})
 	case http.MethodDelete:
-		typedJSON(w, http.StatusOK, map[string]any{"status": "deleted", "reloaded": true})
+		if req.URL.Query().Get("preview") == "true" {
+			typedJSON(w, http.StatusOK, map[string]any{"status": "preview", "id": id, "domain": "input_boolean", "path": "helpers.yaml"})
+			return
+		}
+		typedJSON(w, http.StatusOK, map[string]any{"status": "deleted", "id": id, "domain": "input_boolean", "path": "helpers.yaml", "reloaded": true})
 	}
 }
 

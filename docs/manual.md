@@ -101,8 +101,8 @@ hactl helper create input_boolean --source storage -f toggle.yaml --confirm   # 
 ```
 hactl auto delete <id>                      # dry-run preview — errors if <id> is not real
 hactl auto delete <id> --confirm            # delete + reload
-hactl helper delete <id> --confirm
-hactl helper delete input_boolean.<id> --confirm   # a storage (UI) helper: backed up first, no companion
+hactl helper delete <id> --confirm                 # a YAML helper, wherever it is written
+hactl helper delete input_boolean.<id> --confirm   # by entity_id; a storage (UI) helper is backed up first
 ```
 Before deleting a helper, find what still points at it — a deleted id leaves every reference dangling, and the delete itself does not look everywhere:
 ```
@@ -939,14 +939,22 @@ Supported domains: input_boolean, input_number, input_select, input_text, input_
 
 `helper ls` shows a **source** column, and `show`/`cat` report it too:
 
-- `yaml` — defined in a helper file the companion manages. Editable with
-  `create` / `delete`.
+- `yaml` — defined in a YAML file Home Assistant loads: the domain's
+  `!include` file, a member of an `!include_dir_merge_named` directory,
+  `configuration.yaml` when the domain is written there inline, or a package.
+  `create` appends to an `!include` file; `delete` removes the helper from
+  wherever it is written.
 - `storage` — created in the HA UI (or by `helper create --source storage`),
-  which is how most helpers on a real instance exist. `show`, `cat` and `ls`
-  read them (address one by its `entity_id`, e.g.
-  `input_boolean.anwesenheit_flur`, or by its bare id). `cat` output for a
+  which is how most helpers on a real instance exist. `cat` output for a
   storage helper carries a leading `# source: storage` comment; it is still
   valid YAML.
+
+`show`, `cat` and `delete` take either address for either source (D-343): the
+bare id (`anwesenheit_flur`, a YAML helper's key) or the entity_id
+(`input_boolean.anwesenheit_flur`). For a YAML helper renamed in the entity
+registry, the entity_id is the one the registry holds now; `<domain>.<key>`
+also still names it. A bare id that two domains share is refused as ambiguous;
+the entity_id names one.
 
 **Which route a create takes is the caller's choice** (D-239): `--source yaml`
 (the default) appends to the domain's helper file through the companion;
@@ -973,10 +981,29 @@ passed through as written; Home Assistant's own schema refuses an unknown key or
 a missing required one (`input_number` needs `min` and `max`), and hactl prints
 its message.
 
-**Deleting a storage helper** (D-243): `helper delete` takes it by bare id when
-the companion resolves it as `source: storage`, or by entity_id
-(`input_boolean.anwesenheit_flur`) without the companion — an entity_id that is
-not a storage helper is refused, naming what it is. Before the delete, hactl
+**Deleting a YAML helper** (D-343): `helper delete` removes the helper's entry
+from the file that defines it, whichever of the four that is. The preview asks
+the companion to make every check the delete makes, writing nothing, and prints
+the file — and, for an entry kept under a key (`configuration.yaml`, a
+package), the lines that would go. A delete the companion would refuse is
+refused in the preview, with the same message `--confirm` would print. An entry
+under a key is cut the way `config block-rm` cuts a block: its own lines and the
+comment lines directly above it, nothing else; the cut is proven before it is
+written, `check_config` runs before and after, the file is backed up to
+`.hactl_backups/` first, and a cut that adds a config error is undone. The last
+helper under its domain key leaves the key empty (`timer:`), which Home
+Assistant loads as no timers. The companion then reloads the domain, and Home
+Assistant removes the entity and its registry entry with it; a registry entry
+still there afterwards (the reload failed) is removed by hactl. `config
+block-rm` still refuses a helper and names `helper delete`, because a helper is
+removed as one entry, with its reload and its registry cleanup. A companion too
+old to preview a delete answers `helper show` without a file; the preview then
+cannot ask it, and says so.
+
+**Deleting a storage helper** (D-243): `helper delete` takes it by bare id or by
+entity_id when the companion resolves it as `source: storage`. Without a
+reachable companion, an entity_id is deleted as a storage helper directly — an
+entity_id that is not a storage helper is then refused, naming what it is. Before the delete, hactl
 writes the helper's definition to `backups/helpers/` in the instance directory,
 as a `-f` file, and prints the path: `hactl helper create <domain> --source
 storage -f <backup> --confirm` makes it again, with the same entity_id. Home

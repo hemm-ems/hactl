@@ -616,18 +616,17 @@ func (c *Client) CreateHelper(ctx context.Context, content, domain string) (*Hel
 
 // DeleteHelper calls DELETE /v1/config/helper?id=<id>[&domain=<domain>]. An
 // empty domain is left out, and the companion then looks the id up across
-// every helper domain (409 when it is ambiguous).
-func (c *Client) DeleteHelper(ctx context.Context, id, domain string) (*ConfigDeleteResponse, error) {
-	q := url.Values{"id": {id}}
-	if domain != "" {
-		q.Set("domain", domain)
-	}
-	data, err := c.doDelete(ctx, "/v1/config/helper", q)
-	if err != nil {
-		return nil, err
-	}
-	var r ConfigDeleteResponse
-	return &r, decodeResponse("/v1/config/helper", data, &r)
+// domains.
+func (c *Client) DeleteHelper(ctx context.Context, id, domain string) (*HelperDeleteResponse, error) {
+	return c.deleteHelper(ctx, id, domain, false)
+}
+
+// PreviewDeleteHelper calls DELETE /v1/config/helper?...&preview=true: every
+// check the delete makes, nothing written (D-343). Only a companion whose GET
+// answered a Path previews; an older one ignores the parameter and deletes, so
+// the caller must have seen HelperResponse.Path first.
+func (c *Client) PreviewDeleteHelper(ctx context.Context, id, domain string) (*HelperDeleteResponse, error) {
+	return c.deleteHelper(ctx, id, domain, true)
 }
 
 // CheckConfig calls POST /v1/ha/check-config and reports whether the HA
@@ -719,6 +718,23 @@ func (c *Client) Logs(ctx context.Context, p LogsParams) (*LogsResponse, error) 
 	}
 	var r LogsResponse
 	return &r, decodeResponse("/v1/logs", data, &r)
+}
+
+// deleteHelper is DeleteHelper and PreviewDeleteHelper.
+func (c *Client) deleteHelper(ctx context.Context, id, domain string, preview bool) (*HelperDeleteResponse, error) {
+	q := url.Values{"id": {id}}
+	if domain != "" {
+		q.Set("domain", domain)
+	}
+	if preview {
+		q.Set("preview", "true")
+	}
+	data, err := c.doDelete(ctx, "/v1/config/helper", q)
+	if err != nil {
+		return nil, err
+	}
+	var r HelperDeleteResponse
+	return &r, decodeResponse("/v1/config/helper", data, &r)
 }
 
 // route strips the transport prefix from a request path, leaving the companion

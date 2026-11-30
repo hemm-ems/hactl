@@ -57,7 +57,7 @@ var Endpoints = []Endpoint{
 	{"GET", "/v1/config/helpers", &HelpersResponse{}},
 	{"GET", "/v1/config/helper", &HelperResponse{}},
 	{"POST", "/v1/config/helper", &HelperCreateResponse{}},
-	{"DELETE", "/v1/config/helper", &ConfigDeleteResponse{}},
+	{"DELETE", "/v1/config/helper", &HelperDeleteResponse{}},
 	{"POST", "/v1/ha/check-config", &CheckConfigResponse{}},
 	{"POST", "/v1/wireguard/config", &WireGuardActionResponse{}},
 	{"POST", "/v1/wireguard/start", &WireGuardActionResponse{}},

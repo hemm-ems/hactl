@@ -214,15 +214,27 @@ func mapHelperCreate(c *call) (mapping, error) {
 }
 
 // mapHelperDelete needs the domain the command resolved: a domain-less
-// helper delete is unmappable, hence refused.
+// helper delete is unmappable, hence refused. The id must be the bare key: the
+// companion also resolves `<domain>.<key>` and a registry entity_id (D-14
+// there), which may name another key than the text says, so a dotted id is
+// unmappable too — `helper delete` sends the key its GET resolved (D-343). A
+// preview (?preview=true) is mapped as the delete it previews: its answer
+// says whether that delete would go through, which a profile denying the
+// delete must not get to ask.
 func mapHelperDelete(c *call) (mapping, error) {
 	id, err := c.requiredQuery("id")
 	if err != nil {
 		return mapping{}, err
 	}
+	if strings.Contains(id, ".") {
+		return mapping{}, fmt.Errorf("id %q is not a bare helper key: the companion resolves it through the entity registry", id)
+	}
 	domain, err := c.requiredQuery("domain")
 	if err != nil {
 		return mapping{}, err
+	}
+	if vs := c.query["preview"]; len(vs) > 1 {
+		return mapping{}, fmt.Errorf("query parameter %q is given %d times", "preview", len(vs))
 	}
 	ch, err := check(policy.Delete, policy.KindHelper, domain+"/"+id, "")
 	return mapping{checks: []Check{ch}}, err

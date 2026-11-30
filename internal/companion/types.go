@@ -676,6 +676,35 @@ type HelperResponse struct {
 	// honest about a definition nothing here can edit, and what lets
 	// `helper delete`'s preview refuse a target its --confirm cannot delete.
 	Source string `json:"source"`
+	// Path is the config-relative file defining a YAML helper. Its presence is
+	// also how a companion says it previews a delete (D-14 there, D-343 here):
+	// one that predates it ignores ?preview=true and would delete, so hactl
+	// sends the parameter only when this field came back.
+	Path string `json:"path,omitempty"`
+	// EntityID is the entity_id the registry holds for a YAML helper — a
+	// renamed one's current id — else <domain>.<id>. The orphan cleanup after a
+	// delete asks the registry about it.
+	EntityID string `json:"entity_id,omitempty"`
+}
+
+// HelperDeleteResponse is the response from DELETE /v1/config/helper: a delete
+// (status "deleted") or, with ?preview=true, every check the delete makes
+// and nothing written (status "preview", D-343). Lines and Comments are set for
+// an entry kept under a key (configuration.yaml, a package), which the
+// companion cuts like `config block-rm`; Validated and Backup come with such a
+// cut when it is written.
+type HelperDeleteResponse struct {
+	Status      string `json:"status"`
+	ID          string `json:"id,omitempty"`
+	Domain      string `json:"domain,omitempty"`
+	Path        string `json:"path,omitempty"`
+	Lines       []int  `json:"lines,omitempty"`
+	Comments    int    `json:"comments,omitempty"`
+	Validated   bool   `json:"validated,omitempty"`
+	Backup      string `json:"backup,omitempty"`
+	Reloaded    bool   `json:"reloaded,omitempty"`
+	ReloadError string `json:"reload_error,omitempty"`
+	Reformatted bool   `json:"reformatted,omitempty"`
 }
 
 // WiringResponse is the response from GET /v1/config/wiring: whether a create

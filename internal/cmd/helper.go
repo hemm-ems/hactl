@@ -15,11 +15,13 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/hemm-ems/hactl/internal/companion"
 	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
+	"github.com/hemm-ems/hactl/internal/policy/enforce"
 )
 
 // helperDomains lists every HA domain a helper entity can live in — the
@@ -92,8 +94,8 @@ var helperLsCmd = &cobra.Command{
 	Long: "List all helpers, optionally filtered by domain. Unions YAML helpers (companion-managed) " +
 		"with helper entities discovered live via the entity states, distinguished by a source " +
 		"column: yaml (defined in a file), storage (created in the HA UI), or blank when Home " +
-		"Assistant does not say — which is what a restored ghost looks like. Only yaml helpers " +
-		"in a file the companion manages are editable via create/set/delete.",
+		"Assistant does not say — which is what a restored ghost looks like. A yaml or storage " +
+		"helper is deleted with 'helper delete'; a blank row has no definition left to delete.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runHelperLs(cmd, cmd.OutOrStdout())
 	},
@@ -102,7 +104,7 @@ var helperLsCmd = &cobra.Command{
 var helperShowCmd = &cobra.Command{
 	Use:   "show <id>",
 	Short: "Show helper details",
-	Long:  "Show the YAML definition of a helper entity.",
+	Long:  "Show the YAML definition of a helper entity, by its id or its entity_id.",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runHelperShow(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -112,7 +114,7 @@ var helperShowCmd = &cobra.Command{
 var helperCatCmd = &cobra.Command{
 	Use:   "cat <id>",
 	Short: "Print a helper's remote config as YAML",
-	Long:  "Fetch and print the current remote YAML definition of a helper, with no header (pipe-friendly).",
+	Long:  "Fetch and print the current remote YAML definition of a helper, by its id or its entity_id, with no header (pipe-friendly).",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runHelperCat(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -139,9 +141,11 @@ Use --confirm to apply.`,
 var helperDeleteCmd = &cobra.Command{
 	Use:   "delete <id>",
 	Short: "Delete a helper (dry-run by default)",
-	Long: "Delete a helper. A YAML helper is deleted via the companion; a storage (UI) helper — by its " +
-		"id when the companion resolves it, or by its entity_id without one — is backed up to " +
-		"backups/helpers/ first and deleted over Home Assistant's WebSocket. Use --confirm to apply.",
+	Long: "Delete a helper, by its id or its entity_id. A YAML helper is removed by the companion from " +
+		"the file that defines it — its own file, configuration.yaml or a package — with the file " +
+		"backed up and the config checked before and after; the preview makes the same checks. A " +
+		"storage (UI) helper is backed up to backups/helpers/ first and deleted over Home Assistant's " +
+		"WebSocket, by its entity_id also without a companion. Use --confirm to apply.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runHelperDelete(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -621,22 +625,23 @@ func helperCreateID(content string) (string, map[string]any, error) {
 }
 
 func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
-	// The entity_id form names a storage helper and needs no companion (D-243):
-	// the companion addresses a YAML helper by its key, never by entity_id.
-	if isHelperEntityID(helperID) {
-		return runHelperDeleteByEntityID(ctx, w, helperID)
-	}
-
+	// Both address forms name both sources (D-343): the companion resolves a
+	// YAML helper by its key, by <domain>.<key>, and by the entity_id the
+	// registry holds, and a storage helper by its entity_id or id. Only an
+	// entity_id is also deleted without it — as a storage helper (D-243), the
+	// route that refuses it, naming what it is, when it is not one.
+	byEntityID := isHelperEntityID(helperID)
 	cc, err := connectCompanion(ctx)
 	if err != nil {
+		if byEntityID {
+			slog.Debug("no companion: deleting the entity_id as a storage helper", "error", err)
+			return runHelperDeleteByEntityID(ctx, w, helperID)
+		}
 		return err
 	}
 
 	// Resolve before planning, so the dry run fails exactly where the
 	// confirmed run would rather than describing a delete that cannot happen.
-	// Only YAML helpers are addressable here — a storage-backed helper (the
-	// `source: storage` rows in `helper ls`) has no companion definition and
-	// this is where the caller finds that out.
 	//
 	// The same slug may exist in two domains: the companion's GET returns the
 	// first match, and the confirmed DELETE names that match's domain, so it
@@ -644,8 +649,12 @@ func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
 	// 409 a domain-less DELETE gets for an ambiguous slug (D-123).
 	remote, err := cc.GetHelper(ctx, helperID)
 	if err != nil {
-		return fmt.Errorf("helper %q not found among the YAML helpers "+
-			"(use 'helper ls' — rows with source=storage are not editable through hactl): %w", helperID, err)
+		var denied *enforce.DeniedError
+		if byEntityID && !errors.As(err, &denied) {
+			slog.Debug("the companion does not resolve the entity_id: deleting it as a storage helper", "error", err)
+			return runHelperDeleteByEntityID(ctx, w, helperID)
+		}
+		return fmt.Errorf("fetching helper %q: %w", helperID, err)
 	}
 
 	// The companion resolves a storage-backed helper too — that is what makes
@@ -658,6 +667,19 @@ func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
 			entityID = remote.Domain + "." + entityID
 		}
 		return runHelperDeleteByEntityID(ctx, w, entityID)
+	}
+	return runHelperDeleteYAML(ctx, w, cc, remote)
+}
+
+// runHelperDeleteYAML deletes a YAML helper the companion resolved. Every
+// request names the key and domain the companion answered — never the address
+// the caller typed, which may be an entity_id — so the plan, the preview and
+// the delete are about helper:<domain>/<key> (D-123, D-343).
+func runHelperDeleteYAML(ctx context.Context, w io.Writer, cc *companion.Client, remote *companion.HelperResponse) error {
+	key, domain := remote.ID, remote.Domain
+	entityID := remote.EntityID
+	if entityID == "" {
+		entityID = domain + "." + key
 	}
 
 	// Resolve while the entity is still real; afterwards a registry entry is
@@ -678,37 +700,102 @@ func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
 	if flagHelperConfirm || policyInEffect() {
 		var cfgErr error
 		if cfg, cfgErr = config.Load(flagDir); cfgErr == nil {
-			orphan = registeredEntityID(ctx, cfg, remote.Domain+"."+remote.ID)
+			orphan = registeredEntityID(ctx, cfg, entityID)
 		}
 	}
 	note, err := checkWritePlan(w, !flagHelperConfirm,
-		deletePlan("delete helper", policy.KindHelper, remote.Domain+"/"+helperID, orphan))
+		deletePlan("delete helper", policy.KindHelper, domain+"/"+key, orphan))
 	if err != nil {
 		return err
 	}
 
 	if !flagHelperConfirm {
-		return dryRun("delete helper").
-			with("id", remote.ID).
-			with("domain", remote.Domain).
-			withPolicy(note).
-			render(w)
+		return previewHelperDeleteYAML(ctx, w, cc, remote, note)
 	}
 
 	// The delete always names the domain the preview resolved (and the plan
 	// checked), with or without a policy, so the companion acts on exactly
-	// helper:<domain>/<id> (D-123, superseding D-92's profile-only domain).
-	if _, err := cc.DeleteHelper(ctx, helperID, remote.Domain); err != nil {
-		return fmt.Errorf("deleting helper: %w", err)
+	// helper:<domain>/<key> (D-123, superseding D-92's profile-only domain).
+	resp, err := cc.DeleteHelper(ctx, key, domain)
+	if err != nil {
+		return helperDeleteError(remote, err, true)
 	}
 
-	if orphan != "" {
+	// The domain reload removes the entity and its registry entry (D-343's
+	// oracle); an entry still there — the reload failed — is removed here, so
+	// no restart turns it into a restored ghost.
+	if orphan != "" && registeredEntityID(ctx, cfg, orphan) != "" {
 		removeOrphanedEntity(ctx, cfg, orphan)
 	}
-	return done("delete helper").
-		with("id", helperID).
-		with("domain", remote.Domain).
+	res := done("delete helper").
+		with("id", key).
+		with("domain", domain).
+		withIf(resp.Path != "", "file", resp.Path).
+		withIf(len(resp.Lines) == 2, "lines", lineSpan(resp.Lines)).
+		withIf(resp.Backup != "", "backup", resp.Backup).
+		withIf(len(resp.Lines) == 2, "validated", resp.Validated).
 		withIf(orphan != "", "entity_id", orphan).
-		text("deleted helper %q", helperID).
+		text("%s", helperDeletedText(key, resp))
+	if !resp.Reloaded && resp.ReloadError != "" {
+		res = res.warn("Home Assistant did not reload %s: %s", domain, resp.ReloadError)
+	}
+	return res.render(w)
+}
+
+// helperDeletedText says where the helper went from: `deleted helper "x"`,
+// then the file, and for a cut under a key its lines and the backup.
+func helperDeletedText(key string, resp *companion.HelperDeleteResponse) string {
+	text := fmt.Sprintf("deleted helper %q", key)
+	if resp.Path != "" {
+		text += " from " + resp.Path
+	}
+	if len(resp.Lines) == 2 {
+		text += fmt.Sprintf(" (lines %s)", lineSpan(resp.Lines))
+	}
+	if resp.Backup != "" {
+		text += "\nbackup: " + blockRmBackupDir(resp.Path) + resp.Backup
+	}
+	return text
+}
+
+// previewHelperDeleteYAML is the delete's preview. A companion that previews
+// (its GET answered a file, D-343) is asked to make every check the delete
+// makes, so a delete it would refuse is refused here with the same message;
+// an older companion ignores ?preview=true and would delete, so it is not
+// asked, and the preview says it made no such check.
+func previewHelperDeleteYAML(ctx context.Context, w io.Writer, cc *companion.Client, remote *companion.HelperResponse, note *planPolicyNote) error {
+	p := dryRun("delete helper").
+		with("id", remote.ID).
+		with("domain", remote.Domain)
+	if remote.Path == "" {
+		return p.with("checked", "no: this companion predates the delete preview; update the add-on").
+			withPolicy(note).
+			render(w)
+	}
+	pv, err := cc.PreviewDeleteHelper(ctx, remote.ID, remote.Domain)
+	if err != nil {
+		return helperDeleteError(remote, err, false)
+	}
+	return p.with("file", remote.Path).
+		withIf(len(pv.Lines) == 2, "lines", lineSpan(pv.Lines)).
+		withIf(len(pv.Lines) == 2, "comments", pv.Comments).
+		withPolicy(note).
 		render(w)
+}
+
+// helperDeleteError passes the companion's refusal through as it gave it
+// (D-266), under the command's action, and says where to look when a
+// confirmed delete failed on a 5xx or in transit: the file may already be
+// written.
+func helperDeleteError(remote *companion.HelperResponse, err error, confirmed bool) error {
+	var denied *enforce.DeniedError
+	if errors.As(err, &denied) {
+		return err
+	}
+	out := companionFailure("delete helper "+remote.Domain+"."+remote.ID, err)
+	if status, ok := haapi.HTTPStatus(err); confirmed && remote.Path != "" && (!ok || status >= 500) {
+		out.text += " — the delete may have happened: check " + remote.Path + " and its backups in " +
+			blockRmBackupDir(remote.Path) + " before running it again"
+	}
+	return out
 }

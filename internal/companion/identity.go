@@ -51,6 +51,11 @@ func (r *ConfigDeleteResponse) Identity() []degeneracy.Field {
 	return []degeneracy.Field{{Name: "status", Value: &r.Status}}
 }
 
+// Identity reports a helper delete's or its preview's status (D-343).
+func (r *HelperDeleteResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "status", Value: &r.Status}}
+}
+
 // Identity reports the entity the relation graph was asked about.
 func (r *RelatedEntityResponse) Identity() []degeneracy.Field {
 	return []degeneracy.Field{{Name: "entity_id", Value: &r.EntityID}}

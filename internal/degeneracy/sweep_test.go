@@ -337,6 +337,9 @@ var identityFieldEvidence = map[string]string{
 		"config-relative file the plan read, which the route refuses (400/404) when absent or not a YAML file",
 	"ConfigBlockRmResponse.key": "source-read (blockrm.py plan, v2026.11.5): the key is render_path of the one " +
 		"node the address resolved to; no node is a 404, an empty key a 400",
+	"HelperDeleteResponse.status": "source-read (companion src/companion/routes/helpers.py delete_helper, hactl " +
+		"#230): every 200 is a preview or a deleted answer, both naming status; a refusal is a 4xx/5xx with an " +
+		"error body, and an older companion answers the status of ConfigDeleteResponse the same way",
 	"TrashEmptyResponse.status": "source-read (config.py post_config_trash_empty, v2026.11.5): every 200 is a " +
 		"dry_run or an emptied answer; a refusal is a 4xx/5xx with an error body",
 	"TrashEmptyBatch.trash_id": "source-read (trash.py plan_empty, v2026.11.5): every row is built from a batch " +
