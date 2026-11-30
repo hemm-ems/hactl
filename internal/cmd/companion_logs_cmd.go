@@ -81,14 +81,19 @@ func runCompanionLogs(cmd *cobra.Command, w io.Writer) error {
 
 // writeCompanionLogs prints one line per entry: "HH:MM:SS LEVEL [name] message".
 // The component name is omitted when the caller already filtered by component.
+// A message spanning several lines — a record logged with an exception carries
+// its traceback after a newline since companion v2026.11.6 (hactl-companion
+// #166) — prints its further lines indented, so every record still starts with
+// its time.
 func writeCompanionLogs(w io.Writer, res *companion.LogsResponse, componentFiltered bool) {
 	for _, e := range res.Entries {
 		ts := time.Unix(int64(e.Ts), int64(math.Mod(e.Ts, 1)*1e9)).Format("15:04:05")
 		name := strings.TrimPrefix(e.Name, "companion.")
+		msg := strings.ReplaceAll(strings.TrimRight(e.Message, "\n"), "\n", "\n    ")
 		if componentFiltered {
-			_, _ = fmt.Fprintf(w, "%s %-5s %s\n", ts, e.Level, e.Message)
+			_, _ = fmt.Fprintf(w, "%s %-5s %s\n", ts, e.Level, msg)
 		} else {
-			_, _ = fmt.Fprintf(w, "%s %-5s %s: %s\n", ts, e.Level, name, e.Message)
+			_, _ = fmt.Fprintf(w, "%s %-5s %s: %s\n", ts, e.Level, name, msg)
 		}
 	}
 }

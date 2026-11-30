@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hemm-ems/hactl/internal/companion"
 )
@@ -142,6 +143,29 @@ func TestWriteCompanionLogs(t *testing.T) {
 	writeCompanionLogs(&unfiltered, res, false)
 	if !strings.Contains(unfiltered.String(), "wg_monitor: stale handshake on wg0") {
 		t.Errorf("unfiltered output missing trimmed name, got: %s", unfiltered.String())
+	}
+}
+
+// TestWriteCompanionLogs_Traceback — a record logged with an exception carries
+// its traceback after a newline (companion v2026.11.6, hactl-companion #166).
+// Its further lines print indented, so every record still starts with its time.
+func TestWriteCompanionLogs_Traceback(t *testing.T) {
+	res := &companion.LogsResponse{Entries: []companion.LogEntry{
+		{Ts: 1780696789, Level: "WARNING", Name: "companion.routes.config",
+			Message: "GET /v1/config/file esphome/bad.yaml: YAML error\nTraceback (most recent call last):\n  File \"x.py\", line 1\nScannerError: boom\n"},
+		{Ts: 1780696790, Level: "INFO", Name: "companion.app", Message: "next"},
+	}}
+	var buf bytes.Buffer
+	writeCompanionLogs(&buf, res, false)
+	ts1 := time.Unix(1780696789, 0).Format("15:04:05")
+	ts2 := time.Unix(1780696790, 0).Format("15:04:05")
+	want := ts1 + " WARNING routes.config: GET /v1/config/file esphome/bad.yaml: YAML error\n" +
+		"    Traceback (most recent call last):\n" +
+		"      File \"x.py\", line 1\n" +
+		"    ScannerError: boom\n" +
+		ts2 + " INFO  app: next\n"
+	if buf.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", buf.String(), want)
 	}
 }
 
