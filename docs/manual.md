@@ -2297,7 +2297,10 @@ hactl companion logs --component wireguard --since 1h --level warning
 Companion logs come from an in-memory ring buffer on the add-on, fetched over the
 same Ingress lifeline as the other companion commands. `--since` sets the time
 window; `--top` caps the printed line count only — with `--json` you always get
-the whole window. Requires hactl-companion.
+the whole window. A record the companion logged with an exception (companion
+v2026.11.6 and later) carries its traceback: the lines after the first are printed
+indented by four spaces under the record, so each record still starts with its time.
+Requires hactl-companion.
 
 ### Cache & version
 
