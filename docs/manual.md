@@ -1254,7 +1254,8 @@ document, and HA's own tags survive that rendering as tags (`!input`, `!secret`,
 `!env_var` are printed, never resolved and never quoted into strings).
 
 ```bash
-hactl config rm appdaemon                         # dry-run: what would move to the trash — kind, files, bytes, the first 20 paths
+hactl config rm appdaemon                         # dry-run: what would move to the trash — kind, files, bytes, a row per subfolder, the first paths
+hactl config rm appdaemon --full                  # dry-run listing every path (--json always carries every one)
 hactl config rm packages/old_sensor.yaml --confirm  # move it into the trash
 ```
 
@@ -1336,8 +1337,7 @@ config that is broken elsewhere never blocks an unrelated cleanup.
 `validated: false` says so. The removal reaches Home Assistant after a restart
 or the domain's reload; hactl does neither.
 
-The dry run (exit 0) is the companion's own plan, so the `--confirm` run moves
-exactly the paths the dry run listed:
+The dry run (exit 0) is the companion's own plan:
 
 ```
 dry-run: would move a config path to the trash
@@ -1345,16 +1345,56 @@ dry-run: would move a config path to the trash
   kind:       dir
   files:      57
   bytes:      1234567
-  paths:      the first 20 of 57
-    appdaemon/apps/apps.yaml
+  summary:    3 subfolders, and 2 files directly in appdaemon
+    path                  files  bytes    newest
+    appdaemon (directly)  2      3301     2026-11-29 14:02
+    appdaemon/apps        12     40112    2026-11-29 13:55
+    appdaemon/compiled    0      0        -
+    appdaemon/example     43     1191154  2024-03-01 10:00
+  paths:      the first 10 of 57
+    appdaemon/apps.yaml
     appdaemon/apps/heating.py
     …
-  more:       and 37 more
+  more:       and 47 more — --full or --top 0 lists every path
   loaded:     false
   validation: none — Home Assistant does not load appdaemon, so it is moved without check_config
   to:         .hactl_backups/trash/<trash_id>/appdaemon
 use --confirm to move it to the trash
 ```
+
+**What a directory holds** (#246, companion D-15, D-344):
+
+- `summary` has one row per **first-level** subfolder, counting everything
+  below it: `files`, `bytes`, and `newest`, the newest modification time of
+  any file or symlink in it. An old `newest` across a whole subfolder reads as
+  untouched add-on samples or a clone; a recent one is somebody's work. The
+  `(directly)` row is the files and symlinks that sit in the path itself, and
+  is left out when there are none. An empty subfolder is a row with `0`, `0`
+  and `-`. A symlink to a directory is a file of its parent, never a row,
+  because it moves as the link. The rows add up to `files` and `bytes`. Times
+  are in your zone, written as a table column is (above). To look one level
+  deeper, dry-run that subfolder: `hactl config rm appdaemon/example`.
+- `paths` is every file and symlink the move takes, sorted. The text lists the
+  first `--top` of them (default 10) and the summary's first `--top` subfolder
+  rows; `more` says how many paths are left out. **`--full` or `--top 0` lists
+  every path and every row.** `--full` lifts the token cap as well; `--top 0`
+  alone leaves it (Output conventions).
+- **`--json` always carries every path and every summary row**, whatever
+  `--top` says, and has no `more`. `summary` is `{"top_level": {path, files,
+  bytes, newest}, "subdirs": [{path, files, bytes, newest}, …]}`, where
+  `top_level` is always present (`files: 0` when nothing sits directly in the
+  path) and `newest` is full ISO 8601 with your offset, or `null` for a row
+  that counts nothing.
+- `--full`, `--top` and `--json` are output flags, so they are not part of
+  the confirm witness: a `--full` preview authorizes `config rm appdaemon
+  --confirm`.
+
+**What `--confirm` moves.** The `--confirm` run sends its own dry run first,
+checks its policy plan against that list, and then moves the path with one
+rename. So it moves what is in the path at that moment. When nothing was
+added or removed since the preview, that is exactly the preview's list. The
+result's `moved` names every path that went, so compare it with the preview's
+`paths` when the directory may have changed in between.
 
 A file has no `paths` lines. The `--confirm` run prints where the path went,
 reads the trash back through the companion (`in the trash: 57 files, 1234567
@@ -1367,9 +1407,10 @@ in the trash: 57 files, 1234567 bytes
 restore: hactl config trash restore 20261129T143005Z
 ```
 
-`--json` gives the plan as `details` (`path`, `kind`, `files`, `bytes`, `paths`,
-`more`, `loaded`, `validation`, `to`) and the result as `details` with `path`,
-`kind`, `files`, `bytes`, `moved` (every path), `loaded`, `validated`,
+`--json` gives the plan as `details` (`path`, `kind`, `files`, `bytes`, and
+for a directory `summary` and `paths`; then `loaded`, `validation`, `to`) and
+the result as `details` with `path`, `kind`, `files`, `bytes`, `moved` (every
+path), `summary` (for a directory), `loaded`, `validated`,
 `trash_id`, `trash`, `location` (`<trash>/<path>`, where the path now is),
 `manifest`, `in_trash` (`{files, bytes}` as the trash read back; absent when
 that read failed, which is a warning) and `restore`. A path that still answers
@@ -1429,11 +1470,11 @@ dry-run: would restore a config path from the trash
   kind:       dir
   files:      57
   bytes:      1234567
-  restored:   the first 20 of 57
-    appdaemon/apps/apps.yaml
+  restored:   the first 10 of 57
+    appdaemon/apps.yaml
     appdaemon/apps/heating.py
     …
-  more:       and 37 more
+  more:       and 47 more — --full or --top 0 lists every path
   recreated:  none
   loaded:     false
   validation: none — the removal was not validated and Home Assistant does not load appdaemon now, so it is restored without check_config
@@ -1442,7 +1483,9 @@ use --confirm to restore it
 ```
 
 `restored` is every file and symlink that comes back, the list `config rm`
-moved, and a file has its own path as the one line. `recreated` lists the
+moved, and a file has its own path as the one line. As with `config rm`, the
+text lists the first `--top` (default 10), `--full` or `--top 0` lists them
+all, and `--json` always carries every one, with no `more` (#246). `recreated` lists the
 parent directories that no longer exist and are created again, outermost
 first. Only the path's own ancestors are ever created.
 
@@ -1492,7 +1535,7 @@ record: .hactl_backups/trash/20261129T143005Z.restored.json
 A run that recreated directories adds `recreated: <dir>, …`. The restored path
 reaches Home Assistant after a restart or the domain's reload; hactl does
 neither. `--json` gives the plan as `details` (`trash_id`, `path`, `kind`,
-`files`, `bytes`, `restored` (the first 20), `more`, `recreated`, `loaded`,
+`files`, `bytes`, `restored` (every path), `recreated`, `loaded`,
 `validation`, `from`) and the result as `details` with `trash_id`, `trash`,
 `path`, `kind`, `files`, `bytes`, `restored` (every path), `recreated`,
 `loaded`, `validated`, `record`, and `in_place` (`{files, bytes}` as read back;

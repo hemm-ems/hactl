@@ -129,6 +129,8 @@ var unidentifiedWireStructs = map[string]string{
 	"TemplatesResponse":   "empty list is a legitimate answer; TemplateDefinition elements are checked",
 	"ConfigFilesResponse": "empty list is a legitimate answer; the entries are bare strings",
 	"ConfigTrashResponse": "an empty trash is a legitimate answer; TrashBatch elements are checked",
+	"ConfigRmSummary": "an empty subdirs list is a legitimate answer (a directory with no subfolder); " +
+		"top_level and the ConfigRmSummaryRow elements are checked",
 	"RefEntitiesResponse": "empty list is a legitimate answer; RefEntity elements are checked",
 	"LogsResponse":        "empty list is a legitimate answer; LogEntry elements are checked",
 	"issuesResponse":      "empty list is a legitimate answer; haIssue elements are checked",
@@ -323,6 +325,10 @@ var identityFieldEvidence = map[string]string{
 		"4xx/5xx with an error body, never a 200 without a status",
 	"TrashRestoreResponse.trash_id": "source-read (config.py post_config_trash_restore): the route answers 400 " +
 		"for an id that does not match the trash id pattern and 404 for one with no batch, so a 200 echoes it",
+	"ConfigRmSummaryRow.path": "source-read (companion src/companion/trash.py summarize, hactl-companion " +
+		"fix/config-rm-full-listing, D-15) and observed by TestE2EConfigRmListsAndSummarizesANestedTreeAndMovesExactlyThat: " +
+		"top_level's path is the removal's own config-relative path and each subdirs row's is that path joined " +
+		"with a subdirectory name, so a row is never sent without one; a row counting nothing is files 0, never a blank path",
 	"TrashRestoreResponse.path": "source-read (config.py _plan_restore, v2026.11.3): the answer's path is the " +
 		"manifest's original path, which a restore refuses (409) when it does not map into the config directory",
 	"ConfigBlockRmResponse.status": "source-read (companion src/companion/routes/config.py delete_config_block, " +

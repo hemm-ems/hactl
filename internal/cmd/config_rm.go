@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/hemm-ems/hactl/internal/clock"
 	"github.com/hemm-ems/hactl/internal/companion"
+	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
@@ -32,8 +35,10 @@ var configRmCmd = &cobra.Command{
 		"a plain !include, and a directory over 5,000 files or 500 MB; its reason is printed as it gave it. A " +
 		"path Home Assistant loads through !include_dir_* is checked with check_config before and after the " +
 		"move and moved back when the move adds an error or warning line.\n\n" +
-		"Without --confirm it prints what would move: kind, files, bytes and the first 20 paths. The result " +
-		"names the trash id; 'hactl config trash restore <trash_id>' moves it back.",
+		"Without --confirm it prints what would move: kind, files, bytes, a row per first-level subfolder " +
+		"(files, bytes, newest mtime) and the first --top paths; --full or --top 0 lists every path and row, " +
+		"and --json always carries every one. The result names the trash id; 'hactl config trash restore " +
+		"<trash_id>' moves it back.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigRm(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -45,9 +50,24 @@ func init() {
 	configCmd.AddCommand(configRmCmd)
 }
 
-// configRmShown is how many of a directory's paths the preview lists, the
-// same number the companion's tree walk samples.
-const configRmShown = 20
+// rmShown is how many of a preview's n paths the text lists: the first --top,
+// or all of them under --full or --top 0 (D-17, D-344). It caps the text only;
+// the JSON form always carries every path (H-10). It used to be a fixed 20
+// that cut the JSON as well, so a 329-path directory could not be seen whole
+// before it went to the trash (#246).
+func rmShown(n int) int {
+	if flagFull || flagTop <= 0 || flagTop >= n {
+		return n
+	}
+	return flagTop
+}
+
+// rmMore is the text-only `more` line of a preview listing shown of total
+// paths; under --json there is none, because the list is whole.
+func rmMore(p *dryRunPlan, shown, total int) *dryRunPlan {
+	return p.withIf(!flagJSON && shown < total, "more",
+		fmt.Sprintf("and %d more — --full or --top 0 lists every path", total-shown))
+}
 
 // configRmPath is the argument as sent: a trailing "/" (a shell's tab
 // completion of a directory) is dropped, nothing else is rewritten (D-266).
@@ -181,34 +201,92 @@ func (f *configRmFailedError) Error() string { return f.text }
 func (f *configRmFailedError) Unwrap() error { return f.err }
 
 // pathList is a directory's paths in the preview: the text form is a count
-// and one indented path per line, the JSON form the list itself.
+// and the first `shown` paths, one indented per line; the JSON form is every
+// path (D-344).
 type pathList struct {
-	shown []string
-	total int
+	all   []string
+	shown int
 }
 
 func (l pathList) String() string {
 	var b strings.Builder
 	switch {
-	case l.total == 0:
+	case len(l.all) == 0:
 		return "none (an empty directory)"
-	case len(l.shown) < l.total:
-		fmt.Fprintf(&b, "the first %d of %d", len(l.shown), l.total)
+	case l.shown < len(l.all):
+		fmt.Fprintf(&b, "the first %d of %d", l.shown, len(l.all))
 	default:
-		fmt.Fprintf(&b, "all %d", l.total)
+		fmt.Fprintf(&b, "all %d", len(l.all))
 	}
-	for _, p := range l.shown {
+	for _, p := range l.all[:min(l.shown, len(l.all))] {
 		b.WriteString("\n    " + p)
 	}
 	return b.String()
 }
 
 func (l pathList) MarshalJSON() ([]byte, error) {
-	shown := l.shown
-	if shown == nil {
-		shown = []string{}
+	return json.Marshal(nonNilStrings(l.all))
+}
+
+// rmSummary is companion D-15's summary of a directory (D-344). The text form
+// is a heading and a table: a "<path> (directly)" row for the files that sit
+// in the path itself, when there are any, then one row per first-level
+// subfolder, capped by --top like any table and with `newest` rendered as a
+// column. The JSON form is the companion's {top_level, subdirs} with
+// `newest` in full ISO 8601 in the reader's zone, or null.
+type rmSummary struct{ s *companion.ConfigRmSummary }
+
+func (r rmSummary) String() string {
+	top := r.s.TopLevel
+	head := "no subfolders"
+	if n := len(r.s.Subdirs); n > 0 {
+		head = plural(n, "subfolder")
 	}
-	return json.Marshal(shown)
+	if top.Files > 0 {
+		head += ", and " + plural(top.Files, "file") + " directly in " + top.Path
+	} else {
+		head += ", nothing directly in " + top.Path
+	}
+	tbl := &format.Table{Headers: []string{"path", "files", "bytes", "newest"}}
+	tbl.SetTimeColumn("newest")
+	row := func(label string, c companion.ConfigRmSummaryRow) {
+		newest := "-"
+		if c.Newest != nil {
+			newest = *c.Newest
+		}
+		tbl.Rows = append(tbl.Rows, []string{label, strconv.Itoa(c.Files), strconv.FormatInt(c.Bytes, 10), newest})
+	}
+	if top.Files > 0 {
+		row(top.Path+" (directly)", top)
+	}
+	for _, c := range r.s.Subdirs {
+		row(c.Path, c)
+	}
+	if len(tbl.Rows) == 0 {
+		return head
+	}
+	var b strings.Builder
+	_ = tbl.Render(&b, format.RenderOpts{Top: flagTop, Full: flagFull, MoreHint: "--full or --top 0 lists every row"})
+	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = "\n    " + strings.TrimRight(l, " ")
+	}
+	return head + strings.Join(lines, "")
+}
+
+func (r rmSummary) MarshalJSON() ([]byte, error) {
+	row := func(c companion.ConfigRmSummaryRow) map[string]any {
+		var newest any
+		if c.Newest != nil {
+			newest = clock.ISO(*c.Newest)
+		}
+		return map[string]any{"path": c.Path, "files": c.Files, "bytes": c.Bytes, "newest": newest}
+	}
+	subdirs := make([]map[string]any, 0, len(r.s.Subdirs))
+	for _, c := range r.s.Subdirs {
+		subdirs = append(subdirs, row(c))
+	}
+	return json.Marshal(map[string]any{"top_level": row(r.s.TopLevel), "subdirs": subdirs})
 }
 
 func configRmPreview(w io.Writer, dry *companion.ConfigRmResponse, note *planPolicyNote) error {
@@ -218,12 +296,10 @@ func configRmPreview(w io.Writer, dry *companion.ConfigRmResponse, note *planPol
 		with("files", dry.Files).
 		with("bytes", dry.Bytes)
 	if dry.Kind == "dir" {
-		shown := dry.Moved
-		if len(shown) > configRmShown {
-			shown = shown[:configRmShown]
-		}
-		p.with("paths", pathList{shown: shown, total: len(dry.Moved)})
-		p.withIf(len(dry.Moved) > len(shown), "more", fmt.Sprintf("and %d more", len(dry.Moved)-len(shown)))
+		p.withIf(dry.Summary != nil, "summary", rmSummary{dry.Summary})
+		shown := rmShown(len(dry.Moved))
+		p.with("paths", pathList{all: dry.Moved, shown: shown})
+		rmMore(p, shown, len(dry.Moved))
 	}
 	return p.with("loaded", dry.Loaded).
 		with("validation", configRmValidation(dry)).
@@ -260,8 +336,11 @@ func configRmResult(ctx context.Context, w io.Writer, cc *companion.Client, move
 		with("kind", moved.Kind).
 		with("files", moved.Files).
 		with("bytes", moved.Bytes).
-		with("moved", nonNilStrings(moved.Moved)).
-		with("loaded", moved.Loaded).
+		with("moved", nonNilStrings(moved.Moved))
+	if moved.Kind == "dir" && moved.Summary != nil {
+		r.with("summary", rmSummary{moved.Summary})
+	}
+	r.with("loaded", moved.Loaded).
 		with("validated", moved.Validated).
 		with("trash_id", moved.TrashID).
 		with("trash", moved.Trash).

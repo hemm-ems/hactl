@@ -251,8 +251,36 @@ func TestConfigTrashLsEmpty(t *testing.T) {
 	}
 }
 
-// TestConfigTrashRestorePreview (D-280): the dry run names what comes back —
-// the first 20 restored paths and how many more, the recreated directories,
+// TestTrashRestorePreviewListsEveryPathUnderJSON (#246, D-344): like config
+// rm's, the restore preview's --json carries every restored path with no
+// `more`, and --full lists every one in the text.
+func TestTrashRestorePreviewListsEveryPathUnderJSON(t *testing.T) {
+	r := newTrashRig(t, map[string]trashAnswer{
+		trashA: {path: "appdaemon", kind: "dir", restored: appdaemonFiles(23), bytes: 4096},
+	})
+	out, err := runPolicyCLI(t, r.ts.dir, "config", "trash", "restore", trashA, "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	d, _ := decodeObject(t, out)["details"].(map[string]any)
+	if got, _ := d["restored"].([]any); len(got) != 23 || got[22] != "appdaemon/apps/app22.py" {
+		t.Errorf("--json restored = %d of 23: %v", len(got), got)
+	}
+	if _, ok := d["more"]; ok {
+		t.Errorf("--json says there is more: %v", d["more"])
+	}
+	out, err = runPolicyCLI(t, r.ts.dir, "config", "trash", "restore", trashA, "--full")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "  restored:   all 23\n") || !strings.Contains(out, "    appdaemon/apps/app22.py\n") ||
+		strings.Contains(out, "  more:") {
+		t.Errorf("--full does not list every restored path:\n%s", out)
+	}
+}
+
+// TestConfigTrashRestorePreview (D-280, D-344): the dry run names what comes
+// back — the first --top restored paths and how many more, the recreated directories,
 // whether check_config runs — and restores nothing.
 func TestConfigTrashRestorePreview(t *testing.T) {
 	r := newTrashRig(t, map[string]trashAnswer{
@@ -270,8 +298,8 @@ func TestConfigTrashRestorePreview(t *testing.T) {
 		"  kind:       dir\n",
 		"  files:      23\n",
 		"  bytes:      4096\n",
-		"  restored:   the first 20 of 23\n    appdaemon/apps/app00.py\n",
-		"    appdaemon/apps/app19.py\n  more:       and 3 more\n",
+		"  restored:   the first 10 of 23\n    appdaemon/apps/app00.py\n",
+		"    appdaemon/apps/app09.py\n  more:       and 13 more — --full or --top 0 lists every path\n",
 		"  recreated:  none\n",
 		"  loaded:     false\n",
 		"  validation: none — the removal was not validated and Home Assistant does not load appdaemon now, so it is restored without check_config\n",
@@ -281,8 +309,8 @@ func TestConfigTrashRestorePreview(t *testing.T) {
 			t.Errorf("preview lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "app20.py") {
-		t.Errorf("the preview lists more than 20 paths:\n%s", out)
+	if strings.Contains(out, "app10.py") {
+		t.Errorf("the default preview lists more than --top paths:\n%s", out)
 	}
 	if lastLine(out) != "use --confirm to restore it" {
 		t.Errorf("hint: %q", lastLine(out))

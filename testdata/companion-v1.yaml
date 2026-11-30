@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.11.6
+  version: 2026.11.7
   description: YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write 
     with !include resolution.
@@ -225,6 +225,7 @@ paths:
                 - bytes
                 - moved
                 - loaded
+                - summary
                 properties:
                   status:
                     type: string
@@ -256,7 +257,86 @@ paths:
                     items:
                       type: string
                     description: 'Every entry that moves (dry run: would move), config-relative,
-                      sorted. The same list in the dry run as on apply.'
+                      sorted. The same list in the dry run as on apply. Never a sample:
+                      the removal cap (5,000 files) bounds it.'
+                  summary:
+                    type: object
+                    required:
+                    - top_level
+                    - subdirs
+                    description: What the move takes, one level below the path 
+                      (D-15), so a caller can tell an untouched sample (an old 
+                      `newest`) from work in progress without a dry run per 
+                      subfolder. `top_level` counts the entries directly in the 
+                      path (for a file or symlink, the path itself); `subdirs` 
+                      has one row per first-level subdirectory, sorted by name, 
+                      counting everything below it. A symlink to a directory is 
+                      an entry of its parent, never a subdirectory, because it 
+                      moves as the link. The rows add up to `files` and `bytes`.
+                      The same in the dry run as on apply.
+                    properties:
+                      top_level:
+                        type: object
+                        required:
+                        - path
+                        - files
+                        - bytes
+                        - newest
+                        properties:
+                          path:
+                            type: string
+                            description: "The path itself: its own entries (a directory's
+                              files and symlinks directly in it)."
+                          files:
+                            type: integer
+                            description: Regular files and symlinks counted in 
+                              this row.
+                          bytes:
+                            type: integer
+                            description: Their sizes summed (a symlink counts 
+                              its own size).
+                          newest:
+                            type: string
+                            nullable: true
+                            description: "The newest modification time of any entry
+                              counted in this row (its own `lstat`, so a symlink's
+                              own time), ISO 8601 in UTC to the second (`2026-11-29T14:02:05+00:00`).
+                              Directory times are not read: adding or removing an
+                              entry changes them, editing a file does not. Null when
+                              the row counts nothing (an empty subfolder)."
+                      subdirs:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                          - path
+                          - files
+                          - bytes
+                          - newest
+                          properties:
+                            path:
+                              type: string
+                              description: The subdirectory, config-relative 
+                                (`<path>/<name>`).
+                            files:
+                              type: integer
+                              description: Regular files and symlinks counted in
+                                this row.
+                            bytes:
+                              type: integer
+                              description: Their sizes summed (a symlink counts 
+                                its own size).
+                            newest:
+                              type: string
+                              nullable: true
+                              description: "The newest modification time of any entry
+                                counted in this row (its own `lstat`, so a symlink's
+                                own time), ISO 8601 in UTC to the second (`2026-11-29T14:02:05+00:00`).
+                                Directory times are not read: adding or removing an
+                                entry changes them, editing a file does not. Null
+                                when the row counts nothing (an empty subfolder)."
+                        description: One row per first-level subdirectory, 
+                          sorted by name; empty for a file.
                   loaded:
                     type: boolean
                     description: 'True when Home Assistant loads something in this
