@@ -231,7 +231,7 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 	}
 
 	// Run counts come later, for the rows that survive the filters (D-232).
-	rows := buildScriptRows(scripts, traces, cutoff)
+	rows := buildScriptRows(scripts, traces, scriptTraceKeys(rc, scripts), cutoff)
 	// Before any filter runs — see emptyListing.
 	total := len(rows)
 
@@ -505,9 +505,31 @@ func fetchScriptTraceList(ctx context.Context, cfg *config.Config) (haapi.TraceL
 	return result, nil
 }
 
+// scriptTraceKeys maps each script's entity_id to the key HA files its traces
+// under, script.<config key> (D-295): the same registry join resolveScriptRef
+// uses (scriptCandidates). A script the registry does not hold, or every
+// script when the registry was not read, keeps its entity_id — the two agree
+// until the entity_id is renamed in the UI.
+func scriptTraceKeys(rc *registryContext, scripts []scriptEntity) map[string]string {
+	var rows []haapi.EntityRegistryEntry
+	if rc != nil {
+		rows = make([]haapi.EntityRegistryEntry, 0, len(rc.entityByID))
+		for _, e := range rc.entityByID {
+			rows = append(rows, e)
+		}
+	}
+	keys := make(map[string]string, len(scripts))
+	for _, c := range scriptCandidates(rows, scripts) {
+		keys[c.EntityIDs[0]] = "script." + c.Key
+	}
+	return keys
+}
+
 // buildScriptRows counts runs from the traces; the logbook's count replaces
 // it later, once the listing is filtered and the logbook asked (D-232).
-func buildScriptRows(scripts []scriptEntity, traces haapi.TraceListResult, cutoff time.Time) []scriptRow {
+// traceKeys is scriptTraceKeys: a renamed script's traces sit under its config
+// key, not its entity_id (#236 — the row read zero runs and zero errors).
+func buildScriptRows(scripts []scriptEntity, traces haapi.TraceListResult, traceKeys map[string]string, cutoff time.Time) []scriptRow {
 	rows := make([]scriptRow, 0, len(scripts))
 	for _, s := range scripts {
 		id := strings.TrimPrefix(s.EntityID, "script.")
@@ -520,6 +542,9 @@ func buildScriptRows(scripts []scriptEntity, traces haapi.TraceListResult, cutof
 		}
 
 		key := s.EntityID
+		if k, ok := traceKeys[s.EntityID]; ok {
+			key = k
+		}
 		var latestErr time.Time
 		tracedRuns := 0
 		if ts, ok := traces[key]; ok {

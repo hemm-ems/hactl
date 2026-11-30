@@ -320,7 +320,8 @@ of `script ls`), or its name (the `name` column, or the config `alias:`). hactl 
 entity_id to the config key through the entity registry, where Home Assistant files a
 script under its config key (D-84, D-295). The config key is the canonical id: it is what a policy's `script:` rules name and
 what Home Assistant files the script's traces under, so `script show` finds the traces of a renamed
-script too. If the registry cannot be read, the key forms still work and a not-found says
+script too, and `script ls` counts them (`errors`, `last_err`, and `runs_24h` when the logbook has
+no answer) on the renamed row. If the registry cannot be read, the key forms still work and a not-found says
 the registry was not read. Not found, ambiguous and another family's id: as for automations.
 
 `state` column: `off` = idle, `on` = currently running. `script cat` prints the

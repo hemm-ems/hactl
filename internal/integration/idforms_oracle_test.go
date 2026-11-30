@@ -5,7 +5,9 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -223,6 +225,7 @@ func TestIdentifierFormsAfterUIRenames(t *testing.T) {
 			t.Fatalf("script run by the renamed object id: %v", err)
 		}
 		waitForScriptTrace(t, r.inst, "idf_script_key")
+		r.assertScriptLsCountsTheRenamedRun(dir)
 		for _, ref := range []string{"idf_script_key", "script.idf_script_key", "script.idf_script_renamed", "idf_script_renamed", "IDF Script Alias"} {
 			out, err := runHactlDirErr(t, dir, "script", "show", ref)
 			if err != nil {
@@ -263,4 +266,31 @@ func TestIdentifierFormsAfterUIRenames(t *testing.T) {
 			t.Errorf("auto show by the replaced alias: %v", err)
 		}
 	}
+}
+
+// assertScriptLsCountsTheRenamedRun (#236) — `script ls` reads a renamed
+// script's traces under script.<config key>, where HA files them, so the run
+// the caller just made is counted on the renamed row.
+func (r *idformsRig) assertScriptLsCountsTheRenamedRun(dir string) {
+	r.t.Helper()
+	out, err := runHactlDirErr(r.t, dir, "script", "ls", "--json")
+	if err != nil {
+		r.t.Fatalf("script ls --json: %v\n%s", err, out)
+	}
+	var rows []map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &rows); jsonErr != nil {
+		r.t.Fatalf("script ls --json is not an array: %v\n%s", jsonErr, out)
+	}
+	for _, row := range rows {
+		if row["id"] != "idf_script_renamed" {
+			continue
+		}
+		r.t.Logf("script ls row of the renamed script: %v", row)
+		// The table's JSON carries the count as the cell's text.
+		if n, convErr := strconv.Atoi(fmt.Sprint(row["runs_24h"])); convErr != nil || n < 1 {
+			r.t.Errorf("script ls: runs_24h of the renamed script = %v, want >= 1 (its trace is filed under script.idf_script_key)", row["runs_24h"])
+		}
+		return
+	}
+	r.t.Errorf("script ls lists no row idf_script_renamed:\n%s", out)
 }
