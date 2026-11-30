@@ -305,7 +305,27 @@
      "recreated": [],
      "policy_hash": "sha256:policy-b"
     }
-   ]
+   ],
+   "trash_empty_plans": [
+    {
+     "older_than_seconds": 2592000,
+     "batches": [
+      {
+       "trash": ".hactl_backups/trash/20261028T090000Z",
+       "path": "packages/old_sensor.yaml"
+      },
+      {
+       "trash": ".hactl_backups/trash/20261027T070000Z"
+      }
+     ],
+     "records": [
+      ".hactl_backups/trash/20261027T080000Z.restored.json"
+     ],
+     "at": "2026-11-30T10:00:00Z",
+     "policy_hash": "sha256:policy-a"
+    }
+   ],
+   "now": "2026-11-30T10:00:05Z"
   }
  },
  "vectors": [
@@ -5048,6 +5068,397 @@
    "expect": {
     "disposition": "unmappable",
     "row": "companion POST /v1/config/trash/restore",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-block-rm-dry-run",
+   "why": "D-321: a dry run (dry_run absent: the companion's default) maps as the removal would: edit file:<path> and a whole read of it, since the answer carries the removed bytes",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/block?path=configuration.yaml&key=shell_command.old_backup"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/block",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-block-rm-confirmed",
+   "why": "D-321: the request names its whole target, so a confirmed removal needs no dry-run plan: the same two checks",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/block?path=packages/garden.yaml&key=%5B2%5D&dry_run=false"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/block",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:packages/garden.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:packages/garden.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-block-rm-hactl-builtin",
+   "why": "D-321, D-268: edit file:hactl/notes.yaml, which the built-in deny on file:hactl/** refuses under every profile in effect",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/block?path=hactl/notes.yaml&key=a&dry_run=false"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion DELETE /v1/config/block",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:hactl/notes.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:hactl/notes.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-block-rm-unaddressable",
+   "why": "D-321, D-67: a path the grammar cannot address is refused, never canonicalised",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/block?path=packages/../configuration.yaml&key=a&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/block",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-block-rm-no-key",
+   "why": "a removal without a key names no node: unmappable (the companion answers it 400)",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/block?path=configuration.yaml&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/block",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-block-rm-dry-run-twice",
+   "why": "D-321: dry_run given twice could be read either way: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "DELETE",
+    "path": "/v1/config/block?path=configuration.yaml&key=a&dry_run=true&dry_run=false"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion DELETE /v1/config/block",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-empty-dry-run",
+   "why": "D-324: a dry run (dry_run absent: the companion's default) deletes nothing; its answer names original paths, so read file:* kind-wide, as config trash ls (D-281); its answer becomes the plan",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 2592000
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/empty",
+    "checks": [
+     {
+      "verb": "read",
+      "resource": "file:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-empty-confirmed",
+   "why": "D-324: dry_run false with a threshold at least the plan's plus the seconds since it arrived (5) plus 1: that plan — delete on each batch directory, its manifest and its original path when named, each record, and the plan's read",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 2592006,
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/empty",
+    "checks": [
+     {
+      "verb": "read",
+      "resource": "file:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261027T070000Z"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261027T070000Z.manifest.json"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261027T080000Z.restored.json"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261028T090000Z"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261028T090000Z.manifest.json"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:packages/old_sensor.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-empty-not-raised",
+   "why": "D-324: a threshold not raised by the seconds since the dry run arrived could take a batch that aged into it, which the plan did not list: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 2592005,
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/empty",
+    "refused": true,
+    "reason_contains": "config trash empty without a checked dry run"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-empty-hactl-builtin",
+   "why": "D-324, D-268: the plan names file:hactl/notes.yaml as a batch's original path; the built-in deny on file:hactl/** refuses it under every profile in effect",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 3700,
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/trash/empty",
+    "checks": [
+     {
+      "verb": "read",
+      "resource": "file:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261129T160000Z"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:.hactl_backups/trash/20261129T160000Z.manifest.json"
+     },
+     {
+      "verb": "delete",
+      "resource": "file:hactl/notes.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house",
+   "facts": {
+    "trash_empty_plans": [
+     {
+      "older_than_seconds": 0,
+      "batches": [
+       {
+        "trash": ".hactl_backups/trash/20261129T160000Z",
+        "path": "hactl/notes.yaml"
+       }
+      ],
+      "records": [],
+      "at": "2026-11-30T09:00:00Z",
+      "policy_hash": "sha256:policy-a"
+     }
+    ]
+   }
+  },
+  {
+   "id": "companion-trash-empty-unaddressable",
+   "why": "D-324, D-67: a batch path the grammar cannot address is refused, never canonicalised",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 88206,
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/empty",
+    "refused": true
+   },
+   "facts_ref": "house",
+   "facts": {
+    "trash_empty_plans": [
+     {
+      "older_than_seconds": 86400,
+      "batches": [
+       {
+        "trash": ".hactl_backups/trash/20261129T170000Z",
+        "path": "old/a/../b.yaml"
+       }
+      ],
+      "records": [],
+      "at": "2026-11-30T09:30:00Z",
+      "policy_hash": "sha256:policy-a"
+     }
+    ]
+   }
+  },
+  {
+   "id": "companion-trash-empty-plan-other-policy",
+   "why": "D-72: a dry run received under another policy authorises nothing",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 3606,
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/empty",
+    "refused": true
+   },
+   "facts_ref": "house",
+   "facts": {
+    "trash_empty_plans": [
+     {
+      "older_than_seconds": 3600,
+      "batches": [
+       {
+        "trash": ".hactl_backups/trash/20261129T180000Z",
+        "path": "esphome/archive"
+       }
+      ],
+      "records": [],
+      "at": "2026-11-30T10:00:00Z",
+      "policy_hash": "sha256:policy-b"
+     }
+    ]
+   }
+  },
+  {
+   "id": "companion-trash-empty-dry-run-not-bool",
+   "why": "D-324: a dry_run that is not a JSON boolean is unmappable (the companion answers it 400)",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 0,
+     "dry_run": "false"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/empty",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-empty-threshold-not-int",
+   "why": "D-324: a threshold that is not a JSON integer >= 0 is unmappable (the companion answers it 400)",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": "30d",
+     "dry_run": false
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/empty",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-trash-empty-unknown-field",
+   "why": "D-324: a field the companion does not take is unmappable (it answers it 400)",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/trash/empty",
+    "json": {
+     "older_than_seconds": 0,
+     "dry_run": false,
+     "force": true
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/trash/empty",
     "refused": true
    },
    "facts_ref": "house"

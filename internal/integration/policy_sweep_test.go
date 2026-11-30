@@ -653,6 +653,10 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		{args: []string{"config", "options", s.entry}},
 		{args: []string{"config", "rm", "pg_sweep_orphan"}, outcome: needsCompanionFirst},
 		{args: []string{"config", "trash", "restore", "20261129T143005Z"}, outcome: needsCompanionFirst},
+		// Its plan is known from the arguments (D-321): refused before the
+		// companion this tier lacks is even reached.
+		{args: []string{"config", "block-rm", "configuration.yaml", "shell_command.pg_sweep"}},
+		{args: []string{"config", "trash", "empty", "--older", "0"}, outcome: needsCompanionFirst},
 		{args: []string{"config", "flow-start", "demo"}},
 		{args: []string{"config", "flow-step", "pg_sweep_no_such_flow", "--data", "{}"}},
 		{args: []string{"config", "flow-inspect", "pg_sweep_no_such_flow"}},

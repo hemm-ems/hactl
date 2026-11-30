@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"time"
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
@@ -73,6 +74,7 @@ type factCache struct {
 	refPlans            []reqmap.RefReplacePlan
 	rmPlans             []reqmap.ConfigRmPlan
 	restorePlans        []reqmap.TrashRestorePlan
+	emptyPlans          []reqmap.TrashEmptyPlan
 }
 
 func newFactCache(hash string) *factCache {
@@ -113,6 +115,7 @@ func (c *factCache) facts(reach *reqmap.Reach, cascadeRegistries bool) *reqmap.F
 		RefReplacePlans:       append([]reqmap.RefReplacePlan(nil), c.refPlans...),
 		ConfigRmPlans:         append([]reqmap.ConfigRmPlan(nil), c.rmPlans...),
 		TrashRestorePlans:     append([]reqmap.TrashRestorePlan(nil), c.restorePlans...),
+		TrashEmptyPlans:       append([]reqmap.TrashEmptyPlan(nil), c.emptyPlans...),
 	}
 	if c.liveRead {
 		f.Live = c.live
@@ -127,8 +130,8 @@ func (c *factCache) facts(reach *reqmap.Reach, cascadeRegistries bool) *reqmap.F
 	return f
 }
 
-// observe records the facts an answer establishes.
-func (c *factCache) observe(req reqmap.Request, resp []byte) {
+// observe records the facts an answer establishes; at is when it arrived.
+func (c *factCache) observe(req reqmap.Request, resp []byte, at time.Time) {
 	switch {
 	case req.Transport == reqmap.WS && req.Type == "lovelace/config":
 		u, _ := req.Params["url_path"].(string)
@@ -167,13 +170,59 @@ func (c *factCache) observe(req reqmap.Request, resp []byte) {
 		if json.Unmarshal(resp, &got) == nil && got.FlowID != "" && got.Handler != "" {
 			c.optionsHandlers[got.FlowID] = got.Handler
 		}
-	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "POST" && routeOf(req.Path) == "/v1/ref/replace":
-		c.observeRefReplace(req, resp)
-	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "DELETE" && routeOf(req.Path) == "/v1/config/file":
-		c.observeConfigRm(req, resp)
-	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "POST" && routeOf(req.Path) == "/v1/config/trash/restore":
-		c.observeTrashRestore(req, resp)
+	case req.Transport == reqmap.Companion:
+		c.observeCompanionWrite(req, resp, at)
 	}
+}
+
+// observeCompanionWrite records what a companion write's answer establishes:
+// the plans and moves later requests are mapped through.
+func (c *factCache) observeCompanionWrite(req reqmap.Request, resp []byte, at time.Time) {
+	switch upperMethod(req.Method) + " " + routeOf(req.Path) {
+	case "POST /v1/ref/replace":
+		c.observeRefReplace(req, resp)
+	case "DELETE /v1/config/file":
+		c.observeConfigRm(req, resp)
+	case "POST /v1/config/trash/restore":
+		c.observeTrashRestore(req, resp)
+	case "POST /v1/config/trash/empty":
+		c.observeTrashEmpty(req, resp, at)
+	}
+}
+
+// observeTrashEmpty keeps a config trash empty dry run's answer as the plan a
+// confirmed deletion is mapped through (D-324), with the time it arrived.
+// Only an answer that says it is a dry run is a plan, whatever the request
+// asked, and only for the threshold the request sent: a deletion's answer
+// authorises nothing further.
+func (c *factCache) observeTrashEmpty(req reqmap.Request, resp []byte, at time.Time) {
+	var body struct {
+		OlderThan *int64 `json:"older_than_seconds"`
+	}
+	if json.Unmarshal(req.Body, &body) != nil || body.OlderThan == nil || *body.OlderThan < 0 {
+		return
+	}
+	var got struct {
+		Status  string `json:"status"`
+		Batches []struct {
+			Trash string `json:"trash"`
+			Path  string `json:"path"`
+		} `json:"batches"`
+		Records []struct {
+			Record string `json:"record"`
+		} `json:"records"`
+	}
+	if json.Unmarshal(resp, &got) != nil || got.Status != "dry_run" {
+		return
+	}
+	plan := reqmap.TrashEmptyPlan{OlderThan: *body.OlderThan, At: at, PolicyHash: c.hash}
+	for _, b := range got.Batches {
+		plan.Batches = append(plan.Batches, reqmap.TrashEmptyBatch{Trash: b.Trash, Path: b.Path})
+	}
+	for _, r := range got.Records {
+		plan.Records = append(plan.Records, r.Record)
+	}
+	c.emptyPlans = append(c.emptyPlans, plan)
 }
 
 // observeTrashRestore keeps a config trash restore dry run's answer as the

@@ -34,6 +34,8 @@ var Endpoints = []Endpoint{
 	{"DELETE", "/v1/config/file", &ConfigRmResponse{}},
 	{"GET", "/v1/config/trash", &ConfigTrashResponse{}},
 	{"POST", "/v1/config/trash/restore", &TrashRestoreResponse{}},
+	{"POST", "/v1/config/trash/empty", &TrashEmptyResponse{}},
+	{"DELETE", "/v1/config/block", &ConfigBlockRmResponse{}},
 	{"GET", "/v1/config/wiring", &WiringResponse{}},
 	{"GET", "/v1/related/entity", &RelatedEntityResponse{}},
 	{"GET", "/v1/ref/scan", &RefScanResponse{}},

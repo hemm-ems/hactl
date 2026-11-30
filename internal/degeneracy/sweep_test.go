@@ -323,6 +323,22 @@ var identityFieldEvidence = map[string]string{
 		"for an id that does not match the trash id pattern and 404 for one with no batch, so a 200 echoes it",
 	"TrashRestoreResponse.path": "source-read (config.py _plan_restore, v2026.11.3): the answer's path is the " +
 		"manifest's original path, which a restore refuses (409) when it does not map into the config directory",
+	"ConfigBlockRmResponse.status": "source-read (companion src/companion/routes/config.py delete_config_block, " +
+		"v2026.11.5): every 200 is a dry_run or a removed answer; a refusal is a 4xx/5xx with an error body",
+	"ConfigBlockRmResponse.path": "source-read (blockrm.py plan, v2026.11.5): the answer's path is the " +
+		"config-relative file the plan read, which the route refuses (400/404) when absent or not a YAML file",
+	"ConfigBlockRmResponse.key": "source-read (blockrm.py plan, v2026.11.5): the key is render_path of the one " +
+		"node the address resolved to; no node is a 404, an empty key a 400",
+	"TrashEmptyResponse.status": "source-read (config.py post_config_trash_empty, v2026.11.5): every 200 is a " +
+		"dry_run or an emptied answer; a refusal is a 4xx/5xx with an error body",
+	"TrashEmptyBatch.trash_id": "source-read (trash.py plan_empty, v2026.11.5): every row is built from a batch " +
+		"directory or manifest whose name matched the trash id pattern, so the id is never empty",
+	"TrashEmptyBatch.trash": "source-read (trash.py plan_empty, v2026.11.5): every row names the config-relative " +
+		"batch directory it was planned from",
+	"TrashEmptyRecord.trash_id": "source-read (trash.py plan_empty, v2026.11.5): a record row is built from a " +
+		"`<trash_id>.restored.json` name that matched the trash id pattern",
+	"TrashEmptyRecord.record": "source-read (trash.py plan_empty, v2026.11.5): every record row names the " +
+		"config-relative record file it was planned from",
 	"RefGrepHit.location": "source-read (refgrep.py collect_candidates over iter_config_trees, hactl-companion " +
 		"#142): every hit is reported against the config-relative file the walk read it from, which is " +
 		"never empty — the same walk RefScanHit.location rests on",

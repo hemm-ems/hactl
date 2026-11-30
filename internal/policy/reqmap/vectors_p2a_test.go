@@ -31,6 +31,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
@@ -202,6 +203,14 @@ func (f vecFacts) build(t *testing.T) reqmap.Facts {
 			TrashID: p.TrashID, Path: p.Path, Restored: p.Restored, Recreated: p.Recreated, PolicyHash: p.PolicyHash,
 		})
 	}
+	for _, p := range f.TrashEmptyPlans {
+		plan := reqmap.TrashEmptyPlan{OlderThan: p.OlderThan, Records: p.Records, PolicyHash: p.PolicyHash, At: vecTime(t, p.At)}
+		for _, b := range p.Batches {
+			plan.Batches = append(plan.Batches, reqmap.TrashEmptyBatch{Trash: b.Trash, Path: b.Path})
+		}
+		out.TrashEmptyPlans = append(out.TrashEmptyPlans, plan)
+	}
+	out.Now = vecTime(t, f.Now)
 	for _, p := range f.RefReplacePlans {
 		out.RefReplacePlans = append(out.RefReplacePlans, reqmap.RefReplacePlan{
 			Old: p.Old, New: p.New, PolicyHash: p.PolicyHash, Changes: planChanges(t, p.Checks),
@@ -357,6 +366,18 @@ type vecFacts struct {
 		Recreated  []string `json:"recreated"`
 		PolicyHash string   `json:"policy_hash"`
 	} `json:"trash_restore_plans"`
+	TrashEmptyPlans []struct {
+		OlderThan int64 `json:"older_than_seconds"`
+		Batches   []struct {
+			Trash string `json:"trash"`
+			Path  string `json:"path"`
+		} `json:"batches"`
+		Records    []string `json:"records"`
+		At         string   `json:"at"`
+		PolicyHash string   `json:"policy_hash"`
+	} `json:"trash_empty_plans"`
+	// Now is the session's clock when the request is mapped (RFC 3339).
+	Now string `json:"now"`
 }
 
 type vecExpect struct {
@@ -655,4 +676,17 @@ func minus(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+// vecTime reads a vector's RFC 3339 time; "" is the zero time (no clock).
+func vecTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	if s == "" {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatalf("vector time %q: %v", s, err)
+	}
+	return at
 }

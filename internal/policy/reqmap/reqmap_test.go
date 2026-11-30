@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
@@ -445,6 +446,74 @@ var writeVectors = []vector{
 		}},
 		disp: reqmap.Write, row: "companion POST /v1/config/trash/restore",
 		checks: []string{"create file:packages", "create file:packages/ad", "create file:packages/ad/a.yaml"},
+	},
+	{
+		name: "a config block-rm dry run maps its whole target: edit and read the file (D-321)",
+		req:  comp("DELETE", "/v1/config/block?path=configuration.yaml&key=shell_command.old", ""),
+		disp: reqmap.Write, row: "companion DELETE /v1/config/block",
+		checks: []string{"read file:configuration.yaml", "edit file:configuration.yaml"},
+	},
+	{
+		name: "a confirmed config block-rm maps the same, with no dry run needed",
+		req:  comp("DELETE", "/v1/config/block?path=packages/garden.yaml&key=%5B2%5D&dry_run=false", ""),
+		disp: reqmap.Write, row: "companion DELETE /v1/config/block",
+		checks: []string{"read file:packages/garden.yaml", "edit file:packages/garden.yaml"},
+	},
+	{
+		name: "a config block-rm without a key is unmappable",
+		req:  comp("DELETE", "/v1/config/block?path=configuration.yaml&dry_run=false", ""),
+		disp: reqmap.Unmappable, row: "companion DELETE /v1/config/block",
+		refused: "fail-closed: unmappable request",
+	},
+	{
+		name: "a config trash empty dry run reads every file kind-wide (D-324, D-281)",
+		req:  comp("POST", "/v1/config/trash/empty", `{"older_than_seconds":2592000}`),
+		disp: reqmap.Write, row: "companion POST /v1/config/trash/empty",
+		checks: []string{"read file:*"},
+	},
+	{
+		name:    "a confirmed config trash empty without a dry run is refused",
+		req:     comp("POST", "/v1/config/trash/empty", `{"older_than_seconds":0,"dry_run":false}`),
+		facts:   &reqmap.Facts{Now: time.Unix(1000, 0)},
+		disp:    reqmap.Unmappable,
+		row:     "companion POST /v1/config/trash/empty",
+		refused: "fail-closed: config trash empty without a checked dry run",
+	},
+	{
+		name: "a confirmed config trash empty maps through a dry run it is raised over: delete per batch and record",
+		req:  comp("POST", "/v1/config/trash/empty", `{"older_than_seconds":105,"dry_run":false}`),
+		facts: &reqmap.Facts{Now: time.Unix(1003, 500), TrashEmptyPlans: []reqmap.TrashEmptyPlan{{
+			OlderThan: 100, At: time.Unix(1000, 0),
+			Batches: []reqmap.TrashEmptyBatch{
+				{Trash: ".hactl_backups/trash/20261029T101500Z", Path: "appdaemon"},
+				{Trash: ".hactl_backups/trash/20261028T090000Z"},
+			},
+			Records: []string{".hactl_backups/trash/20261027T080000Z.restored.json"},
+		}}},
+		disp: reqmap.Write, row: "companion POST /v1/config/trash/empty",
+		checks: []string{
+			"read file:*",
+			"delete file:.hactl_backups/trash/20261027T080000Z.restored.json",
+			"delete file:.hactl_backups/trash/20261028T090000Z",
+			"delete file:.hactl_backups/trash/20261028T090000Z.manifest.json",
+			"delete file:.hactl_backups/trash/20261029T101500Z",
+			"delete file:.hactl_backups/trash/20261029T101500Z.manifest.json",
+			"delete file:appdaemon",
+		},
+	},
+	{
+		name:    "a confirmed config trash empty not raised by the seconds since its dry run is refused",
+		req:     comp("POST", "/v1/config/trash/empty", `{"older_than_seconds":104,"dry_run":false}`),
+		facts:   &reqmap.Facts{Now: time.Unix(1003, 500), TrashEmptyPlans: []reqmap.TrashEmptyPlan{{OlderThan: 100, At: time.Unix(1000, 0)}}},
+		disp:    reqmap.Unmappable,
+		row:     "companion POST /v1/config/trash/empty",
+		refused: "fail-closed: config trash empty without a checked dry run",
+	},
+	{
+		name: "a config trash empty threshold that is not a JSON integer is unmappable",
+		req:  comp("POST", "/v1/config/trash/empty", `{"older_than_seconds":1.5}`),
+		disp: reqmap.Unmappable, row: "companion POST /v1/config/trash/empty",
+		refused: "fail-closed: unmappable request",
 	},
 	{
 		name:    "a confirmed ref/replace without a checked dry run is refused",

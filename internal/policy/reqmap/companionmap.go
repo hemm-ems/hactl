@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -424,6 +426,176 @@ func TrashRestoreChecks(path string, restored, recreated []string) ([]Check, err
 	if len(set.list()) == 0 {
 		return nil, errors.New("the restore plan names no path")
 	}
+	return set.list(), nil
+}
+
+// mapConfigBlockRm maps DELETE /v1/config/block, config block-rm's removal of
+// one YAML node (D-321). The request names its whole target, so the dry run
+// and the confirmed removal map alike: edit file:<path>, and read
+// file:<path> because the answer carries the removed bytes.
+func mapConfigBlockRm(c *call) (mapping, error) {
+	path, err := c.requiredQuery("path")
+	if err != nil {
+		return mapping{}, err
+	}
+	if _, err = c.requiredQuery("key"); err != nil {
+		return mapping{}, err
+	}
+	if vs := c.query["dry_run"]; len(vs) > 1 {
+		return mapping{}, fmt.Errorf("query parameter %q is given %d times", "dry_run", len(vs))
+	}
+	checks, err := ConfigBlockRmChecks(path)
+	return mapping{checks: checks}, err
+}
+
+// ConfigBlockRmChecks is config block-rm's plan (D-321): edit file:<path> and
+// a whole read of it. A deny on a block of the file holds the edit
+// (changesBelow, D-66). A path the grammar cannot address is an error, never
+// canonicalised: the caller refuses fail-closed. The command plans with the
+// same function, so the preview and the request layer agree.
+func ConfigBlockRmChecks(path string) ([]Check, error) {
+	edit, err := check(policy.Edit, policy.KindFile, path, "")
+	if err != nil {
+		return nil, err
+	}
+	read, err := check(policy.Read, policy.KindFile, path, "")
+	if err != nil {
+		return nil, err
+	}
+	read.Whole = true
+	return []Check{edit, read}, nil
+}
+
+// mapTrashEmpty maps POST /v1/config/trash/empty, config trash empty's
+// deletion for good (D-324). The request names a threshold, never a path;
+// only the companion knows what is that old. A dry run (dry_run absent or
+// true) writes nothing: it reads every file kind-wide, as the trash listing
+// does (D-281), and its answer is the plan. A confirmed deletion is mapped
+// only through the latest plan received under the same policy, and only when
+// that plan's threshold, raised by the whole seconds since it arrived plus
+// one, is no more than the request's: every item that old now was in the plan.
+func mapTrashEmpty(c *call) (mapping, error) {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(c.req.Body, &body); err != nil {
+		return mapping{}, fmt.Errorf("body: %w", err)
+	}
+	var unknown []string
+	for k := range body {
+		if k != "older_than_seconds" && k != "dry_run" {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return mapping{}, fmt.Errorf("body field(s) %s: not ones the companion takes", strings.Join(unknown, ", "))
+	}
+	raw, ok := body["older_than_seconds"]
+	if !ok {
+		return mapping{}, errors.New("body needs older_than_seconds")
+	}
+	older, err := strictNonNegativeInt(raw)
+	if err != nil {
+		return mapping{}, fmt.Errorf("older_than_seconds: %w", err)
+	}
+	dry := true
+	if rawDry, ok := body["dry_run"]; ok {
+		if strings.TrimSpace(string(rawDry)) == "null" {
+			return mapping{}, errors.New("dry_run is not a JSON boolean")
+		}
+		if err = json.Unmarshal(rawDry, &dry); err != nil {
+			return mapping{}, fmt.Errorf("dry_run is not a JSON boolean: %w", err)
+		}
+	}
+	if dry {
+		return mapping{checks: []Check{kindWide(policy.Read, policy.KindFile, "")}, fromResponse: true}, nil
+	}
+	f := c.fact()
+	plan := findTrashEmptyPlan(f.TrashEmptyPlans, f.PolicyHash, older, f.Now)
+	if plan == nil {
+		return mapping{}, refuse("config trash empty without a checked dry run",
+			"no dry run received in this invocation covers a deletion of what is %d seconds old", older)
+	}
+	checks, err := TrashEmptyChecks(plan.Batches, plan.Records)
+	return mapping{checks: checks}, err
+}
+
+// strictNonNegativeInt reads a JSON integer >= 0 the way the companion does:
+// a bool, a float, a string or a negative number is refused.
+func strictNonNegativeInt(raw json.RawMessage) (int64, error) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || strings.ContainsAny(s, ".eE") {
+		return 0, errors.New("not a JSON integer")
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, errors.New("not a JSON integer")
+	}
+	if n < 0 {
+		return 0, errors.New("negative")
+	}
+	return n, nil
+}
+
+// TrashEmptyHeadroom is the seconds a confirmed empty's threshold must exceed
+// its plan's beyond the whole seconds since the plan arrived (D-324): the
+// companion ages in whole seconds, so one second absorbs its rounding.
+const TrashEmptyHeadroom = 1
+
+// findTrashEmptyPlan returns the latest config trash empty dry run received
+// under policyHash when it covers a deletion at threshold older at now: its
+// own threshold plus the whole seconds since it arrived, rounded up, plus
+// TrashEmptyHeadroom, is no more than older. An earlier dry run is never
+// reached past the latest, and a zero now covers nothing.
+func findTrashEmptyPlan(plans []TrashEmptyPlan, policyHash string, older int64, now time.Time) *TrashEmptyPlan {
+	if now.IsZero() {
+		return nil
+	}
+	for i := len(plans) - 1; i >= 0; i-- {
+		p := &plans[i]
+		if p.PolicyHash != policyHash {
+			continue
+		}
+		if p.At.IsZero() {
+			return nil
+		}
+		elapsed := max(now.Sub(p.At), 0)
+		secs := int64((elapsed + time.Second - 1) / time.Second)
+		if p.OlderThan+secs+TrashEmptyHeadroom <= older {
+			return p
+		}
+		return nil
+	}
+	return nil
+}
+
+// TrashEmptyChecks is config trash empty's plan (D-324): per batch, delete
+// file:<trash> and file:<trash>.manifest.json, and file:<path> when the batch
+// names its original path; per record, delete file:<record>; and, kind-wide,
+// read file:*, as the dry run's answer names original paths (D-281). A path
+// the grammar cannot address is an error, never canonicalised: the caller
+// refuses fail-closed. The command plans with the same function over the same
+// answer, so the preview and the request layer agree.
+func TrashEmptyChecks(batches []TrashEmptyBatch, records []string) ([]Check, error) {
+	set := newCheckSet()
+	var paths []string
+	for _, b := range batches {
+		if b.Trash == "" {
+			return nil, errors.New("a batch of the plan names no trash directory")
+		}
+		paths = append(paths, b.Trash, b.Trash+".manifest.json")
+		if b.Path != "" {
+			paths = append(paths, b.Path)
+		}
+	}
+	paths = append(paths, records...)
+	for _, p := range paths {
+		ch, err := check(policy.Delete, policy.KindFile, p, "")
+		if err != nil {
+			return nil, err
+		}
+		set.add(ch)
+	}
+	set.add(kindWide(policy.Read, policy.KindFile, ""))
 	return set.list(), nil
 }
 

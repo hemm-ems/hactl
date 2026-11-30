@@ -803,6 +803,24 @@ companion DELETE /v1/config/file = proven: TestEveryWriteRequestHasAMapping
 # dry_run that is not a JSON boolean, or no trash_id, is unmappable.
 companion POST /v1/config/trash/restore = proven: TestEveryWriteRequestHasAMapping
 
+# map: edit file:{path} + read file:{path} (whole: the answer carries the
+# removed bytes), the dry run and the confirmed run alike — the request names
+# its whole target, so no dry-run plan is needed (D-321). A path the grammar
+# cannot address, no path or key, or dry_run given twice is unmappable.
+companion DELETE /v1/config/block = proven: TestEveryWriteRequestHasAMapping
+
+# map: a dry run (dry_run absent or true) writes nothing: read file:*
+# kind-wide (its answer names original paths, D-281); its answer is the plan —
+# delete file:{trash} and file:{trash}.manifest.json per batch, file:{path}
+# when the batch names it, file:{record} per record — recorded under the
+# policy hash with the time it arrived. A confirmed request is mapped only
+# through such a plan whose threshold plus the seconds since, rounded up,
+# plus 1 is no more than the request's (`fail-closed: config trash empty
+# without a checked dry run`, D-324). A threshold that is not a JSON integer
+# >= 0, a dry_run that is not a JSON boolean, or an unknown field is
+# unmappable.
+companion POST /v1/config/trash/empty = proven: TestEveryWriteRequestHasAMapping
+
 # map: read file:{path}/block/{id} as the request names it, refused when
 # denied; an alias or [n] is decided by the canonical id the answer carries,
 # refused when denied.
@@ -1102,6 +1120,17 @@ cmd hactl config rm = proven: TestConfigRmRefusedByItsPlan
 # dry run, which the confirmed run sends first (D-282). Under hactl/ the
 # built-in deny refuses it, even under an explicit allow (D-268).
 cmd hactl config trash restore = proven: TestConfigTrashRestoreRefusedByItsPlan
+
+# map: edit file:{file} + read file:{file}, from the arguments, checked
+# before any request; under hactl/ the built-in deny refuses it with nothing
+# sent (D-321, D-268).
+cmd hactl config block-rm = proven: TestConfigBlockRmRefusedByItsPlan
+
+# map: delete file:{trash}, file:{trash}.manifest.json and file:{path} per
+# batch and file:{record} per record of the companion's dry run, + read
+# file:* kind-wide, read from that dry run, which the confirmed run sends
+# first (D-324).
+cmd hactl config trash empty = proven: TestConfigTrashEmptyRefusedByItsPlan
 
 # map: edit config_entry:{entry_id}/options.
 cmd hactl config options = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/hemm-ems/hactl/internal/policy"
 )
@@ -245,6 +246,14 @@ type Facts struct {
 	// /v1/config/trash/restore without dry_run false) this invocation
 	// received (D-282).
 	TrashRestorePlans []TrashRestorePlan
+	// TrashEmptyPlans are the config trash empty dry runs (POST
+	// /v1/config/trash/empty without dry_run false) this invocation received
+	// (D-324).
+	TrashEmptyPlans []TrashEmptyPlan
+	// Now is the session's clock when the request is mapped: how long ago a
+	// trash empty plan arrived (D-324). The zero value is no clock, and a
+	// confirmed empty is then refused.
+	Now time.Time
 	// Services is Home Assistant's service list (GET /api/services), domain
 	// → service names: which domains a homeassistant.turn_on|turn_off|toggle
 	// fans out to (D-211). Nil = not read: the reach is not narrowed.
@@ -363,6 +372,31 @@ type ConfigRmPlan struct {
 	// PolicyHash is the content hash of the policy the plan was received
 	// under; a plan from another hash authorises nothing (D-72).
 	PolicyHash string
+}
+
+// TrashEmptyPlan is one config trash empty dry run: its threshold, what the
+// companion answered it would delete, and when that answer arrived (D-324).
+type TrashEmptyPlan struct {
+	// OlderThan is the request body's older_than_seconds, as sent.
+	OlderThan int64
+	// Batches are the answer's batches: the batch directory and, when the
+	// manifest could be read, the original path.
+	Batches []TrashEmptyBatch
+	// Records are the answer's records: each restore record's path.
+	Records []string
+	// At is when the answer arrived, by the session's clock.
+	At time.Time
+	// PolicyHash is the content hash of the policy the plan was received
+	// under; a plan from another hash authorises nothing (D-72).
+	PolicyHash string
+}
+
+// TrashEmptyBatch is one batch of a trash empty plan.
+type TrashEmptyBatch struct {
+	// Trash is the config-relative batch directory.
+	Trash string
+	// Path is the batch's original path, "" for a damaged batch.
+	Path string
 }
 
 // TrashRestorePlan is one config trash restore dry run: the trash id it was

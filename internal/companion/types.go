@@ -94,6 +94,60 @@ type TrashRestoreResponse struct {
 	Validated bool     `json:"validated"`
 }
 
+// ConfigBlockRmResponse is the response from DELETE /v1/config/block, the
+// dry run (Status "dry_run") and the removal (Status "removed") alike
+// (companion D-11). Validated and Backup are set on the removal only; Domain
+// is nil for a file Home Assistant does not load.
+type ConfigBlockRmResponse struct {
+	Status      string   `json:"status"`
+	Path        string   `json:"path"`
+	Key         string   `json:"key"`
+	Domain      *string  `json:"domain"`
+	Loaded      bool     `json:"loaded"`
+	Removed     string   `json:"removed"`
+	Lines       []int    `json:"lines"`
+	Comments    int      `json:"comments"`
+	Orphaned    []string `json:"orphaned"`
+	TakesEffect string   `json:"takes_effect"`
+	Validated   bool     `json:"validated"`
+	Backup      string   `json:"backup"`
+}
+
+// TrashEmptyResponse is the response from POST /v1/config/trash/empty, the
+// dry run (Status "dry_run") and the deletion (Status "emptied") alike
+// (companion D-12): every batch and record at least OlderThanSeconds old,
+// oldest first, and what stays.
+type TrashEmptyResponse struct {
+	Status           string             `json:"status"`
+	OlderThanSeconds int64              `json:"older_than_seconds"`
+	Batches          []TrashEmptyBatch  `json:"batches"`
+	Records          []TrashEmptyRecord `json:"records"`
+	Kept             int                `json:"kept"`
+	Files            int                `json:"files"`
+	Bytes            int64              `json:"bytes"`
+}
+
+// TrashEmptyBatch is one batch an empty deletes. Path and MovedAt are absent
+// on a damaged batch, which carries Problem instead.
+type TrashEmptyBatch struct {
+	TrashID    string  `json:"trash_id"`
+	Trash      string  `json:"trash"`
+	Path       *string `json:"path,omitempty"`
+	MovedAt    *string `json:"moved_at,omitempty"`
+	AgeSeconds int64   `json:"age_seconds"`
+	Files      int     `json:"files"`
+	Bytes      int64   `json:"bytes"`
+	Problem    *string `json:"problem,omitempty"`
+}
+
+// TrashEmptyRecord is one `<trash_id>.restored.json` record an empty deletes.
+type TrashEmptyRecord struct {
+	TrashID    string `json:"trash_id"`
+	Record     string `json:"record"`
+	AgeSeconds int64  `json:"age_seconds"`
+	Bytes      int64  `json:"bytes"`
+}
+
 // ConfigBlockResponse is the response from GET /v1/config/block.
 type ConfigBlockResponse struct {
 	Path    string `json:"path"`
