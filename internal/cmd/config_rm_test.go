@@ -115,8 +115,7 @@ func newRmRig(t *testing.T, answers map[string]rmAnswer) *rmRig {
 func companionRefusal(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// Spelled as the companion sends it (aiohttp's json.dumps: ", " and ": "),
-	// which companionErrorMessage reads a body cut at the client's cap by.
+	// Spelled as the companion sends it (aiohttp's json.dumps: ", " and ": ").
 	msg, _ := json.Marshal(message)
 	_, _ = fmt.Fprintf(w, `{"error": {"code": %d, "message": %s}}`, status, msg)
 }
@@ -410,21 +409,4 @@ func init() {
 			return r.ts.dir, []string{"config", "rm", "appdaemon/", "--confirm"}
 		},
 	})
-}
-
-// TestCompanionErrorMessageUnwrapsTheEnvelope (D-266): the companion answers
-// every refusal as {"error": {"code", "message"}}; the caller reads the
-// message, unescaped, and a body cut at the client's cap keeps its "…".
-func TestCompanionErrorMessageUnwrapsTheEnvelope(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{`{"error": {"code": 409, "message": "configuration.yaml is one of Home Assistant's own files"}}`, "configuration.yaml is one of Home Assistant's own files"},
-		{`{"error": {"code": 400, "message": "removing x adds: Invalid config for 'input_number' at \"p.yaml\""}}`, `removing x adds: Invalid config for 'input_number' at "p.yaml"`},
-		{`{"error": {"code": 400, "message": "Config validation failed: removing x adds: a long li…`, "Config validation failed: removing x adds: a long li…"},
-		{"Not found: x", "Not found: x"},
-		{`{"other": 1}`, `{"other": 1}`},
-	} {
-		if got := companionErrorMessage(tc.body); got != tc.want {
-			t.Errorf("companionErrorMessage(%q) = %q, want %q", tc.body, got, tc.want)
-		}
-	}
 }

@@ -120,19 +120,12 @@ func configBlockRmError(file string, err error, confirmed bool) error {
 	return out
 }
 
-// companionFailure is the companion's failure in hactl's wording: the
-// request, its status, and the companion's own message, unwrapped from its
-// error envelope and otherwise untouched (D-266).
+// companionFailure is the companion's failure under the command's action: the
+// request, its status, and the companion's own message, which the companion
+// client took out of its error envelope (D-330) and left otherwise untouched
+// (D-266).
 func companionFailure(action string, err error) *configRmFailedError {
-	out := &configRmFailedError{err: err, text: fmt.Sprintf("%s: %v", action, err)}
-	var se *haapi.HTTPStatusError
-	if errors.As(err, &se) {
-		out.text = fmt.Sprintf("%s: %s %s: %d %s", action, se.Method, se.Path, se.Status, http.StatusText(se.Status))
-		if msg := companionErrorMessage(se.Body); msg != "" {
-			out.text += ": " + msg
-		}
-	}
-	return out
+	return &configRmFailedError{err: err, text: fmt.Sprintf("%s: %v", action, err)}
 }
 
 // companionLacksRoute is the error for a companion that does not serve the
@@ -144,7 +137,7 @@ func companionLacksRoute(err error, method, route string) error {
 	if !errors.As(err, &se) {
 		return nil
 	}
-	msg := strings.TrimSpace(companionErrorMessage(se.Body))
+	msg := se.Body
 	if (se.Status == http.StatusNotFound && msg == "404: Not Found") ||
 		(se.Status == http.StatusMethodNotAllowed && msg == "405: Method Not Allowed") {
 		return &configRmFailedError{err: err, text: fmt.Sprintf(

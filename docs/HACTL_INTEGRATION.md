@@ -167,13 +167,20 @@
 
 ## 3. Error Responses
 
+The companion's error middleware answers every refusal in one envelope,
+`{"error": {"code": <status>, "message": "<text>"}}`, with the HTTP status as
+`code`. hactl's companion client takes the message out of it for every route
+and prints that, capped at 8 KiB (D-330); a body that is not the envelope is
+printed as it came.
+
 | Status | Meaning | Body |
 |--------|---------|------|
-| 400 | Bad request (path traversal, invalid params) | `{"error": "path traversal detected"}` |
-| 401 | Missing/invalid auth token | `{"error": "unauthorized"}` |
-| 403 | Forbidden (secrets.yaml) | `{"error": "access denied: secrets.yaml"}` |
-| 404 | Not found (file, block, template, script, automation) | `{"error": "not found: <id>"}` |
-| 500 | Internal server error | `{"error": "..."}` |
+| 400 | Bad request (path traversal, invalid params, a config validation that failed) | `{"error": {"code": 400, "message": "Path traversal not allowed: <path>"}}` |
+| 401 | Missing/invalid auth token | `{"error": {"code": 401, "message": "Invalid or missing authentication token"}}` |
+| 403 | Forbidden (secrets.yaml, .storage/) | `{"error": {"code": 403, "message": "Access to secrets.yaml is denied"}}` |
+| 404 | Not found (file, block, template, script, automation) | `{"error": {"code": 404, "message": "File not found: <path>"}}` |
+| 409 | Refused (a removal the companion will not do, a conflict) | `{"error": {"code": 409, "message": "<reason>"}}` |
+| 500 | Internal server error | `{"error": {"code": 500, "message": "..."}}` |
 
 ---
 

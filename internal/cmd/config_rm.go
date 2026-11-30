@@ -104,29 +104,25 @@ func configRmPlan(path string, dry *companion.ConfigRmResponse) *writePlan {
 }
 
 // configRmError passes the companion's refusal through verbatim (D-266): the
-// companion wraps every refusal in its error envelope, {"error": {"code",
-// "message"}}, and the message is what the caller reads, unwrapped and
-// otherwise untouched. A confirmed move that failed on a 5xx or in transit
-// may have happened: it is never retried (D-269), and the error says where to
-// look.
+// companion client has already taken the message out of the companion's error
+// envelope (D-330), so the error's own text is what the caller reads. A
+// confirmed move that failed on a 5xx or in transit may have happened: it is
+// never retried (D-269), and the error says where to look.
 func configRmError(path string, err error, confirmed bool) error {
 	var denied *enforce.DeniedError
 	if errors.As(err, &denied) {
 		return err
 	}
-	out := &configRmFailedError{err: err, text: fmt.Sprintf("config rm %s: %v", path, err)}
-	var se *haapi.HTTPStatusError
-	if errors.As(err, &se) {
-		out.text = fmt.Sprintf("config rm %s: %s %s: %d %s", path, se.Method, se.Path, se.Status, http.StatusText(se.Status))
-		if msg := companionErrorMessage(se.Body); msg != "" {
-			out.text += ": " + msg
-		}
-	}
+	out := companionFailure("config rm "+path, err)
 	switch validationRefusalOf(err) {
 	case validationUnavailable:
 		out.text += " — nothing changed: " + path + " is where it was and nothing is in the trash"
 		return out
 	case validationAddedProblems:
+		// Kept when the cut moved from 500 bytes to 8 KiB (D-330): the
+		// companion's own "Moved back" now arrives in all but a runaway list,
+		// and this sentence is the one that still names the path when it
+		// does not — the same words every time, for a caller to read.
 		out.text += " — moved back: " + path + " is where it was and nothing is in the trash"
 		return out
 	}
@@ -157,14 +153,14 @@ const (
 )
 
 // validationRefusalOf reads the refusal off the status and the start of the
-// companion's message, which survives the client's 500-byte cap on the body
-// even when the undo note at its end does not.
+// companion's message, which survives the client's cap on the message (8 KiB,
+// D-330) even when the undo note at its end does not.
 func validationRefusalOf(err error) validationRefusal {
 	var se *haapi.HTTPStatusError
 	if !errors.As(err, &se) {
 		return notAValidationRefusal
 	}
-	msg := companionErrorMessage(se.Body)
+	msg := se.Body
 	switch {
 	case se.Status == http.StatusBadRequest && strings.HasPrefix(msg, "Config validation failed:"):
 		return validationAddedProblems
@@ -183,30 +179,6 @@ type configRmFailedError struct {
 
 func (f *configRmFailedError) Error() string { return f.text }
 func (f *configRmFailedError) Unwrap() error { return f.err }
-
-// companionErrorMessage is the message of the companion's error envelope, or
-// the body itself when it is not one (a proxy's page, plain text). A body cut
-// at the client's cap (500 bytes, ending "…") no longer parses; its message is
-// then what is left after the envelope's opening, still ending "…".
-func companionErrorMessage(body string) string {
-	var env struct {
-		Error *struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if json.Unmarshal([]byte(body), &env) == nil && env.Error != nil {
-		return env.Error.Message
-	}
-	if _, rest, ok := strings.Cut(body, `"message": "`); ok && strings.HasPrefix(body, `{"error": {`) {
-		rest = strings.TrimSuffix(rest, "…")
-		var msg string
-		if json.Unmarshal([]byte(`"`+rest+`"`), &msg) == nil {
-			return msg + "…"
-		}
-		return rest + "…"
-	}
-	return body
-}
 
 // pathList is a directory's paths in the preview: the text form is a count
 // and one indented path per line, the JSON form the list itself.

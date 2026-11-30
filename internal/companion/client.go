@@ -896,10 +896,11 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) ([]byte, er
 		case err != nil:
 			answer = fmt.Errorf("%s %s: %w", req.Method, c.route(req.URL.Path), err)
 		case status < 200 || status >= 300:
-			// Typed, not fmt.Errorf: the text is the same, but a caller can now
-			// ask haapi.HTTPStatus whether this was a 404 instead of matching
-			// on a message that embeds the companion's response body.
-			answer = haapi.NewHTTPStatusError(req.Method, c.route(req.URL.Path), status, respBody)
+			// Typed, not fmt.Errorf: a caller asks haapi.HTTPStatus whether
+			// this was a 404 instead of matching on the text. The text is the
+			// companion's message, out of its envelope, for every route at
+			// once (D-330).
+			answer = refusalError(req.Method, c.route(req.URL.Path), status, respBody)
 		}
 		if retryAllowed(sendOnce, err, status, hasIngressAuth, req.Method) && attempt < len(backoffs) {
 			if !budget.Fits(backoffs[attempt]) {

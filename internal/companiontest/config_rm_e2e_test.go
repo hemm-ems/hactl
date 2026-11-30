@@ -310,7 +310,7 @@ func TestE2EConfigRmBreakingIncludeDirMemberIsMovedBack(t *testing.T) {
 		"config rm cr201_num/max.yaml: DELETE /v1/config/file: 400 Bad Request: Config validation failed",
 		"required key 'max' not provided",
 		"Moved back",
-		// D-311: hactl's own statement, which a body cut at 500 bytes keeps.
+		// D-311 (kept by D-330): hactl's own statement, which a message cut at 8 KiB keeps.
 		" — moved back: cr201_num/max.yaml is where it was and nothing is in the trash",
 	} {
 		if !strings.Contains(stderr, want) {

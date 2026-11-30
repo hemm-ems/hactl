@@ -176,7 +176,7 @@ func trashRestorePlan(dry *companion.TrashRestoreResponse) *writePlan {
 }
 
 // configTrashError passes the companion's refusal through verbatim (D-280,
-// D-266's mechanism), unwrapped from its error envelope. path is set for the
+// D-266's mechanism; the client unwrapped it, D-330). path is set for the
 // confirmed restore only: a 400 there is the validation after the move (the
 // dry run of the same body passed), which puts the batch back; a 5xx or a
 // lost answer may have restored it, and it is never retried (D-283).
@@ -185,14 +185,7 @@ func configTrashError(action string, err error, path string) error {
 	if errors.As(err, &denied) {
 		return err
 	}
-	out := &configRmFailedError{err: err, text: fmt.Sprintf("%s: %v", action, err)}
-	var se *haapi.HTTPStatusError
-	if errors.As(err, &se) {
-		out.text = fmt.Sprintf("%s: %s %s: %d %s", action, se.Method, se.Path, se.Status, http.StatusText(se.Status))
-		if msg := companionErrorMessage(se.Body); msg != "" {
-			out.text += ": " + msg
-		}
-	}
+	out := companionFailure(action, err)
 	if path == "" {
 		return out
 	}

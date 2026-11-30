@@ -1282,6 +1282,14 @@ reason verbatim and exits 1 (D-266):
 - a path outside the config directory, `..`, or the config directory itself
   (400), and a path that does not exist (404).
 
+A refusal reads `config rm <path>: DELETE /v1/config/file: 409 Conflict:
+<reason>`: the request, its status, then the companion's message. Every
+companion-backed command prints a refusal this way, the message taken out of
+the companion's `{"error": {"code", "message"}}` envelope; a body that is not
+that envelope (a proxy's page, plain text) is printed as it came. The message
+is bounded at 8 KiB and Home Assistant's own error body at 500 bytes; a longer
+one is cut and ends `… (N bytes cut)` (D-330).
+
 **Validation.** `loaded: true` in the dry run means the path is a member of an
 `!include_dir_*` tree, or holds one, so Home Assistant loads it. For those
 paths only, the confirmed run asks Home Assistant's `check_config` before and
@@ -1290,8 +1298,8 @@ after the move and compares the error and warning lines:
 - **A new line moves the path back.** The run fails (400) with Home
   Assistant's lines: `Config validation failed: removing <path> adds: ….
   Moved back; nothing is in the trash.` hactl adds `— moved back: <path> is
-  where it was and nothing is in the trash`, which stays when a long list of
-  lines cuts the companion's own note off.
+  where it was and nothing is in the trash`, which stays when a list of lines
+  over 8 KiB cuts the companion's own note off.
 - **A problem that was already there does not block.** A cleanup that repairs
   a broken config stays possible. Lines are compared with their `line N` and
   `column N` positions ignored, so a line that only moved is not new, and each
