@@ -158,15 +158,48 @@ func unwritableFromScan(hits []companion.RefScanHit, newVal string) []companion.
 	return out
 }
 
+// refSourceEnergy is the source of a reference in the energy configuration,
+// which hactl reads itself (D-285) — not a companion source.
+const refSourceEnergy = "energy"
+
+// energyUnwritableReason is why an energy reference is not renamed, in the
+// words of the reader's next step (D-340): hactl never writes the energy
+// configuration.
+const energyUnwritableReason = "change it in the Energy dashboard"
+
+// energyUnwritable turns `ref scan`'s energy rows into the rows a rename
+// reports and does not write (D-340), as unwritableFromScan does for the
+// companion's esphome and entries hits.
+func energyUnwritable(rows []refRow, oldVal, newVal string) []companion.UnwritableHit {
+	out := make([]companion.UnwritableHit, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, companion.UnwritableHit{Location: r.location, Path: r.path,
+			Before: oldVal, After: newVal, Reason: energyUnwritableReason, Source: refSourceEnergy})
+	}
+	return out
+}
+
+// unwritableHitText is one unwritable row as a refusal or a preview names it:
+// `<location> at <path>: <reason>`, and an energy row the way the delete
+// checks name it, `energy: <path> (<reason>)` (D-285, D-340).
+func unwritableHitText(r companion.UnwritableHit) string {
+	if r.Source == refSourceEnergy {
+		return fmt.Sprintf("energy: %s (%s)", r.Path, r.Reason)
+	}
+	return fmt.Sprintf("%s at %s: %s", hitLocationText(r.Location, r.Ref()), r.Path, r.Reason)
+}
+
 // unwritableCounts is "esphome 1, entries 1": the unwritable rows per source.
 func unwritableCounts(rows []companion.UnwritableHit) string {
-	var esphome, entries, other int
+	var esphome, entries, energy, other int
 	for _, r := range rows {
 		switch r.Source {
 		case companion.RefSourceESPHome:
 			esphome++
 		case companion.RefSourceEntries:
 			entries++
+		case refSourceEnergy:
+			energy++
 		default:
 			other++
 		}
@@ -177,6 +210,9 @@ func unwritableCounts(rows []companion.UnwritableHit) string {
 	}
 	if entries > 0 {
 		parts = append(parts, fmt.Sprintf("entries %d", entries))
+	}
+	if energy > 0 {
+		parts = append(parts, fmt.Sprintf("energy %d", energy))
 	}
 	if other > 0 {
 		parts = append(parts, fmt.Sprintf("other %d", other))
@@ -196,8 +232,12 @@ func unwritableRefusal(oldVal string, yamlN int, yamlLabels []string, rows []com
 		return yamlHitsError(yamlN, yamlLabels, oldVal)
 	}
 	parts := make([]string, 0, len(rows)+1)
+	energy := ""
 	for _, r := range rows {
-		parts = append(parts, fmt.Sprintf("%s at %s: %s", hitLocationText(r.Location, r.Ref()), r.Path, r.Reason))
+		parts = append(parts, unwritableHitText(r))
+		if r.Source == refSourceEnergy {
+			energy = ", pick the new entity in the Energy dashboard's settings"
+		}
 	}
 	if yamlN > 0 {
 		parts = append(parts, fmt.Sprintf("%d in YAML-mode dashboard(s) %s: yaml-mode", yamlN, strings.Join(yamlLabels, ", ")))
@@ -205,6 +245,6 @@ func unwritableRefusal(oldVal string, yamlN int, yamlLabels []string, rows []com
 	return fmt.Errorf("%d reference(s) to %q sit where hactl does not write (%s); a confirmed rename would "+
 		"leave them dangling, so nothing was renamed. Change them by hand — edit the ESPHome node and reflash "+
 		"it, step through the helper's options flow (hactl config options <entry_id>), edit a YAML-mode "+
-		"dashboard's file — or re-run with --allow-partial to rename everywhere else",
-		len(rows)+yamlN, oldVal, strings.Join(parts, "; "))
+		"dashboard's file%s — or re-run with --allow-partial to rename everywhere else",
+		len(rows)+yamlN, oldVal, strings.Join(parts, "; "), energy)
 }

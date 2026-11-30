@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1562,8 +1563,9 @@ var entRenameCmd = &cobra.Command{
 		"preview resolves the old id against the registry, pre-checks the new id for collisions, and " +
 		"counts the references a confirmed run would rewrite. Requires hactl-companion (it rewrites " +
 		"the config half). A dashboard that cannot be scanned refuses the run unless --allow-partial, " +
-		"and so does a reference hactl finds but does not write — in an ESPHome node file or a config " +
-		"entry's options — which is counted apart in the preview and refused before the registry update.",
+		"and so does a reference hactl finds but does not write — in an ESPHome node file, a config " +
+		"entry's options or the energy configuration — which is counted apart in the preview and refused " +
+		"before the registry update.",
 	Args: takes(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runEntRename(cmd.Context(), cmd.OutOrStdout(), args[0], args[1])
@@ -1657,8 +1659,9 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 		}
 	}
 
-	// A reference in an ESPHome node or a config entry's options is found and
-	// never written (D-263 (e), companion C-19). The preview counts it apart and
+	// A reference in an ESPHome node, a config entry's options or the energy
+	// configuration is found and never written (D-263 (e), companion C-19,
+	// D-340). The preview counts it apart and
 	// then refuses, exactly where the confirmed run refuses — before the
 	// registry update, so a refused rename has renamed nothing.
 	refusal := unwritableRefusal(oldID, 0, nil, unwritable)
@@ -1692,7 +1695,12 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 		_, _ = fmt.Fprintf(w, "renamed registry entry %s -> %s\n", oldID, newID)
 	}
 
-	if err := refReplaceRun(ctx, w, oldID, newID, true, flagEntRenameAllowPartial, checked, true); err != nil {
+	// The energy rows the scan found ride along to the report, so a rename
+	// --allow-partial names them skipped beside the companion's (D-340).
+	energyRows := slices.DeleteFunc(slices.Clone(unwritable), func(u companion.UnwritableHit) bool {
+		return u.Source != refSourceEnergy
+	})
+	if err := refReplaceRun(ctx, w, oldID, newID, true, flagEntRenameAllowPartial, checked, true, energyRows); err != nil {
 		var refusal *enforce.DeniedError
 		if errors.As(err, &refusal) {
 			return err // its report already said what was written (D-77)
@@ -1742,9 +1750,9 @@ func renameScopeDetail(scope sweepScope) string {
 
 // countRenameReferences runs the read-only halves of the ref scan so the
 // rename preview can report how many references a confirmed run would move —
-// and which it found and will not move (D-263 (e)): a hit in an ESPHome node
-// or a config entry's options, which the scan reports and the rewrite does not
-// write.
+// and which it found and will not move (D-263 (e), D-340): a hit in an ESPHome
+// node, a config entry's options or the energy configuration, which the scan
+// reports and the rewrite does not write.
 //
 // It returns the whole sweepScope, not just the dashboard half: the companion
 // names the config files its walk could not read, and a file that keeps the old
@@ -1763,7 +1771,12 @@ func countRenameReferences(ctx context.Context, src *refSources, target, newID s
 	hits, dashScope := scanDashboards(ctx, src.ws, dashboardScanTargets(dashboards), target)
 	unwritable := unwritableFromScan(cfgResp.Hits, newID)
 	writable := len(cfgResp.Hits) - len(unwritable) + len(hits)
-	return writable, unwritable, sweepScope{configSkipped: unreadConfigFiles(cfgResp.Skipped), dash: dashScope}, nil
+	// The energy configuration, read as `ref scan` reads it (D-285); hactl
+	// never writes it, so every hit is unwritable (D-340).
+	energyRows, _, energyErr := scanEnergyReferences(ctx, src.ws, target)
+	unwritable = append(unwritable, energyUnwritable(energyRows, target, newID)...)
+	return writable, unwritable, sweepScope{configSkipped: unreadConfigFiles(cfgResp.Skipped), dash: dashScope,
+		energyErr: energyErr}, nil
 }
 
 // renameUnwritableRows is the preview's `unwritable` detail: each reference
@@ -1772,7 +1785,7 @@ func countRenameReferences(ctx context.Context, src *refSources, target, newID s
 func renameUnwritableRows(rows []companion.UnwritableHit) string {
 	out := make([]string, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, fmt.Sprintf("%s at %s: %s", hitLocationText(r.Location, r.Ref()), r.Path, r.Reason))
+		out = append(out, unwritableHitText(r))
 	}
 	return strings.Join(out, "; ")
 }

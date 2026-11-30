@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -317,7 +318,7 @@ type dashReplacePlan struct {
 // switches as explicit parameters, so a composing command (`ent rename`) can
 // drive the rewrite half without mutating another command's flag globals.
 func refReplaceWithOptions(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool) error {
-	return refReplaceRun(ctx, w, oldVal, newVal, confirm, allowPartial, nil, false)
+	return refReplaceRun(ctx, w, oldVal, newVal, confirm, allowPartial, nil, false, nil)
 }
 
 // refReplaceRun is ref replace. checked is the plan a composing command (`ent
@@ -327,7 +328,11 @@ func refReplaceWithOptions(ctx context.Context, w io.Writer, oldVal, newVal stri
 // then sends the real one. prechecked says the composing command already
 // refused the references the companion does not write (`ent rename` does, from
 // its scan, before the registry update), so this run asks no dry run for them.
-func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool, checked *refCheckedPlan, prechecked bool) error {
+// found are references the composing command found outside the companion and
+// does not write (`ent rename`'s energy hits, D-340): the report lists them
+// with the companion's unwritable rows.
+func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool,
+	checked *refCheckedPlan, prechecked bool, found []companion.UnwritableHit) error {
 	// Both sides before anything is contacted: `ref replace . X` planned 2747
 	// rewrites of real config files on the reference instance, because `\b.\b`
 	// matches the dot inside every id. The client refuses this too — this is the
@@ -407,11 +412,11 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	}
 
 	if refuseUnwritable {
-		var found []companion.UnwritableHit
+		var dryUnwritable []companion.UnwritableHit
 		if dry != nil {
-			found = dry.Unwritable
+			dryUnwritable = dry.Unwritable
 		}
-		if refusal := unwritableRefusal(oldVal, skippedHits, skippedLabels, found); refusal != nil {
+		if refusal := unwritableRefusal(oldVal, skippedHits, skippedLabels, dryUnwritable); refusal != nil {
 			return refusal
 		}
 	}
@@ -438,7 +443,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	return finishRefReplace(ctx, w, src, refReplaceOutcome{
 		oldVal: oldVal, newVal: newVal, confirm: confirm, allowPartial: allowPartial,
 		plans: plans, skippedHits: skippedHits, skippedLabels: skippedLabels,
-		cfgResp: cfgResp, note: note, checked: checked, dashboardsScanned: scope.scanned,
+		cfgResp: cfgResp, note: note, checked: checked, dashboardsScanned: scope.scanned, found: found,
 	})
 }
 
@@ -453,6 +458,8 @@ type refReplaceOutcome struct {
 	note                  *planPolicyNote
 	checked               *refCheckedPlan
 	dashboardsScanned     int
+	// found are the unwritable references the caller found itself (D-340).
+	found []companion.UnwritableHit
 }
 
 // finishRefReplace reports the rewrite: it refuses a preview over unread
@@ -460,6 +467,9 @@ type refReplaceOutcome struct {
 // names what the run could not do.
 func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refReplaceOutcome) error {
 	oldVal, newVal, confirm, allowPartial, cfgResp := o.oldVal, o.newVal, o.confirm, o.allowPartial, o.cfgResp
+	// What the run found and does not write: the companion's rows, then the
+	// caller's own (D-340).
+	unwritable := append(slices.Clone(cfgResp.Unwritable), o.found...)
 	// The same failure one level in: the companion answers 200 and names, in
 	// `skipped`, each file the walk could not read. A file that keeps the old id
 	// is a dangling pointer left behind a success message — the companion's own
@@ -483,7 +493,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 		total += len(p.changed)
 	}
 	coverage := searchCoverage{searched: cfgResp.Searched, dashboards: o.dashboardsScanned}
-	if total == 0 && len(cfgResp.Unwritable) == 0 {
+	if total == 0 && len(unwritable) == 0 {
 		return emitEmptyList(w, fmt.Sprintf("%q not found in %s (%s)", oldVal, coverage.searchedWords(), coverage.notSearchedWords()))
 	}
 
@@ -491,8 +501,8 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 		// What it found and does not write is counted apart (D-263 (e)): the
 		// occurrences are what the rename moves.
 		notWritten := ""
-		if n := len(cfgResp.Unwritable); n > 0 {
-			notWritten = fmt.Sprintf("; not written: %d (%s)", n, unwritableCounts(cfgResp.Unwritable))
+		if n := len(unwritable); n > 0 {
+			notWritten = fmt.Sprintf("; not written: %d (%s)", n, unwritableCounts(unwritable))
 		}
 		if confirm {
 			_, _ = fmt.Fprintf(w, "renamed %q → %q (%d occurrence(s))%s\n", oldVal, newVal, total, notWritten)
@@ -504,7 +514,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	}
 
 	rows, saveErrs := buildReplaceRows(ctx, src.ws, cfgResp.Changes, o.plans, confirm)
-	for _, u := range cfgResp.Unwritable {
+	for _, u := range unwritable {
 		rows = append(rows, []string{u.Ref().SourceOrConfig(), u.Location, u.Path, "skipped: " + u.Reason})
 	}
 
@@ -515,7 +525,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	if outside != nil && flagJSON {
 		return renderWrittenOutsidePlan(w, outside)
 	}
-	if err := renderReplaceReport(w, rows, oldVal, newVal, total, len(cfgResp.Unwritable), confirm, o.note); err != nil {
+	if err := renderReplaceReport(w, rows, oldVal, newVal, total, len(unwritable), confirm, o.note); err != nil {
 		return err
 	}
 	if !flagJSON {
@@ -530,7 +540,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	// refuse above, so the dry run reports the same refusal — after rendering
 	// the plan, so the caller sees what is stuck.
 	if !confirm && !allowPartial {
-		if refusal := unwritableRefusal(oldVal, o.skippedHits, o.skippedLabels, cfgResp.Unwritable); refusal != nil {
+		if refusal := unwritableRefusal(oldVal, o.skippedHits, o.skippedLabels, unwritable); refusal != nil {
 			return refusal
 		}
 	}
