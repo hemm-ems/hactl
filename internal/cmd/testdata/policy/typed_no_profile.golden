@@ -390,20 +390,22 @@ POST /v1/config/helper?domain=input_boolean
 dry-run: would delete helper
   id:     guest_mode
   domain: input_boolean
+  file:   helpers.yaml
 use --confirm to apply
 -- error
 <nil>
 -- http
 GET /v1/config/helper?id=guest_mode
+DELETE /v1/config/helper?domain=input_boolean&id=guest_mode&preview=true
 -- ws
 == helper delete --confirm
 -- stdout
-deleted helper "guest_mode"
+deleted helper "guest_mode" from helpers.yaml
 -- error
 <nil>
 -- http
 GET /v1/config/helper?id=guest_mode
 DELETE /v1/config/helper?domain=input_boolean&id=guest_mode
 -- ws
-config/entity_registry/list ×1
+config/entity_registry/list ×2
 config/entity_registry/remove ×1

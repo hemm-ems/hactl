@@ -691,6 +691,29 @@ var writeVectors = []vector{
 		refused: "fail-closed: unmappable request",
 	},
 	{
+		// D-343: the preview is mapped as the delete it previews.
+		name: "a helper delete preview is the delete's check",
+		req:  comp("DELETE", "/v1/config/helper?id=guest_mode&domain=input_boolean&preview=true", ""),
+		disp: reqmap.Write, row: "companion DELETE /v1/config/helper",
+		checks: []string{"delete helper:input_boolean/guest_mode"},
+	},
+	{
+		// D-343: the companion resolves a dotted id through the registry, so
+		// the text may name another key than the one deleted.
+		name:    "a helper delete by entity_id is refused",
+		req:     comp("DELETE", "/v1/config/helper?id=input_boolean.veranda&domain=input_boolean", ""),
+		disp:    reqmap.Unmappable,
+		row:     "companion DELETE /v1/config/helper",
+		refused: "fail-closed: unmappable request",
+	},
+	{
+		name:    "a helper delete with preview given twice is refused",
+		req:     comp("DELETE", "/v1/config/helper?id=guest_mode&domain=input_boolean&preview=true&preview=false", ""),
+		disp:    reqmap.Unmappable,
+		row:     "companion DELETE /v1/config/helper",
+		refused: "fail-closed: unmappable request",
+	},
+	{
 		name: "wireguard config is edit system:wireguard",
 		req:  comp("POST", "/v1/wireguard/config?tunnel=wg0", "[Interface]\n"),
 		disp: reqmap.Write, row: "companion POST /v1/wireguard/config",
