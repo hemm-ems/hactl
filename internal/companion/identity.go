@@ -317,6 +317,13 @@ func (r *ConfigRmResponse) Identity() []degeneracy.Field {
 	}
 }
 
+// Identity reports which part of a removal a summary row counts. Files, bytes
+// and newest are legitimately zero or null (an empty subfolder); the path is
+// always the removal's path or one of its first-level subdirectories.
+func (r *ConfigRmSummaryRow) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "path", Value: &r.Path}}
+}
+
 // Identity reports which batch a trash row is. Every other field is absent on
 // a batch whose manifest cannot be read, which is a real answer the listing
 // shows as a problem; the id and the directory it names are always sent.

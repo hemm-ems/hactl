@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // #201 end to end: `hactl config rm` against a real companion and a real Home
@@ -156,6 +158,8 @@ type cr201Result struct {
 		Location  string         `json:"location"`
 		Manifest  string         `json:"manifest"`
 		InTrash   map[string]int `json:"in_trash"`
+		Summary   *cr246Summary  `json:"summary"`
+		More      *string        `json:"more"`
 	} `json:"details"`
 	Warnings []string `json:"warnings"`
 }
@@ -338,7 +342,7 @@ func TestE2EConfigRmBreakingIncludeDirMemberIsMovedBack(t *testing.T) {
 
 // cr201AssertMoved confirms one path into the trash and checks the volume:
 // gone from where it was, in the trash and the manifest with the sha256 it had.
-func cr201AssertMoved(t *testing.T, path, kind string, moved []string, before map[string]string) {
+func cr201AssertMoved(t *testing.T, path, kind string, moved []string, before map[string]string) cr201Result {
 	t.Helper()
 	r := cr201Run(t, "config", "rm", path, "--confirm", "--json")
 	d := r.Details
@@ -365,5 +369,163 @@ func cr201AssertMoved(t *testing.T, path, kind string, moved []string, before ma
 	}
 	if len(inTrash) != len(moved) || len(manifest) != len(moved) {
 		t.Errorf("%s: the trash holds %v, the manifest %v; want exactly %v", path, inTrash, manifest, moved)
+	}
+	return r
+}
+
+// cr246Summary is a preview's `summary` (D-344, companion D-15).
+type cr246Summary struct {
+	TopLevel cr246Row   `json:"top_level"`
+	Subdirs  []cr246Row `json:"subdirs"`
+}
+
+type cr246Row struct {
+	Path   string  `json:"path"`
+	Files  int     `json:"files"`
+	Bytes  int64   `json:"bytes"`
+	Newest *string `json:"newest"`
+}
+
+// The three mtimes the #246 fixture sets in the volume.
+const (
+	cr246Old  = 1709287200 // 2024-03-01T10:00:00Z: an add-on's untouched example
+	cr246Mine = 1795960500 // 2026-11-29T13:55:00Z
+	cr246New  = 1795960925 // 2026-11-29T14:02:05Z
+)
+
+// TestE2EConfigRmListsAndSummarizesANestedTreeAndMovesExactlyThat (#246,
+// D-344, companion D-15): a 30-file directory nested two and three levels
+// deep. The --json dry run lists every file the volume holds, not 20; its
+// summary counts each first-level subfolder's files, bytes and newest mtime
+// as the volume has them; the text lists the first --top and --full all of
+// them; and --confirm moves exactly the listed paths, which the trash's
+// manifest, read out of the volume, names.
+func TestE2EConfigRmListsAndSummarizesANestedTreeAndMovesExactlyThat(t *testing.T) {
+	files := map[string]string{}
+	mtimes := map[string]int64{}
+	add := func(p, content string, mtime int64) {
+		files[p] = content
+		mtimes[p] = mtime
+	}
+	for i := range 12 {
+		add(fmt.Sprintf("cr246_nb/example/pkg/m%02d.py", i), strings.Repeat("x", 100+i)+"\n", cr246Old)
+	}
+	for i := range 8 {
+		add(fmt.Sprintf("cr246_nb/example/docs/d%d.md", i), strings.Repeat("d", 40+i)+"\n", cr246Old)
+	}
+	for i := range 6 {
+		add(fmt.Sprintf("cr246_nb/mine/w%d.ipynb", i), strings.Repeat("{}", 10+i)+"\n", cr246Old)
+	}
+	add("cr246_nb/mine/deep/er/notes.txt", "my notes\n", cr246Mine)
+	add("cr246_nb/a.txt", "a\n", cr246New)
+	add("cr246_nb/.hidden", "h\n", cr246Old)
+	add("cr246_nb/b.txt", "bb\n", cr246Old)
+	cr201Seed(t, files, "cr246_nb")
+	raw, _ := json.Marshal(mtimes)
+	cr201Py(t, `
+import json, os, sys
+for p, m in json.load(sys.stdin).items():
+    os.utime(os.path.join("/config", p), (m, m))
+os.makedirs("/config/cr246_nb/empty", exist_ok=True)
+`, string(raw))
+	before := cr201Hashes(t, "/config", "cr246_nb")
+	volume := slices.Sorted(maps.Keys(before))
+	if len(volume) != 30 || len(files) != 30 {
+		t.Fatalf("fixture: seeded %d files, the volume holds %d: %v", len(files), len(volume), volume)
+	}
+
+	dry := cr201Run(t, "config", "rm", "cr246_nb", "--json")
+	if !dry.DryRun || dry.Details.Files != 30 || !slices.Equal(dry.Details.Paths, volume) || dry.Details.More != nil {
+		t.Fatalf("--json dry run lists %d of the volume's 30 paths (more %v): %q", len(dry.Details.Paths), dry.Details.More, dry.Details.Paths)
+	}
+
+	// The summary, computed from the fixture as the volume holds it.
+	row := func(path string, under func(string) bool) cr246Row {
+		r := cr246Row{Path: path}
+		var newest int64
+		for p, c := range files {
+			if under(p) {
+				r.Files++
+				r.Bytes += int64(len(c))
+				newest = max(newest, mtimes[p])
+			}
+		}
+		if newest > 0 {
+			iso := time.Unix(newest, 0).UTC().Format(time.RFC3339)
+			r.Newest = &iso
+		}
+		return r
+	}
+	sub := func(name string) cr246Row {
+		return row("cr246_nb/"+name, func(p string) bool { return strings.HasPrefix(p, "cr246_nb/"+name+"/") })
+	}
+	want := cr246Summary{
+		TopLevel: row("cr246_nb", func(p string) bool { return !strings.Contains(strings.TrimPrefix(p, "cr246_nb/"), "/") }),
+		Subdirs:  []cr246Row{sub("empty"), sub("example"), sub("mine")},
+	}
+	if want.TopLevel.Files != 3 || want.Subdirs[1].Files != 20 || want.Subdirs[2].Files != 7 {
+		t.Fatalf("fixture arithmetic: %+v", want)
+	}
+	cr246AssertSummary(t, "dry run", dry.Details.Summary, want)
+
+	text, err := runHactlE2E(t, "config", "rm", "cr246_nb")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, text)
+	}
+	for _, line := range []string{
+		"  summary:    3 subfolders, and 3 files directly in cr246_nb\n",
+		"  paths:      the first 10 of 30\n",
+		"  more:       and 20 more — --full or --top 0 lists every path\n",
+	} {
+		if !strings.Contains(text, line) {
+			t.Errorf("text preview lacks %q:\n%s", line, text)
+		}
+	}
+	full, err := runHactlE2E(t, "config", "rm", "cr246_nb", "--full")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, full)
+	}
+	for _, p := range volume {
+		if !strings.Contains(full, "\n    "+p+"\n") {
+			t.Errorf("--full does not list %s:\n%s", p, full)
+		}
+	}
+	if !strings.Contains(full, "  paths:      all 30\n") || strings.Contains(full, "  more:") {
+		t.Errorf("--full preview:\n%s", full)
+	}
+	if got := cr201Hashes(t, "/config", "cr246_nb"); !maps.Equal(got, before) {
+		t.Fatalf("the dry runs changed the volume")
+	}
+
+	r := cr201AssertMoved(t, "cr246_nb", "dir", dry.Details.Paths, before)
+	cr246AssertSummary(t, "result", r.Details.Summary, want)
+}
+
+// cr246AssertSummary compares a summary with the one the volume implies. The
+// CLI renders `newest` in the reader's zone, so it is compared as an instant.
+func cr246AssertSummary(t *testing.T, what string, got *cr246Summary, want cr246Summary) {
+	t.Helper()
+	if got == nil {
+		t.Fatalf("%s: no summary", what)
+	}
+	same := func(g, w cr246Row) bool {
+		if g.Path != w.Path || g.Files != w.Files || g.Bytes != w.Bytes || (g.Newest == nil) != (w.Newest == nil) {
+			return false
+		}
+		if g.Newest == nil {
+			return true
+		}
+		gt, gerr := time.Parse(time.RFC3339, *g.Newest)
+		wt, _ := time.Parse(time.RFC3339, *w.Newest)
+		return gerr == nil && gt.Equal(wt)
+	}
+	ok := same(got.TopLevel, want.TopLevel) && len(got.Subdirs) == len(want.Subdirs)
+	for i := range want.Subdirs {
+		ok = ok && same(got.Subdirs[i], want.Subdirs[i])
+	}
+	if !ok {
+		g, _ := json.Marshal(got)
+		w, _ := json.Marshal(want)
+		t.Errorf("%s summary =\n%s\nthe volume holds\n%s", what, g, w)
 	}
 }

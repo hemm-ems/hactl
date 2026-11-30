@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -48,8 +47,9 @@ var configTrashRestoreCmd = &cobra.Command{
 		"the manifest, or a batch restored already are refused, and the companion's reason is printed as it gave " +
 		"it. A batch whose removal was validated, or a path Home Assistant would load now, is checked with " +
 		"check_config before and after; a new error or warning line puts it back into the trash.\n\n" +
-		"Without --confirm it prints what would come back: path, kind, files, bytes, the first 20 restored " +
-		"paths, the directories recreated, and whether check_config runs.",
+		"Without --confirm it prints what would come back: path, kind, files, bytes, the first --top restored " +
+		"paths (--full or --top 0 lists every one, --json always does), the directories recreated, and whether " +
+		"check_config runs.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigTrashRestore(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -201,18 +201,15 @@ func configTrashError(action string, err error, path string) error {
 }
 
 func trashRestorePreview(w io.Writer, dry *companion.TrashRestoreResponse, note *planPolicyNote) error {
-	shown := dry.Restored
-	if len(shown) > configRmShown {
-		shown = shown[:configRmShown]
-	}
-	return dryRun("restore a config path from the trash").
+	shown := rmShown(len(dry.Restored))
+	p := dryRun("restore a config path from the trash").
 		with("trash_id", dry.TrashID).
 		with("path", dry.Path).
 		with("kind", dry.Kind).
 		with("files", dry.Files).
 		with("bytes", dry.Bytes).
-		with("restored", pathList{shown: shown, total: len(dry.Restored)}).
-		withIf(len(dry.Restored) > len(shown), "more", fmt.Sprintf("and %d more", len(dry.Restored)-len(shown))).
+		with("restored", pathList{all: dry.Restored, shown: shown})
+	return rmMore(p, shown, len(dry.Restored)).
 		with("recreated", recreatedList(dry.Recreated)).
 		with("loaded", dry.Loaded).
 		with("validation", trashRestoreValidation(dry)).
@@ -234,7 +231,7 @@ func (l recreatedList) String() string {
 }
 
 func (l recreatedList) MarshalJSON() ([]byte, error) {
-	return pathList{shown: l, total: len(l)}.MarshalJSON()
+	return pathList{all: l, shown: len(l)}.MarshalJSON()
 }
 
 func trashRestoreValidation(dry *companion.TrashRestoreResponse) string {

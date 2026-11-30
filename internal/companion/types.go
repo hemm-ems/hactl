@@ -52,6 +52,25 @@ type ConfigRmResponse struct {
 	Validated bool     `json:"validated"`
 	TrashID   string   `json:"trash_id"`
 	Trash     string   `json:"trash"`
+	// Summary is what the path holds one level down (companion D-15); nil
+	// from a companion older than that field.
+	Summary *ConfigRmSummary `json:"summary"`
+}
+
+// ConfigRmSummary is DELETE /v1/config/file's `summary`: the path's own
+// entries, then one row per first-level subdirectory, sorted by name.
+type ConfigRmSummary struct {
+	TopLevel ConfigRmSummaryRow   `json:"top_level"`
+	Subdirs  []ConfigRmSummaryRow `json:"subdirs"`
+}
+
+// ConfigRmSummaryRow is one summary row. Newest is the newest mtime of an
+// entry it counts, ISO 8601 in UTC; nil for a row that counts nothing.
+type ConfigRmSummaryRow struct {
+	Path   string  `json:"path"`
+	Files  int     `json:"files"`
+	Bytes  int64   `json:"bytes"`
+	Newest *string `json:"newest"`
 }
 
 // ConfigTrashResponse is the response from GET /v1/config/trash: every batch

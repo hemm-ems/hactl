@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // rmRig is a fake companion for `config rm`: the DELETE answers the dry run
@@ -24,6 +25,8 @@ type rmAnswer struct {
 	moved  []string
 	bytes  int64
 	loaded bool
+	// summary, when set, is the companion's D-15 summary, sent as given.
+	summary map[string]any
 	// status and body, when set, are the companion's refusal: the DELETE
 	// answers them as plain text, for the dry run and the move alike.
 	status int
@@ -74,6 +77,9 @@ func newRmRig(t *testing.T, answers map[string]rmAnswer) *rmRig {
 			out := map[string]any{
 				"status": "dry_run", "path": p, "kind": a.kind, "files": len(a.moved), "bytes": a.bytes,
 				"moved": a.moved, "loaded": a.loaded,
+			}
+			if a.summary != nil {
+				out["summary"] = a.summary
 			}
 			if !dry {
 				moved[p] = true
@@ -144,10 +150,11 @@ func appdaemonFiles(n int) []string {
 	return out
 }
 
-// TestConfigRmPreviewShowsTheFirstTwentyAndTheRest (§3): the dry run lists a
-// directory's count, bytes and first 20 paths, says how many more, and moves
-// nothing; a trailing "/" is dropped before anything is sent (D-266).
-func TestConfigRmPreviewShowsTheFirstTwentyAndTheRest(t *testing.T) {
+// TestConfigRmPreviewShowsTheFirstTopAndTheRest (§3, D-344): the dry run lists
+// a directory's count, bytes and first --top paths (default 10), says how many
+// more and how to see them, and moves nothing; a trailing "/" is dropped
+// before anything is sent (D-266).
+func TestConfigRmPreviewShowsTheFirstTopAndTheRest(t *testing.T) {
 	r := newRmRig(t, map[string]rmAnswer{
 		"appdaemon":    {kind: "dir", moved: appdaemonFiles(23), bytes: 4096},
 		"packages/old": {kind: "file", moved: []string{"packages/old"}, bytes: 12, loaded: true},
@@ -162,8 +169,8 @@ func TestConfigRmPreviewShowsTheFirstTwentyAndTheRest(t *testing.T) {
 		"  kind:       dir\n",
 		"  files:      23\n",
 		"  bytes:      4096\n",
-		"  paths:      the first 20 of 23\n    appdaemon/apps/app00.py\n",
-		"    appdaemon/apps/app19.py\n  more:       and 3 more\n",
+		"  paths:      the first 10 of 23\n    appdaemon/apps/app00.py\n",
+		"    appdaemon/apps/app09.py\n  more:       and 13 more — --full or --top 0 lists every path\n",
 		"  loaded:     false\n",
 		"  validation: none — Home Assistant does not load appdaemon, so it is moved without check_config\n",
 		"  to:         .hactl_backups/trash/<trash_id>/appdaemon\n",
@@ -172,8 +179,8 @@ func TestConfigRmPreviewShowsTheFirstTwentyAndTheRest(t *testing.T) {
 			t.Errorf("preview lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "app20.py") {
-		t.Errorf("the preview lists more than 20 paths:\n%s", out)
+	if strings.Contains(out, "app10.py") {
+		t.Errorf("the default preview lists more than --top paths:\n%s", out)
 	}
 	if lastLine(out) != "use --confirm to move it to the trash" {
 		t.Errorf("hint: %q", lastLine(out))
@@ -200,6 +207,179 @@ func TestConfigRmPreviewShowsTheFirstTwentyAndTheRest(t *testing.T) {
 	}
 	if len(r.moves()) != 0 {
 		t.Errorf("a preview moved: %q", r.moves())
+	}
+}
+
+// nestedPaths is a 30-file nested tree as the companion lists it, sorted.
+func nestedPaths() []string {
+	out := make([]string, 0, 30)
+	for i := range 20 {
+		out = append(out, fmt.Sprintf("notebooks/example/m%02d.py", i))
+	}
+	for i := range 7 {
+		out = append(out, fmt.Sprintf("notebooks/mine/deep/w%d.ipynb", i))
+	}
+	out = append(out, "notebooks/.hidden", "notebooks/a.txt", "notebooks/b.txt")
+	slices.Sort(out)
+	return out
+}
+
+// nestedSummary is companion D-15's summary of nestedPaths, as it sends it.
+func nestedSummary() map[string]any {
+	return map[string]any{
+		"top_level": map[string]any{"path": "notebooks", "files": 3, "bytes": 5, "newest": "2026-11-29T14:02:05+00:00"},
+		"subdirs": []any{
+			map[string]any{"path": "notebooks/empty", "files": 0, "bytes": 0, "newest": nil},
+			map[string]any{"path": "notebooks/example", "files": 20, "bytes": 1190000, "newest": "2024-03-01T10:00:00+00:00"},
+			map[string]any{"path": "notebooks/mine", "files": 7, "bytes": 402113, "newest": "2026-11-29T13:55:00+00:00"},
+		},
+	}
+}
+
+// TestConfigRmPreviewListsEveryPathUnderJSON (#246, D-344): --json carries
+// every path the move takes, never a sample, and no `more`. The companion
+// sent all of them all along; hactl cut them to 20.
+func TestConfigRmPreviewListsEveryPathUnderJSON(t *testing.T) {
+	r := newRmRig(t, map[string]rmAnswer{"notebooks": {kind: "dir", moved: nestedPaths(), bytes: 1592118}})
+	for _, extra := range [][]string{{"--json"}, {"--json", "--top", "3"}} {
+		out, err := runPolicyCLI(t, r.ts.dir, append([]string{"config", "rm", "notebooks"}, extra...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", extra, err, out)
+		}
+		d, _ := decodeObject(t, out)["details"].(map[string]any)
+		got, _ := d["paths"].([]any)
+		var paths []string
+		for _, p := range got {
+			paths = append(paths, fmt.Sprint(p))
+		}
+		if !slices.Equal(paths, nestedPaths()) {
+			t.Errorf("%v: paths = %d of 30: %q", extra, len(paths), paths)
+		}
+		if _, ok := d["more"]; ok {
+			t.Errorf("%v: --json says there is more: %v", extra, d["more"])
+		}
+	}
+}
+
+// TestConfigRmPreviewCapsTextByTopAndFullLiftsIt (#246, D-344, D-17): the
+// text lists the first --top paths; --top 0 and --full list every one.
+func TestConfigRmPreviewCapsTextByTopAndFullLiftsIt(t *testing.T) {
+	r := newRmRig(t, map[string]rmAnswer{"notebooks": {kind: "dir", moved: nestedPaths(), bytes: 1592118}})
+	all := nestedPaths()
+	for _, tc := range []struct {
+		flags []string
+		shown int
+		head  string
+	}{
+		{nil, 10, "  paths:      the first 10 of 30\n"},
+		{[]string{"--top", "25"}, 25, "  paths:      the first 25 of 30\n"},
+		{[]string{"--top", "0"}, 30, "  paths:      all 30\n"},
+		{[]string{"--full"}, 30, "  paths:      all 30\n"},
+	} {
+		out, err := runPolicyCLI(t, r.ts.dir, append([]string{"config", "rm", "notebooks"}, tc.flags...)...)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", tc.flags, err, out)
+		}
+		if !strings.Contains(out, tc.head) {
+			t.Errorf("%v: lacks %q:\n%s", tc.flags, tc.head, out)
+		}
+		for i, p := range all {
+			if listed := strings.Contains(out, "\n    "+p+"\n"); listed != (i < tc.shown) {
+				t.Errorf("%v: %s listed = %v, want %v", tc.flags, p, listed, i < tc.shown)
+			}
+		}
+		more := fmt.Sprintf("  more:       and %d more — --full or --top 0 lists every path\n", 30-tc.shown)
+		if got := strings.Contains(out, "  more:"); got != (tc.shown < 30) || (got && !strings.Contains(out, more)) {
+			t.Errorf("%v: want more line %q (only when capped):\n%s", tc.flags, more, out)
+		}
+	}
+}
+
+// TestConfigRmPreviewSummarizesEachSubfolder (#246, companion D-15, D-344):
+// above the paths, one row per first-level subfolder with its files, bytes
+// and newest mtime in the reader's zone, the path's own files as a
+// "(directly)" row; capped by --top like a table. --json carries the
+// companion's rows, newest in full ISO 8601 with the reader's offset or null.
+func TestConfigRmPreviewSummarizesEachSubfolder(t *testing.T) {
+	pinLocalZone(t, time.FixedZone("CET", 3600))
+	r := newRmRig(t, map[string]rmAnswer{
+		"notebooks": {kind: "dir", moved: nestedPaths(), bytes: 1592118, summary: nestedSummary()},
+	})
+	out, err := runPolicyCLI(t, r.ts.dir, "config", "rm", "notebooks")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	want := "  summary:    3 subfolders, and 3 files directly in notebooks\n" +
+		"    path                  files  bytes    newest\n" +
+		"    notebooks (directly)  3      5        2026-11-29 15:02\n" +
+		"    notebooks/empty       0      0        -\n" +
+		"    notebooks/example     20     1190000  2024-03-01 11:00\n" +
+		"    notebooks/mine        7      402113   2026-11-29 14:55\n" +
+		"  paths:      the first 10 of 30\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("summary: want\n%s\ngot\n%s", want, out)
+	}
+
+	out, err = runPolicyCLI(t, r.ts.dir, "config", "rm", "notebooks", "--top", "2")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "    notebooks/empty       0      0      -\n    \u2026+2 more (--full or --top 0 lists every row)\n") ||
+		strings.Contains(out, "notebooks/mine ") {
+		t.Errorf("--top 2 does not cap the summary rows:\n%s", out)
+	}
+
+	out, err = runPolicyCLI(t, r.ts.dir, "config", "rm", "notebooks", "--json", "--top", "1")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	d, _ := decodeObject(t, out)["details"].(map[string]any)
+	got, _ := json.Marshal(d["summary"])
+	wantJSON := `{"subdirs":[` +
+		`{"bytes":0,"files":0,"newest":null,"path":"notebooks/empty"},` +
+		`{"bytes":1190000,"files":20,"newest":"2024-03-01T11:00:00+01:00","path":"notebooks/example"},` +
+		`{"bytes":402113,"files":7,"newest":"2026-11-29T14:55:00+01:00","path":"notebooks/mine"}],` +
+		`"top_level":{"bytes":5,"files":3,"newest":"2026-11-29T15:02:05+01:00","path":"notebooks"}}`
+	if string(got) != wantJSON {
+		t.Errorf("--json summary =\n%s\nwant\n%s", got, wantJSON)
+	}
+
+	// A file's preview has neither rows nor paths; nothing sits directly in a
+	// directory that only holds subfolders, so it has no (directly) row.
+	only := nestedSummary()
+	only["top_level"] = map[string]any{"path": "notebooks", "files": 0, "bytes": 0, "newest": nil}
+	r = newRmRig(t, map[string]rmAnswer{
+		"notebooks": {kind: "dir", moved: nestedPaths()[3:], bytes: 1592113, summary: only},
+		"old.yaml": {kind: "file", moved: []string{"old.yaml"}, bytes: 5, summary: map[string]any{
+			"top_level": map[string]any{"path": "old.yaml", "files": 1, "bytes": 5, "newest": "2024-03-01T10:00:00+00:00"},
+			"subdirs":   []any{},
+		}},
+	})
+	out, err = runPolicyCLI(t, r.ts.dir, "config", "rm", "notebooks")
+	if err != nil || !strings.Contains(out, "  summary:    3 subfolders, nothing directly in notebooks\n") ||
+		strings.Contains(out, "(directly)") {
+		t.Errorf("subfolders only: %v\n%s", err, out)
+	}
+	out, err = runPolicyCLI(t, r.ts.dir, "config", "rm", "old.yaml", "--json")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if d, _ := decodeObject(t, out)["details"].(map[string]any); d["summary"] != nil || d["paths"] != nil {
+		t.Errorf("a file's preview carries a summary or paths: %v", d)
+	}
+}
+
+// TestConfigRmFullPreviewWitnessesTheConfirm (#246, D-344): the output flags
+// that lift the caps are global, so they are not part of the confirm witness —
+// a --full, --top 0 or --json preview authorizes the plain --confirm.
+func TestConfigRmFullPreviewWitnessesTheConfirm(t *testing.T) {
+	resetSubcommandFlags()
+	t.Cleanup(resetSubcommandFlags)
+	if err := configRmCmd.ParseFlags([]string{"--full", "--top", "0", "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := witnessArgs(configRmCmd, []string{"notebooks"}); !slices.Equal(got, []string{"notebooks"}) {
+		t.Errorf("witness words of a --full --top 0 --json preview = %q, want just the path", got)
 	}
 }
 
