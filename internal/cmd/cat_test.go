@@ -435,3 +435,22 @@ func TestConfigBlockOutOfRangeIndexKeepsTheCompanionsRange(t *testing.T) {
 		t.Errorf("an out-of-range position was referred to tpl cat:\n%s", err.Error())
 	}
 }
+
+// TestCompanionRefusalPrintsItsMessage (#223, D-330): a command outside the
+// config rm family prints the companion's refusal as its message — the
+// envelope the companion wraps it in never reaches the caller.
+func TestCompanionRefusalPrintsItsMessage(t *testing.T) {
+	companionEnv(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = fmt.Fprint(w, `{"error": {"code": 404, "message": "File not found: \"nope\".yaml"}}`)
+	})
+	var buf bytes.Buffer
+	err := runConfigFile(context.Background(), &buf, "nope.yaml")
+	if err == nil {
+		t.Fatal("expected the companion's 404")
+	}
+	if want := `reading config file: GET /v1/config/file: 404 Not Found: File not found: "nope".yaml`; err.Error() != want {
+		t.Errorf("error = %q\nwant  %q", err.Error(), want)
+	}
+}

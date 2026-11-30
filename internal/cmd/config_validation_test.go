@@ -24,24 +24,29 @@ const (
 // names the lines it added and that the path was moved back, a 503 before or
 // after the move that nothing changed, and neither says the move may have
 // happened (that hedge is D-269's, for a 5xx that leaves it open). A 400
-// whose message the client cut at 500 bytes, losing the companion's undo
-// note, still says it was moved back. A 500 keeps the hedge: the undo itself
-// failed.
+// listing many lines reaches the caller whole, the companion's undo note
+// included (#224, D-330); one over the client's 8 KiB cap loses that note to
+// the cut and still says it was moved back (D-311, kept). A 500 keeps the
+// hedge: the undo itself failed.
 func TestConfirmedConfigRmValidationRefusalsSayNothingChanged(t *testing.T) {
-	long := "Config validation failed: removing packages/long.yaml adds: " +
-		strings.Repeat("Invalid config for 'template' at packages/x.yaml, line N: required key 'state' not provided; ", 8) +
-		"x. Moved back; nothing is in the trash."
+	problems := func(n int) string {
+		return strings.TrimSuffix(strings.Repeat("Invalid config for 'template' at packages/x.yaml, line N: required key 'state' not provided; ", n), "; ")
+	}
+	long := "Config validation failed: removing packages/long.yaml adds: " + problems(40) + ". Moved back; nothing is in the trash."
+	runaway := "Config validation failed: removing packages/runaway.yaml adds: " + problems(200) + ". Moved back; nothing is in the trash."
 	r := newRmRig(t, map[string]rmAnswer{
-		"packages/limits.yaml": {kind: "file", moved: []string{"packages/limits.yaml"}, loaded: true, moveStatus: http.StatusBadRequest, moveBody: rmAddsProblems},
-		"packages/long.yaml":   {kind: "file", moved: []string{"packages/long.yaml"}, loaded: true, moveStatus: http.StatusBadRequest, moveBody: long},
-		"packages/before.yaml": {kind: "file", moved: []string{"packages/before.yaml"}, loaded: true, moveStatus: http.StatusServiceUnavailable, moveBody: rmUnavailableBefore},
-		"packages/after.yaml":  {kind: "file", moved: []string{"packages/after.yaml"}, loaded: true, moveStatus: http.StatusServiceUnavailable, moveBody: rmUnavailableAfter},
+		"packages/limits.yaml":  {kind: "file", moved: []string{"packages/limits.yaml"}, loaded: true, moveStatus: http.StatusBadRequest, moveBody: rmAddsProblems},
+		"packages/long.yaml":    {kind: "file", moved: []string{"packages/long.yaml"}, loaded: true, moveStatus: http.StatusBadRequest, moveBody: long},
+		"packages/runaway.yaml": {kind: "file", moved: []string{"packages/runaway.yaml"}, loaded: true, moveStatus: http.StatusBadRequest, moveBody: runaway},
+		"packages/before.yaml":  {kind: "file", moved: []string{"packages/before.yaml"}, loaded: true, moveStatus: http.StatusServiceUnavailable, moveBody: rmUnavailableBefore},
+		"packages/after.yaml":   {kind: "file", moved: []string{"packages/after.yaml"}, loaded: true, moveStatus: http.StatusServiceUnavailable, moveBody: rmUnavailableAfter},
 		"packages/stuck.yaml": {kind: "file", moved: []string{"packages/stuck.yaml"}, loaded: true, moveStatus: http.StatusInternalServerError,
 			moveBody: "Config validation failed after the move, and moving it back failed too (EACCES: Permission denied); the path is in /config/.hactl_backups/trash/20261129T120000Z"},
 	})
 	for _, tc := range []struct{ path, want, hedge string }{
 		{"packages/limits.yaml", "400 Bad Request: " + rmAddsProblems + " — moved back: packages/limits.yaml is where it was and nothing is in the trash", ""},
-		{"packages/long.yaml", "… — moved back: packages/long.yaml is where it was and nothing is in the trash", ""},
+		{"packages/long.yaml", "400 Bad Request: " + long + " — moved back: packages/long.yaml is where it was and nothing is in the trash", ""},
+		{"packages/runaway.yaml", " bytes cut) — moved back: packages/runaway.yaml is where it was and nothing is in the trash", ""},
 		{"packages/before.yaml", "503 Service Unavailable: " + rmUnavailableBefore + " — nothing changed: packages/before.yaml is where it was and nothing is in the trash", ""},
 		{"packages/after.yaml", "503 Service Unavailable: " + rmUnavailableAfter + " — nothing changed: packages/after.yaml is where it was and nothing is in the trash", ""},
 		{"packages/stuck.yaml", "500 Internal Server Error: Config validation failed after the move", "the move may have happened"},
@@ -59,7 +64,7 @@ func TestConfirmedConfigRmValidationRefusalsSayNothingChanged(t *testing.T) {
 			t.Errorf("%s: error %q: hedge %v, want %v", tc.path, msg, hedged, tc.hedge != "")
 		}
 	}
-	if n := len(r.moves()); n != 5 {
+	if n := len(r.moves()); n != 6 {
 		t.Errorf("moves = %q, want each sent once (D-269)", r.moves())
 	}
 }

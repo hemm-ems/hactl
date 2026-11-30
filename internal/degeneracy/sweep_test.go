@@ -150,11 +150,13 @@ var unidentifiedWireStructs = map[string]string{
 // deliberately does not call degeneracy.Check, keyed "<path>:<func>:<target>".
 // Keyed by name rather than by line so the table survives edits above it.
 var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys and reasons, no credential
-	// The companion's error envelope on a non-2xx answer (#201): a body that
-	// does not decode to one is printed as it came, so no zero value is ever
-	// rendered as an answer — it is an error's text either way.
-	"internal/cmd/config_rm.go:companionErrorMessage:env": "the companion's {\"error\": {\"message\"}} envelope of a refusal; a body that is not one is printed verbatim",
-	"internal/cmd/config_rm.go:companionErrorMessage:msg": "re-reads a cut envelope's message as a JSON string for an error's text; on failure the raw text is printed",
+	// The companion's error envelope on a non-2xx answer (#201, D-330): a body
+	// that is not exactly the envelope is printed as it came, so no zero value
+	// is ever rendered as an answer — it is an error's text either way.
+	"internal/companion/refusal.go:refusalMessage:top":   "the companion's {\"error\": …} envelope of a refusal, its keys counted; a body that is not one is printed verbatim",
+	"internal/companion/refusal.go:refusalMessage:inner": "the envelope's {\"code\", \"message\"}, its keys checked; anything else is printed verbatim",
+	"internal/companion/refusal.go:refusalMessage:code":  "the envelope's code, checked to be an integer and otherwise unused (the status is the response's own)",
+	"internal/companion/refusal.go:refusalMessage:msg":   "the envelope's message, a string; one that is not makes the whole body print verbatim",
 	// Targets with no identity to check — see unidentifiedWireStructs.
 	"internal/haapi/flow.go:ConfigFlowHandlers:handlers": "decodes into []string",
 	// A string result: an empty token is refused by the method itself.

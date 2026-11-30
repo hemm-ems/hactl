@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/httpretry"
@@ -319,11 +320,15 @@ func (c *Client) GetLogbookOnce(ctx context.Context, startTime, endTime, entityI
 // HTTPStatusError is returned for a non-2xx HA response. It carries the parsed
 // status code so callers can branch on the status (e.g. 404 → the integration
 // ships no diagnostics platform) via HTTPStatus/errors.As instead of matching on
-// the message text, which embeds up to maxLen bytes of the response body.
+// the message text, which embeds a capped part of the response body.
 type HTTPStatusError struct {
 	Method string
 	Path   string
-	Body   string // trimmed, length-capped response body ("" when empty)
+	// Body is the trimmed response body, cut at the sender's cap and marked
+	// (clipErrorBody); "" when empty. From the companion client it is the
+	// refusal's message, already taken out of the companion's error envelope
+	// (D-330).
+	Body   string
 	Status int
 }
 
@@ -348,21 +353,44 @@ func HTTPStatus(err error) (int, bool) {
 	return 0, false
 }
 
+// ErrorBodyCap is how much of Home Assistant's own error body an error carries
+// (D-330). HA answers a refused REST call with a one-line {"message": …}, so
+// 500 bytes holds it; the cap only stops a runaway page (a proxy's HTML) from
+// flooding the terminal.
+const ErrorBodyCap = 500
+
 // NewHTTPStatusError builds an *HTTPStatusError from a non-2xx response,
-// trimming and length-capping the body.
+// trimming the body and capping it at ErrorBodyCap.
 //
 // Exported because the companion client raises the same kind of failure from
 // its own transport and used to report it as a bare fmt.Errorf: identical text,
 // no type, so a caller wanting "was that a 404?" had to match on the message —
-// the thing HTTPStatus exists to stop. One constructor keeps the body cap in
-// one place too.
+// the thing HTTPStatus exists to stop.
 func NewHTTPStatusError(method, path string, status int, body []byte) error {
-	const maxLen = 500
-	msg := strings.TrimSpace(string(body))
-	if len(msg) > maxLen {
-		msg = msg[:maxLen] + "…"
+	return NewHTTPStatusErrorText(method, path, status, string(body), ErrorBodyCap)
+}
+
+// NewHTTPStatusErrorText is NewHTTPStatusError for a body the caller has
+// already read — the companion's refusal message, taken out of its envelope —
+// under the caller's own cap (D-330). One constructor keeps the trim and the
+// cut in one place.
+func NewHTTPStatusErrorText(method, path string, status int, text string, limit int) error {
+	return &HTTPStatusError{Method: method, Path: path, Status: status, Body: clipErrorBody(strings.TrimSpace(text), limit)}
+}
+
+// clipErrorBody cuts text at limit bytes, backed off to the start of a rune so
+// a multi-byte character is never halved, and marks the cut with how many
+// bytes it dropped: "… (1234 bytes cut)". A reader of a cut error knows that
+// something is missing and how much (D-330).
+func clipErrorBody(text string, limit int) string {
+	if limit <= 0 || len(text) <= limit {
+		return text
 	}
-	return &HTTPStatusError{Method: method, Path: path, Status: status, Body: msg}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "…" + fmt.Sprintf(" (%d bytes cut)", len(text)-cut)
 }
 
 func httpStatusError(method, path string, status int, body []byte) error {

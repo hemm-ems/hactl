@@ -3,6 +3,7 @@ package haapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -423,6 +424,31 @@ func TestGetConfigEntryDiagnostics_404(t *testing.T) {
 	// so callers can branch on 404 without string-matching the body.
 	if status, ok := HTTPStatus(err); !ok || status != http.StatusNotFound {
 		t.Errorf("HTTPStatus = (%d, %v), want (404, true)", status, ok)
+	}
+}
+
+// TestHAErrorBodyKeepsItsCap (D-330): Home Assistant's own error body keeps
+// its 500-byte cap — the companion's refusals got a larger one, HA's did not —
+// and a cut is marked with how many bytes it dropped, never halving a rune.
+func TestHAErrorBodyKeepsItsCap(t *testing.T) {
+	short := `{"message": "Service not found."}`
+	err := NewHTTPStatusError("POST", "/api/services/x/y", http.StatusBadRequest, []byte("  "+short+"\n"))
+	if want := "POST /api/services/x/y: 400 Bad Request: " + short; err.Error() != want {
+		t.Errorf("short body: %q, want %q", err.Error(), want)
+	}
+	// "é" (two bytes) straddles the cap: bytes 499 and 500.
+	body := strings.Repeat("a", ErrorBodyCap-1) + "é" + strings.Repeat("b", 1000)
+	err = NewHTTPStatusError("GET", "/api/x", http.StatusBadGateway, []byte(body))
+	var se *HTTPStatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("not an *HTTPStatusError: %T", err)
+	}
+	if want := strings.Repeat("a", ErrorBodyCap-1) + "… (1002 bytes cut)"; se.Body != want {
+		t.Errorf("cut body ends %q, want %q", se.Body[len(se.Body)-30:], want[len(want)-30:])
+	}
+	whole := strings.Repeat("c", ErrorBodyCap)
+	if !errors.As(NewHTTPStatusError("GET", "/api/x", 500, []byte(whole)), &se) || se.Body != whole {
+		t.Error("a body of exactly the cap was cut")
 	}
 }
 
