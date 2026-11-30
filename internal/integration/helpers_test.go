@@ -143,7 +143,12 @@ var (
 func sanitizeGolden(s string) string {
 	s = reTokenHeader.ReplaceAllString(s, "[~XXX tok]")
 	s = reTimestamp.ReplaceAllString(s, "<TIMESTAMP>")
-	s = reShortDate.ReplaceAllString(s, "<DATE_TIME>")
+	// formatShortTime prints "HH:MM" for today and "MM-DD HH:MM" for any
+	// other day, so which one a golden sees depends on whether the run crossed
+	// midnight (a release run starting at 00:00 UTC rendered sun.sun's
+	// last_changed with a date). Both collapse to <TIME>: a golden pins the
+	// column, not the day.
+	s = reShortDate.ReplaceAllString(s, "<TIME>")
 	s = reShortTime.ReplaceAllString(s, "<TIME>")
 	s = reHAVersion.ReplaceAllString(s, "HA <VERSION>")
 	s = rePort.ReplaceAllString(s, "localhost:<PORT>")
