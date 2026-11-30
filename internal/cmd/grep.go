@@ -172,7 +172,7 @@ func runGrep(ctx context.Context, w io.Writer, term string) error {
 	resp, cfgErr := src.cc.RefGrep(ctx, term, flagGrepRegex, flagGrepCaseSensitive, refSearchSources)
 	switch status, isStatus := haapi.HTTPStatus(cfgErr); {
 	case cfgErr == nil:
-		scope.configSkipped = unreadConfigFiles(resp.Skipped)
+		scope.configSkipped = appendUnreadConfigFiles(scope.configSkipped, resp.Skipped)
 		addConfigHalf(&ans, resp)
 	case isStatus && status == http.StatusBadRequest:
 		return fmt.Errorf("the companion refused this search, so nothing was searched: %w", cfgErr)

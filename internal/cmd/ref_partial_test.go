@@ -393,3 +393,88 @@ func TestRefScanRefusesADegenerateTargetAsAnErrorNotAPartialAnswer(t *testing.T)
 		t.Errorf("nothing may be printed for a refused target, got:\n%s", buf.String())
 	}
 }
+
+// --- #247: a skipped file is one file, and an exception to what was searched ---
+
+// TestSweepScopeNamesASkippedFileOnce — D-342: the same location from several
+// answers (a search asked in chunks) or twice in one answer is recorded once,
+// with its first reason, so every "N config file(s)" counts files, not
+// answers. A missing include target is still not recorded at all.
+func TestSweepScopeNamesASkippedFileOnce(t *testing.T) {
+	var s sweepScope
+	answer := []companion.SkippedFile{
+		{Location: "esphome/bad.yaml", Reason: companion.SkipUnparseable},
+		{Location: "themes", Reason: companion.SkipMissing},
+	}
+	for range 6 {
+		s.configSkipped = appendUnreadConfigFiles(s.configSkipped, answer)
+	}
+	s.configSkipped = appendUnreadConfigFiles(s.configSkipped, []companion.SkippedFile{
+		{Location: "packages/x.yaml", Reason: companion.SkipCircular},
+		{Location: "packages/x.yaml", Reason: companion.SkipCircular},
+		{Location: "esphome/bad.yaml", Reason: companion.SkipUnreadable},
+	})
+	want := []companion.SkippedFile{
+		{Location: "esphome/bad.yaml", Reason: companion.SkipUnparseable},
+		{Location: "packages/x.yaml", Reason: companion.SkipCircular},
+	}
+	if fmt.Sprint(s.configSkipped) != fmt.Sprint(want) {
+		t.Errorf("configSkipped = %v, want %v", s.configSkipped, want)
+	}
+	if got := s.configHalfName(); got != "2 config file(s)" {
+		t.Errorf("configHalfName = %q", got)
+	}
+	if got := s.configReason().Error(); got != "esphome/bad.yaml: unparseable; packages/x.yaml: circular" {
+		t.Errorf("configReason = %q", got)
+	}
+}
+
+// TestEntityRefScopeNamesASkippedFileAsAnException — D-342: a file the
+// companion skipped leaves the config files searched, with the file named as
+// the exception; only a companion that could not be asked makes the config
+// files unread. The energy and dashboard parts are as before.
+func TestEntityRefScopeNamesASkippedFileAsAnException(t *testing.T) {
+	coverage := searchCoverage{searched: []companion.SearchedSource{
+		{Source: companion.RefSourceConfig, Present: true},
+		{Source: companion.RefSourceESPHome, Present: true},
+		{Source: companion.RefSourceEntries, Present: true, Scope: companion.SearchedScopeHelpers},
+	}}
+	dash := dashboardScanScope{scanned: 4}
+	one := entityRefs{asked: true, coverage: coverage}
+	one.scope.dash = dash
+	one.scope.configSkipped = appendUnreadConfigFiles(one.scope.configSkipped, []companion.SkippedFile{{Location: "esphome/bad.yaml", Reason: companion.SkipUnparseable}})
+	two := one
+	two.scope.configSkipped = nil
+	two.scope.configSkipped = appendUnreadConfigFiles(two.scope.configSkipped, []companion.SkippedFile{
+		{Location: "esphome/bad.yaml", Reason: companion.SkipUnparseable},
+		{Location: "packages/x.yaml", Reason: companion.SkipCircular},
+	})
+	older := entityRefs{asked: true}
+	older.scope.dash = dash
+	older.scope.configSkipped = appendUnreadConfigFiles(older.scope.configSkipped, []companion.SkippedFile{{Location: "packages/x.yaml", Reason: companion.SkipUnreadable}})
+	noCompanion := entityRefs{}
+	noCompanion.scope.dash = dash
+	noCompanion.scope.configErr = errors.New("companion discovery failed")
+	energyToo := one
+	energyToo.scope.energyErr = errors.New("boom")
+
+	for name, tc := range map[string]struct {
+		refs entityRefs
+		want string
+	}{
+		"one skipped file": {one, "the config files except esphome/bad.yaml (unparseable), esphome/, the helpers' options, " +
+			"the energy configuration and 4 of 4 dashboard(s)"},
+		"two skipped files": {two, "the config files except esphome/bad.yaml (unparseable) and packages/x.yaml (circular), " +
+			"esphome/, the helpers' options, the energy configuration and 4 of 4 dashboard(s)"},
+		"older companion": {older, "the config files except packages/x.yaml (unreadable), the energy configuration and " +
+			"4 of 4 dashboard(s) (esphome/ and config-entry options not searched: " + olderCompanionNote + ")"},
+		"no companion": {noCompanion, "only the energy configuration and 4 of 4 dashboard(s) " +
+			"(config files unread: companion discovery failed)"},
+		"energy unread too": {energyToo, "only the config files except esphome/bad.yaml (unparseable), esphome/, " +
+			"the helpers' options and 4 of 4 dashboard(s) (energy configuration unread: boom)"},
+	} {
+		if got := entityRefScope(tc.refs); got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", name, got, tc.want)
+		}
+	}
+}

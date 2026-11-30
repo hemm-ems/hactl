@@ -531,8 +531,15 @@ integration is not loaded) has nothing there to search; and a companion older
 than the `sources` parameter searches the config files alone — the check then
 says it searched only the config files and dashboards (and the energy
 configuration, which hactl reads itself), the reach every delete had before.
-The preview's `references` line says what the search found and over what, and
-`not_searched` what it cannot see: the options of config entries other than
+The preview's `references` line says what the search found and over what. A
+file the companion skipped is named there as an exception, and every other
+file was still searched and its hits count: `none found in the config files
+except esphome/bad.yaml (unparseable), esphome/, the helpers' options, the
+energy configuration and 4 of 4 dashboard(s)`. Only when the companion could
+not be asked at all, or capped its answer, does the line start `only` and say
+`config files unread: <reason>`. A skipped file is named once, however many
+requests the search took (a long list of ids is searched in chunks).
+`not_searched` says what the search cannot see: the options of config entries other than
 helpers (the companion's term search reads the 17 helper domains alone;
 `ref scan` reads every entry), config-entry data and subentries, ids an ESPHome
 node builds by substitution, blueprints, custom_components, the registry and

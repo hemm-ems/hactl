@@ -489,7 +489,7 @@ func searchConfigReferences(ctx context.Context, s entityRefSources, ids []strin
 		} else if searched == nil {
 			searched = r.Searched
 		}
-		out.scope.configSkipped = append(out.scope.configSkipped, unreadConfigFiles(r.Skipped)...)
+		out.scope.configSkipped = appendUnreadConfigFiles(out.scope.configSkipped, r.Skipped)
 		if r.Truncated {
 			truncated = append(truncated, fmt.Sprintf("%d of %d hits", len(r.Hits), r.Total))
 		}
@@ -774,16 +774,23 @@ func entityRefSummary(refs entityRefs, searched int, idle, forced string) string
 // esphome/, the helpers' options, the energy configuration and 3 of 3
 // dashboard(s)" — or "only …" with what went unread, or the older companion's
 // reach (D-284).
+//
+// A file the companion skipped is an exception to the config files, not the
+// config files unread (D-342): "the config files except esphome/bad.yaml
+// (unparseable), esphome/, …" — every other file was searched and its hits
+// count. "config files unread" is for a companion that could not be asked, or
+// whose answer was capped (configErr): then nothing of that half is known.
 func entityRefScope(refs entityRefs) string {
 	var parts, unread, notes []string
-	switch reason := refs.scope.configReason(); {
-	case reason != nil:
-		unread = append(unread, "config files unread: "+reason.Error())
+	except := refs.scope.configExceptWords()
+	switch {
+	case refs.scope.configErr != nil:
+		unread = append(unread, "config files unread: "+refs.scope.configErr.Error())
 	case !refs.coverage.reported():
-		parts = append(parts, "the config files")
+		parts = append(parts, "the config files"+except)
 		notes = append(notes, "esphome/ and config-entry options not searched: "+olderCompanionNote)
 	default:
-		parts = append(parts, "the config files")
+		parts = append(parts, "the config files"+except)
 		if _, ok := refs.coverage.has(companion.RefSourceESPHome); ok {
 			parts = append(parts, "esphome/")
 		}
