@@ -1386,6 +1386,23 @@ func (f *answerFilter) dashboardConfig(o map[string]json.RawMessage) (bool, erro
 	})
 }
 
+// DashboardViewReadable reports whether a read of dashboard urlPath under
+// this profile would show view — the verdict dashboardConfig applies to each
+// view, asked of one. `dash save` uses it to keep its preview diff from
+// printing a stored view the profile could not read (D-302).
+func (s *Session) DashboardViewReadable(urlPath string, view map[string]any) bool {
+	u := canonicalDashboard(urlPath)
+	v, ok := s.readVerdict(policy.KindDashboard, u, "views")
+	if ok && v.Allowed && !v.Partial {
+		return true
+	}
+	p, has := view["path"].(string)
+	if !has {
+		return false
+	}
+	return s.readable(policy.KindDashboard, u, "views/"+p)
+}
+
 func (f *answerFilter) traceRow(raw json.RawMessage) (json.RawMessage, bool, error) {
 	o, err := decodeRow(raw)
 	if err != nil {

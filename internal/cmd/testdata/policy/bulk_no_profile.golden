@@ -192,10 +192,14 @@ dry-run: would save dashboard config
   url_path:     wall-panel
   title:        Wall
   config_bytes: 61
+  base:         sha256:facc211377c1b08d8fed08095a8d787e466b17c3f15d5d4a53e6b67cda07a9d6
+  stale_check:  none (no --base given)
+  summary:      no change (the save sends the config Home Assistant already holds)
+  totals:       views 1 → 1, cards 1 → 1, entities rows 0 → 0
 use --confirm to apply
 companion: 
 ws config/entity_registry/update: 0
-ws lovelace/config: 0
+ws lovelace/config: 1
 ws lovelace/config/save: 0
 ws lovelace/dashboards/create: 0
 ws lovelace/dashboards/delete: 0
@@ -203,9 +207,14 @@ ws lovelace/dashboards/list: 1
 ----
 $ hactl dash save wall-panel -f @cfg --confirm
 saved dashboard config for wall-panel
+  summary:     no change (the save sends the config Home Assistant already holds)
+  stale_check: none (no --base given)
+  readback:    ok (Home Assistant holds exactly the config sent)
+  base:        sha256:facc211377c1b08d8fed08095a8d787e466b17c3f15d5d4a53e6b67cda07a9d6
+warning: no stale check ran: without --base, a change saved to wall-panel since your read would have been overwritten unnoticed. Pass the `# base: …` line `hactl dash show wall-panel --raw` prints on stderr as --base
 companion: 
 ws config/entity_registry/update: 0
-ws lovelace/config: 1
+ws lovelace/config: 3
 ws lovelace/config/save: 1
 ws lovelace/dashboards/create: 0
 ws lovelace/dashboards/delete: 0
