@@ -235,7 +235,11 @@ func TestIdentifierFormsAfterUIRenames(t *testing.T) {
 			if !strings.Contains(out, "script.idf_script_renamed") || strings.Contains(out, "traces: none") || !strings.Contains(out, "trc:") {
 				t.Errorf("script show %q: want the renamed entity and its trace (filed under the config key):\n%s", ref, out)
 			}
+			if !strings.Contains(out, "config key: idf_script_key\n") { // #237 (D-341)
+				t.Errorf("script show %q: want the config key named, it differs from the object id:\n%s", ref, out)
+			}
 		}
+		r.assertScriptShowJSONNamesTheConfigKey(dir)
 		out, err := runHactlDirErr(t, dir, "script", "run", "script.idf_script_key")
 		if err != nil || !strings.Contains(out, "script:    idf_script_key") || !strings.Contains(out, "entity_id: script.idf_script_renamed") {
 			t.Errorf("script run preview by script.<key>: %v\n%s", err, out)
@@ -293,4 +297,25 @@ func (r *idformsRig) assertScriptLsCountsTheRenamedRun(dir string) {
 		return
 	}
 	r.t.Errorf("script ls lists no row idf_script_renamed:\n%s", out)
+}
+
+// assertScriptShowJSONNamesTheConfigKey (#237, D-341) — `script show --json`
+// of the renamed script carries config_key beside the unchanged object id.
+func (r *idformsRig) assertScriptShowJSONNamesTheConfigKey(dir string) {
+	t := r.t
+	t.Helper()
+	out, err := runHactlDirErr(t, dir, "script", "show", "idf_script_renamed", "--json")
+	if err != nil {
+		t.Errorf("script show --json: %v\n%s", err, out)
+		return
+	}
+	var shown map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &shown); jsonErr != nil {
+		t.Errorf("script show --json is not an object: %v\n%s", jsonErr, out)
+		return
+	}
+	if shown["id"] != "idf_script_renamed" || shown["config_key"] != "idf_script_key" || shown["entity_id"] != "script.idf_script_renamed" {
+		t.Errorf("script show --json: id %v, config_key %v, entity_id %v; want idf_script_renamed, idf_script_key, script.idf_script_renamed",
+			shown["id"], shown["config_key"], shown["entity_id"])
+	}
 }

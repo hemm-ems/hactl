@@ -748,6 +748,9 @@ func TestScriptShowJSON_Shape(t *testing.T) {
 	if got.ID != "wakeup" {
 		t.Errorf("id = %q, want %q", got.ID, "wakeup")
 	}
+	if got.ConfigKey != "wakeup" {
+		t.Errorf("config_key = %q, want %q (D-341: present also when it equals the object id)", got.ConfigKey, "wakeup")
+	}
 	if got.State == "" {
 		t.Error("state missing")
 	}

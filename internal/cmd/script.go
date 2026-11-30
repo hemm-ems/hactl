@@ -346,13 +346,18 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 	// answered "traces: none" for a script that had run.
 	traceKey := "script." + target.Key
 	if flagJSON {
-		return renderScriptShowJSON(ctx, w, cfg, ent, traceKey)
+		return renderScriptShowJSON(ctx, w, cfg, ent, target.Key, traceKey)
 	}
 
 	_, _ = fmt.Fprintf(w, "%s  state=%s  mode=%s  last_triggered=%s\n",
 		ent.EntityID, ent.State,
 		ent.Attributes.Mode,
 		formatShortTime(ent.Attributes.LastTriggered))
+	// The config key only when it is not the object id the header shows — a
+	// script renamed in the UI (D-341).
+	if target.Key != strings.TrimPrefix(ent.EntityID, "script.") {
+		_, _ = fmt.Fprintf(w, "config key: %s\n", target.Key)
+	}
 
 	// Fetch traces
 	traces, wsErr := fetchScriptTraceList(ctx, cfg)
@@ -404,7 +409,11 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 // scriptShowResult is the structured form of `script show`, used verbatim
 // for --json output: a flat config summary plus the trace list.
 type scriptShowResult struct {
+	// ID is the entity's object id; ConfigKey is the key in scripts.yaml,
+	// which the traces, `script cat` and policy rules use. The two differ
+	// once the entity_id is renamed in the UI (D-295, D-341).
 	ID            string            `json:"id"`
+	ConfigKey     string            `json:"config_key"`
 	EntityID      string            `json:"entity_id"`
 	State         string            `json:"state"`
 	Mode          string            `json:"mode"`
@@ -425,9 +434,10 @@ type scriptShowTrace struct {
 // renderScriptShowJSON writes the --json form of `script show`. Nothing
 // precedes it on stdout — no human header line, so the whole of stdout
 // parses strictly as JSON.
-func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, ent scriptEntity, traceKey string) error {
+func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, ent scriptEntity, configKey, traceKey string) error {
 	result := scriptShowResult{
 		ID:            strings.TrimPrefix(ent.EntityID, "script."),
+		ConfigKey:     configKey,
 		EntityID:      ent.EntityID,
 		State:         ent.State,
 		Mode:          ent.Attributes.Mode,

@@ -206,6 +206,25 @@ func TestScriptRefRenamedEntityID(t *testing.T) {
 	if !strings.Contains(out, "script.wake_up") || strings.Contains(out, "traces: none") || !strings.Contains(out, "trc:") {
 		t.Errorf("script show by key: want the renamed entity's state and its trace:\n%s", out)
 	}
+	// #237 (D-341): the config key, named in text because it is not the
+	// object id, and in --json beside the unchanged id.
+	if !strings.Contains(out, "config key: morning\n") {
+		t.Errorf("script show of a renamed script does not name its config key:\n%s", out)
+	}
+	out, err = runPolicyCLI(t, r.ts.dir, "script", "show", "wake_up", "--json")
+	if err != nil {
+		t.Fatalf("script show --json: %v\n%s", err, out)
+	}
+	var shown scriptShowResult
+	if jsonErr := json.Unmarshal([]byte(out), &shown); jsonErr != nil {
+		t.Fatalf("script show --json: %v\n%s", jsonErr, out)
+	}
+	if shown.ID != "wake_up" || shown.ConfigKey != "morning" || shown.EntityID != "script.wake_up" || len(shown.Traces) != 1 {
+		t.Errorf("script show --json = %+v, want id wake_up, config_key morning, entity_id script.wake_up and its trace", shown)
+	}
+	if out, err = runPolicyCLI(t, r.ts.dir, "script", "show", "evening"); err != nil || strings.Contains(out, "config key:") {
+		t.Errorf("script show of a script whose key is its object id names the key anyway (or failed: %v):\n%s", err, out)
+	}
 	out, err = runPolicyCLI(t, r.ts.dir, "script", "run", "morning")
 	if err != nil {
 		t.Fatalf("script run: %v\n%s", err, out)
