@@ -543,6 +543,45 @@ func TestEntDeleteRefusesAPartialSearch(t *testing.T) {
 	})
 }
 
+// TestEntDeleteNamesASkippedFileOnceAcrossChunks — #247, D-342: a search over
+// many ids asks the companion once per chunk, and every answer names the same
+// skipped file. The refusal counts it once and names it once, and the
+// references line says the config files were searched except that file —
+// not "only the energy configuration … (config files unread …)".
+func TestEntDeleteNamesASkippedFileOnceAcrossChunks(t *testing.T) {
+	r := newEntDeleteRig(t, true)
+	for i := range 300 {
+		r.ghost(fmt.Sprintf("sensor.ghost_number_%04d", i), "template", "")
+	}
+	r.grepBody = func(term string) string {
+		return fmt.Sprintf(`{"term":%q,"regex":true,"hits":[],"total":0,"truncated":false,"sources":[],"searched":`+
+			refSearchedAll+`,"skipped":[{"location":"esphome/bad.yaml","reason":"unparseable"}]}`, term)
+	}
+
+	out, err := r.run("--restored", "--domain", "sensor")
+	if n := len(r.grepTerms); n < 2 {
+		t.Fatalf("the fixture must take several requests, took %d", n)
+	}
+	if err == nil {
+		t.Fatalf("a skipped file did not refuse the search:\n%s", out)
+	}
+	if !strings.Contains(err.Error(), "1 config file(s) could not be read") ||
+		strings.Count(err.Error(), "esphome/bad.yaml") != 1 {
+		t.Errorf("the refusal does not count and name the file once: %v", err)
+	}
+
+	out, err = r.run("--restored", "--domain", "sensor", "--allow-partial", "--json")
+	if err != nil {
+		t.Fatalf("--allow-partial preview: %v\n%s", err, out)
+	}
+	d, _ := decodeObject(t, out)["details"].(map[string]any)
+	want := "none found in the config files except esphome/bad.yaml (unparseable), esphome/, the helpers' options, " +
+		"the energy configuration (none set up) and 1 of 1 dashboard(s)"
+	if ref, _ := d["references"].(string); ref != want {
+		t.Errorf("references = %q\nwant         %q", ref, want)
+	}
+}
+
 // TestEntDeleteChunksTheSearch — many ghosts are searched with a few
 // alternations, none longer than the chunk, and every id is in one of them.
 func TestEntDeleteChunksTheSearch(t *testing.T) {

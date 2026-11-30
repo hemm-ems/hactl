@@ -317,3 +317,55 @@ func TestE2EEntRenameReportsAnEnergyPref(t *testing.T) {
 		t.Errorf("the energy configuration changed although hactl does not write it: %s", raw)
 	}
 }
+
+// TestE2EEntDeleteNamesAnUnparseableNodeAsAnException — #247, D-342: an
+// ESPHome node file with a real syntax error is skipped by the companion's
+// walk as `unparseable`. The delete still refuses without --allow-partial,
+// naming the file once as the one config file that could not be read; with
+// --allow-partial the references line says the config files were searched
+// except that file — not "only … (config files unread …)", which would claim
+// the other files' hits were never looked for.
+func TestE2EEntDeleteNamesAnUnparseableNodeAsAnException(t *testing.T) {
+	const key = "e2e_ghost_h247"
+	const ghost = "script." + key
+	const dir = "esphome/e2e_h247"
+	const bad = dir + "/bad.yaml"
+	makeGhostScript(t, key)
+	assertNoGhostCleanup(t, ghost)
+	cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "hactl-companion-test-ha", "sh", "-c",
+		"mkdir -p /config/"+dir+" && cat > /config/"+bad)
+	cmd.Stdin = strings.NewReader("sensor:\n  - platform: [\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: writing %s: %v\n%s", bad, err, out)
+	}
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.Background(), "docker", "exec", "hactl-companion-test-ha", "rm", "-rf", "/config/"+dir).Run()
+	})
+
+	out, err := runHactlE2E(t, "ent", "delete", ghost)
+	t.Logf("ent delete %s (unparseable node), err=%v:\n%s", ghost, err, out)
+	if err == nil || !strings.Contains(out, "1 config file(s) could not be read") ||
+		!strings.Contains(out, bad+": unparseable") || strings.Count(out, bad) != 1 {
+		t.Fatalf("the refusal does not name the one unparseable file once: %v\n%s", err, out)
+	}
+
+	stdout, stderr, err := runHactlE2EStreams(t, "ent", "delete", ghost, "--allow-partial", "--json", "--tokensmax", "0")
+	if err != nil {
+		t.Fatalf("--allow-partial preview: %v\n%s\n%s", err, stdout, stderr)
+	}
+	var doc struct {
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("preview --json: %v\n%s", err, stdout)
+	}
+	ref, _ := doc.Details["references"].(string)
+	t.Logf("references = %q", ref)
+	if !strings.HasPrefix(ref, "none found in the config files except "+bad+" (unparseable), esphome/, ") ||
+		strings.Contains(ref, "only ") || strings.Contains(ref, "config files unread") || strings.Count(ref, bad) != 1 {
+		t.Errorf("references = %q, want the config files searched except %s", ref, bad)
+	}
+	if !registryHas(t, ghost) {
+		t.Fatalf("%s left the registry although nothing was confirmed", ghost)
+	}
+}

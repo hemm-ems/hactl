@@ -213,7 +213,7 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 	if scan, scanErr := src.cc.RefScan(ctx, target, refSearchSources); scanErr != nil {
 		scope.configErr = scanErr
 	} else {
-		scope.configSkipped = unreadConfigFiles(scan.Skipped)
+		scope.configSkipped = appendUnreadConfigFiles(scope.configSkipped, scan.Skipped)
 		coverage.searched = scan.Searched
 		for _, h := range scan.Hits {
 			rows = append(rows, refRow{h.Ref().SourceOrConfig(), h.Location, h.Path, h.Ref()})
@@ -481,7 +481,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	// confirmed run cannot refuse here — the companion has already written the
 	// files it could read — so it says what it did and what it could not, and
 	// never that nothing was renamed.
-	cfgSkipped := sweepScope{configSkipped: unreadConfigFiles(cfgResp.Skipped)}
+	cfgSkipped := sweepScope{configSkipped: appendUnreadConfigFiles(nil, cfgResp.Skipped)}
 	if cfgSkipped.partial() && !allowPartial && !confirm {
 		return fmt.Errorf("%s could not be read (%v), so this rename cannot claim to cover every "+
 			"reference and nothing was renamed. Re-run with --allow-partial to rename in what could be read",
@@ -998,7 +998,8 @@ func (s sweepScope) partial() bool {
 }
 
 // unreadConfigFiles keeps the skips that actually hide references. Every site
-// that records a companion walk's `skipped` array goes through it, so "a target
+// that records a companion walk's `skipped` array goes through it (by way of
+// appendUnreadConfigFiles; the policy relabel check directly), so "a target
 // that is not there is not a target that went unread" is one rule rather than
 // four — see companion.SkippedFile.HidesReferences for why the distinction is
 // load-bearing.
@@ -1010,6 +1011,38 @@ func unreadConfigFiles(skipped []companion.SkippedFile) []companion.SkippedFile 
 		}
 	}
 	return out
+}
+
+// appendUnreadConfigFiles adds a companion walk's `skipped` to the unread
+// files a sweep has recorded: the skips that hide references
+// (unreadConfigFiles), each location once, with the first reason it was given
+// (D-342). Every site that records a walk goes through it, so a search that
+// asks the companion once per chunk of ids — and hears the same unread file in
+// every answer — still counts files, not answers: one file on a real instance
+// read "could not read 6 config file(s)".
+func appendUnreadConfigFiles(recorded, skipped []companion.SkippedFile) []companion.SkippedFile {
+	for _, f := range unreadConfigFiles(skipped) {
+		if !slices.ContainsFunc(recorded, func(g companion.SkippedFile) bool { return g.Location == f.Location }) {
+			recorded = append(recorded, f)
+		}
+	}
+	return recorded
+}
+
+// configExceptWords is the config half's exception clause when the companion
+// answered without some files (D-342): " except esphome/bad.yaml
+// (unparseable)", several joined with " and "; "" when it skipped none. A
+// skipped file is an exception to a source that was searched — every other
+// file's hits count — never the whole source unread.
+func (s sweepScope) configExceptWords() string {
+	if len(s.configSkipped) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(s.configSkipped))
+	for _, f := range s.configSkipped {
+		parts = append(parts, fmt.Sprintf("%s (%s)", f.Location, f.Reason))
+	}
+	return " except " + strings.Join(parts, " and ")
 }
 
 // configReason is the config half's failure as one error, whether the companion
@@ -1471,7 +1504,7 @@ func collectCompanionEntityRefs(ctx context.Context, cc *companion.Client, scope
 		slog.Warn("companion config entity scan failed; config files were not validated", "error", err)
 		return nil
 	}
-	scope.configSkipped = unreadConfigFiles(resp.Skipped)
+	scope.configSkipped = appendUnreadConfigFiles(scope.configSkipped, resp.Skipped)
 	coverage.searched = resp.Searched
 	var refs []danglingRef
 	for i := range resp.Entities {

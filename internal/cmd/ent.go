@@ -1775,7 +1775,7 @@ func countRenameReferences(ctx context.Context, src *refSources, target, newID s
 	// never writes it, so every hit is unwritable (D-340).
 	energyRows, _, energyErr := scanEnergyReferences(ctx, src.ws, target)
 	unwritable = append(unwritable, energyUnwritable(energyRows, target, newID)...)
-	return writable, unwritable, sweepScope{configSkipped: unreadConfigFiles(cfgResp.Skipped), dash: dashScope,
+	return writable, unwritable, sweepScope{configSkipped: appendUnreadConfigFiles(nil, cfgResp.Skipped), dash: dashScope,
 		energyErr: energyErr}, nil
 }
 
