@@ -360,3 +360,48 @@ func TestManualResource(t *testing.T) {
 		t.Errorf("manual resource looks empty: %+v", res.Contents)
 	}
 }
+
+// TestManualOnFirstErrorLeadsWithTheError is D-345 (c): over MCP the manual is
+// prepended to the one text item of the first result, so a failing first call
+// read as the manual until the error at its very end (#253). The item now
+// begins with the error's first line; the full error still ends it, and a
+// successful first result still begins with the manual.
+func TestManualOnFirstErrorLeadsWithTheError(t *testing.T) {
+	call := newSession(t, Options{
+		Runner: func(_ context.Context, _ []string, _ io.Writer) error {
+			return errors.New("unknown flag: --preview — this command previews by default\nsecond line")
+		},
+		ResolvePath: fakeResolver,
+	})
+	res := call("ent ls --preview")
+	if !res.IsError {
+		t.Fatal("expected IsError result")
+	}
+	got := textOf(t, res)
+	lead := "error: unknown flag: --preview — this command previews by default (manual follows)\n\n" + injectMarker
+	if !strings.HasPrefix(got, lead) {
+		t.Errorf("first error result must lead with the error, got %.200q", got)
+	}
+	if !strings.HasSuffix(got, "error: unknown flag: --preview — this command previews by default\nsecond line") {
+		t.Errorf("the full error must still end the result, got ...%q", got[max(0, len(got)-200):])
+	}
+
+	// No manual on the second call, so nothing to lead: the error as before.
+	second := textOf(t, call("ent ls --preview"))
+	if strings.Contains(second, "(manual follows)") {
+		t.Errorf("a result without the manual has nothing to lead, got %.200q", second)
+	}
+}
+
+func TestManualOnFirstSuccessIsUnchanged(t *testing.T) {
+	call := newSession(t, Options{
+		Runner: func(_ context.Context, _ []string, w io.Writer) error {
+			_, _ = fmt.Fprint(w, "ok\n")
+			return nil
+		},
+		ResolvePath: fakeResolver,
+	})
+	if got := textOf(t, call("ent ls")); !strings.HasPrefix(got, injectMarker) {
+		t.Errorf("a successful first result begins with the manual, got %.200q", got)
+	}
+}

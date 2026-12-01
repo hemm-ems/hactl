@@ -238,3 +238,22 @@ func TestWitnessWithoutCacheDirIsNotAWitness(t *testing.T) {
 		t.Error("an unresolvable cache dir must not report a preview it cannot have read")
 	}
 }
+
+// TestConfirmGuardRefusalLeadsWithTheError: the guard's refusal is the other
+// site that delivers the how-to (D-345 (a)), and its refusal is an error like
+// any other — the head of stderr says so before the manual starts.
+func TestConfirmGuardRefusalLeadsWithTheError(t *testing.T) {
+	dir := setupGuardEnv(t, "guard-error-first")
+
+	_, errOut, execErr := executeCapture(t, "auto", "create", "-f", filepath.Join(dir, "cand.yaml"), "--confirm")
+	if execErr == nil || !strings.Contains(execErr.Error(), "--confirm refused") {
+		t.Fatalf("expected the guard's refusal, got %v", execErr)
+	}
+	want := "error: " + strings.SplitN(execErr.Error(), "\n", 2)[0] + " (manual follows)"
+	if got := strings.SplitN(errOut, "\n", 2)[0]; got != want {
+		t.Errorf("first stderr line = %q, want %q", got, want)
+	}
+	if strings.Count(errOut, "(manual follows)") != 1 {
+		t.Errorf("the manual is delivered once, so it is led once, got %.400q", errOut)
+	}
+}

@@ -284,3 +284,92 @@ func TestExecute_FullModeWholeManualOnce(t *testing.T) {
 		t.Errorf("full manual must deliver once, got %.120q", err2)
 	}
 }
+
+// TestExecute_FailingFirstOfFamilyLeadsWithTheError is #253 (D-345 (a)): the
+// first command of a family delivers its how-to, and when that command FAILS
+// the error used to be the last line, after hundreds of lines of manual. An
+// agent reading the head of the output took the manual for the answer.
+//
+// The head of stderr is now the error, one line, saying the manual follows;
+// the full error still follows the RESULT marker, where a caller that matches
+// on it already looks.
+func TestExecute_FailingFirstOfFamilyLeadsWithTheError(t *testing.T) {
+	setupInjectEnv(t, "e2e-error-first")
+
+	_, errOut, execErr := executeCapture(t, "auto", "ls")
+	if execErr == nil {
+		t.Fatal("auto ls against a closed port should error")
+	}
+	want := "error: " + firstLine(execErr.Error()) + " (manual follows)"
+	if got := firstLine(errOut); got != want {
+		t.Errorf("first stderr line = %q, want %q", got, want)
+	}
+	manualAt := strings.Index(errOut, "[hactl manual core")
+	markerAt := strings.Index(errOut, "=== RESULT of hactl auto ls ===")
+	if manualAt < 0 || markerAt < manualAt {
+		t.Fatalf("the manual and the marker must still follow the lead line, got %.300q", errOut)
+	}
+	if !strings.Contains(errOut[markerAt:], execErr.Error()) {
+		t.Errorf("the full error must still follow the marker, got %.300q", errOut[markerAt:])
+	}
+}
+
+// TestExecute_UnknownFlagOnFirstOfFamilyLeadsWithTheError is the live shape of
+// #253: a usage error. Cobra rejects the flag before any hook of the command
+// runs, so this proves the error-first line does not depend on the command
+// getting as far as its own code.
+func TestExecute_UnknownFlagOnFirstOfFamilyLeadsWithTheError(t *testing.T) {
+	setupInjectEnv(t, "e2e-error-first-flag")
+
+	stdout, errOut, execErr := executeCapture(t, "helper", "delete", "--bogus", "x")
+	if execErr == nil {
+		t.Fatal("an unknown flag must be refused")
+	}
+	if got, want := firstLine(errOut), "error: unknown flag: --bogus (manual follows)"; got != want {
+		t.Errorf("first stderr line = %q, want %q", got, want)
+	}
+	if !strings.Contains(errOut, "'"+manual.FamilyLabel("helper")+"' family how-to") {
+		t.Errorf("the helper how-to must still be delivered, got %.200q", errOut)
+	}
+	if stdout != "" {
+		t.Errorf("a refused flag writes nothing to stdout, got %.80q", stdout)
+	}
+
+	// The second command of the family delivers nothing, so it has nothing to
+	// lead: its stderr is the error alone, exactly as before.
+	_, errOut2, _ := executeCapture(t, "helper", "delete", "--bogus", "x")
+	if strings.Contains(errOut2, "(manual follows)") || strings.Contains(errOut2, "[hactl manual") {
+		t.Errorf("no manual is delivered the second time, so no lead line either, got %.200q", errOut2)
+	}
+}
+
+// TestExecute_SucceedingFirstOfFamilyIsUnchanged is the other half of D-345
+// (a): a command that succeeds delivers exactly what it delivered before — the
+// manual first, nothing in front of it.
+func TestExecute_SucceedingFirstOfFamilyIsUnchanged(t *testing.T) {
+	setupInjectEnv(t, "e2e-success-unchanged")
+
+	_, errOut, execErr := executeCapture(t, "cache", "status")
+	if execErr != nil {
+		t.Fatalf("cache status: %v", execErr)
+	}
+	if !strings.HasPrefix(errOut, "[hactl manual core") {
+		t.Errorf("a successful first command starts with the manual, got %.120q", errOut)
+	}
+	if strings.Contains(errOut, "(manual follows)") {
+		t.Errorf("a successful command has no error to lead with, got %.200q", errOut)
+	}
+}
+
+// TestErrorLeadIsOneLine: a refusal that adds lines (a suggestion, an address)
+// leads with its first line only — the lead is a summary, and the rest stays
+// after the marker.
+func TestErrorLeadIsOneLine(t *testing.T) {
+	if got := errorLead(nil); got != "" {
+		t.Errorf("errorLead(nil) = %q, want empty", got)
+	}
+	err := &flagContractError{"unknown flag: --tpo\ndid you mean --top?"}
+	if got, want := errorLead(err), "error: unknown flag: --tpo (manual follows)\n\n"; got != want {
+		t.Errorf("errorLead = %q, want %q", got, want)
+	}
+}
