@@ -54,13 +54,25 @@ type statsRig struct {
 	clears      [][]string
 	statesReads int
 	onStates    func(n int, r *statsRig) // runs under mu before the answer
+	// months are the month rows statistics_during_period answers per id
+	// (D-346); monthAsks records the ids of every such request, monthErr
+	// answers each with an error, onMonths runs under mu before the answer.
+	months    map[string][]map[string]any
+	monthAsks [][]string
+	monthErr  bool
+	onMonths  func(n int, r *statsRig)
 }
 
 func newStatsRig(t *testing.T, withCompanion bool) *statsRig {
 	t.Helper()
 	r := &statsRig{t: t, meta: map[string]map[string]any{}, issues: map[string][]map[string]any{},
-		energy: wsErrorResponse{Code: "not_found", Message: "No prefs"}, grep: map[string]string{}}
+		energy: wsErrorResponse{Code: "not_found", Message: "No prefs"}, grep: map[string]string{},
+		months: map[string][]map[string]any{}}
 	ws := map[string]any{
+		// The month rows of D-346's summary, in the shape the oracle pins
+		// (TestOracleMonthChangeCountsTheFirstSumFromZero): an object keyed by
+		// id, an id without rows absent.
+		"recorder/statistics_during_period": wsAnswer(r.answerMonths),
 		"recorder/list_statistic_ids": wsAnswer(func(map[string]any) any {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -206,11 +218,26 @@ func (r *statsRig) dropLocked(ids []string) {
 	}
 }
 
-// stat adds a statistic; issues are HA's validation issue types for it.
+// stat adds a °C mean statistic — one D-346 does not protect; issues are HA's
+// validation issue types for it.
 func (r *statsRig) stat(id, source string, issues ...string) *statsRig {
-	unit := "kWh"
+	return r.statAs(id, source, "°C", false, "temperature", issues...)
+}
+
+// statAs adds a statistic with the metadata D-346's criterion reads, in the
+// shape TestOracleStatisticIDsCarryUnitClassAndSum pins; unitClass "" is null.
+func (r *statsRig) statAs(id, source, unit string, sum bool, unitClass string, issues ...string) *statsRig {
+	var class any
+	if unitClass != "" {
+		class = unitClass
+	}
+	meanType := 1
+	if sum {
+		meanType = 0
+	}
 	r.meta[id] = map[string]any{"statistic_id": id, "source": source, "name": nil,
-		"display_unit_of_measurement": unit, "has_mean": false, "has_sum": true}
+		"display_unit_of_measurement": unit, "statistics_unit_of_measurement": unit, "unit_class": class,
+		"has_mean": !sum, "mean_type": meanType, "has_sum": sum}
 	for _, typ := range issues {
 		r.issues[id] = append(r.issues[id], map[string]any{"type": typ, "data": map[string]any{"statistic_id": id}})
 	}
@@ -219,6 +246,60 @@ func (r *statsRig) stat(id, source string, issues ...string) *statsRig {
 
 // gone adds a statistic of a deleted sensor: no_state, nothing owns it.
 func (r *statsRig) gone(id string) *statsRig { return r.stat(id, "recorder", statsNoState) }
+
+// goneEnergy adds an orphaned kWh meter whose month changes are changes (one
+// month row each); no changes means no rows at all.
+func (r *statsRig) goneEnergy(id string, changes ...any) *statsRig {
+	r.statAs(id, "recorder", "kWh", true, "energy", statsNoState)
+	r.monthRows(id, changes...)
+	return r
+}
+
+// monthRows sets id's month rows, one per change, from 2026-09 on (UTC month
+// starts, as HA's rig answers them).
+func (r *statsRig) monthRows(id string, changes ...any) {
+	rows := make([]map[string]any, 0, len(changes))
+	for i, c := range changes {
+		start := time.Date(2026, time.Month(9+i), 1, 0, 0, 0, 0, time.UTC)
+		end := start.AddDate(0, 1, 0)
+		rows = append(rows, map[string]any{"start": start.UnixMilli(), "end": end.UnixMilli(), "change": c})
+	}
+	r.months[id] = rows
+}
+
+// answerMonths is the rig's recorder/statistics_during_period.
+func (r *statsRig) answerMonths(cmd map[string]any) any {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	raw, _ := cmd["statistic_ids"].([]any)
+	ids := make([]string, 0, len(raw))
+	for _, v := range raw {
+		ids = append(ids, fmt.Sprint(v))
+	}
+	r.monthAsks = append(r.monthAsks, ids)
+	if r.onMonths != nil {
+		r.onMonths(len(r.monthAsks), r)
+	}
+	if r.monthErr {
+		return wsErrorResponse{Code: "home_assistant_error", Message: "recorder busy"}
+	}
+	if cmd["period"] != "month" || fmt.Sprint(cmd["types"]) != "[change]" {
+		return wsErrorResponse{Code: "invalid_format", Message: fmt.Sprintf("unexpected period %v types %v", cmd["period"], cmd["types"])}
+	}
+	out := map[string]any{}
+	for _, id := range ids {
+		if rows, ok := r.months[id]; ok && len(rows) > 0 {
+			out[id] = rows
+		}
+	}
+	return out
+}
+
+func (r *statsRig) asks() [][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.monthAsks)
+}
 
 func (r *statsRig) registered(id string, disabledBy any) *statsRig {
 	r.registry = append(r.registry, map[string]any{"entity_id": id, "platform": "template",

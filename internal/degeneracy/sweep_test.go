@@ -40,6 +40,7 @@ var unidentifiedWireStructs = map[string]string{
 	// ---- hactl's own output shapes: rendered, never decoded from a wire ----
 	"autoShowResult":        "hactl's own --json output shape for `auto show`",
 	"agentRow":              "hactl's own --json output shape for `agent ls`",
+	"statsEnergyFacts":      "hactl's own --json output shape for `stats clear` (D-346's energy summary)",
 	"reviewDoc":             "hactl's own --json output shape for `policy review`",
 	"reviewGrant":           "hactl's own --json output shape for `policy review`",
 	"reviewCreate":          "hactl's own --json output shape for `policy review`",

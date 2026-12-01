@@ -439,18 +439,35 @@ func getStatsHA(t *testing.T) *hatest.Instance {
 	return statsHA
 }
 
-// importStats imports hourly sum rows for each id through HA's own recorder
-// and waits until the metadata names every one. A `domain:name` id is
-// imported as an external statistic of source `domain`.
+// importStats imports hourly kWh sum rows for each id through HA's own
+// recorder and waits until the metadata names every one. A `domain:name` id is
+// imported as an external statistic of source `domain`. A kWh sum is an energy
+// statistic, which `stats clear` keeps (D-346): a statistic a test means to
+// clear is imported with importMeanStats.
 func importStats(t *testing.T, ws *rawWS, ids ...string) {
+	t.Helper()
+	importStatsAs(t, ws, "kWh", true, ids...)
+}
+
+// importMeanStats imports hourly °C mean rows for each id — a statistic no
+// protection of D-346 applies to.
+func importMeanStats(t *testing.T, ws *rawWS, ids ...string) {
+	t.Helper()
+	importStatsAs(t, ws, "°C", false, ids...)
+}
+
+func importStatsAs(t *testing.T, ws *rawWS, unit string, sum bool, ids ...string) {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Hour)
 	var rows []map[string]any
 	for h := 6; h >= 1; h-- {
-		rows = append(rows, map[string]any{
-			"start": now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339),
-			"state": float64(100 - h), "sum": float64(6 - h),
-		})
+		start := now.Add(-time.Duration(h) * time.Hour).Format(time.RFC3339)
+		if sum {
+			rows = append(rows, map[string]any{"start": start, "state": float64(100 - h), "sum": float64(6 - h)})
+		} else {
+			v := float64(20 + h)
+			rows = append(rows, map[string]any{"start": start, "mean": v, "min": v - 1, "max": v + 1})
+		}
 	}
 	for _, id := range ids {
 		source := "recorder"
@@ -459,8 +476,8 @@ func importStats(t *testing.T, ws *rawWS, ids ...string) {
 			source, name = id[:i], id
 		}
 		ws.mustSucceed(t, map[string]any{"type": "recorder/import_statistics", "stats": rows, "metadata": map[string]any{
-			"statistic_id": id, "source": source, "name": name, "unit_of_measurement": "kWh",
-			"has_mean": false, "has_sum": true,
+			"statistic_id": id, "source": source, "name": name, "unit_of_measurement": unit,
+			"has_mean": !sum, "has_sum": sum,
 		}})
 	}
 	waitStatsMetadata(t, ws, ids, true)

@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -45,6 +48,8 @@ var (
 	flagStatsClearForceRefs bool
 	flagStatsClearPartial   bool
 	flagStatsClearWait      time.Duration
+
+	flagStatsClearIncludeEnergy bool
 )
 
 // statsClearChunk is how many statistic ids one recorder/clear_statistics
@@ -118,7 +123,7 @@ var statsLsCmd = &cobra.Command{
 		"units_changed, entity_no_longer_recorded, …); --orphaned to the statistics no entity owns — HA reports " +
 		"no_state, the entity registry has no entry for the id, and it is the recorder's own (never an " +
 		"external `domain:name` statistic) — each with whether the energy configuration, a config file or a " +
-		"dashboard still names it.",
+		"dashboard still names it, and `kept: energy` for an energy or cost statistic, which stats clear keeps.",
 	Args: takesNone(),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runStatsLs(cmd, cmd.OutOrStdout(), cmd.ErrOrStderr())
@@ -136,7 +141,9 @@ var statsClearCmd = &cobra.Command{
 		"could not read everything refuses unless --allow-partial. Named ids are all-or-nothing; --orphaned " +
 		"clears what it can and lists the rest as kept, with the reason. A confirmed run clears 50 at a time and " +
 		"waits, up to --wait per chunk, until HA's statistics no longer hold them before it sends the next; it " +
-		"ends with a summary line and, when something is left, the command that resumes it. Dry-run by default.",
+		"ends with a summary line and, when something is left, the command that resumes it. An energy or cost " +
+		"statistic (has_sum, an energy or volume unit, a currency unit) is kept with its months, first and last " +
+		"month and sum change: deleting it is the owner's decision. Dry-run by default.",
 	Args: takesAtLeast(0),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runStatsClear(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), args)
@@ -164,6 +171,9 @@ func init() {
 		"clear even when the reference search could not read the energy configuration, every config file and every dashboard")
 	cf.DurationVar(&flagStatsClearWait, "wait", statsClearWaitDefault,
 		"how long to wait, per chunk of 50, until the cleared statistics are gone before the run stops (e.g. 30m)")
+	cf.BoolVar(&flagStatsClearIncludeEnergy, "include-energy", false,
+		"only when the owner asked for it: also clear energy and cost statistics that are empty or trivial "+
+			"(a change of 0 in every month); one with data is kept even then")
 
 	statsCmd.AddCommand(statsLsCmd, statsClearCmd)
 	rootCmd.AddCommand(statsCmd)
@@ -431,6 +441,7 @@ type statsLsRow struct {
 	Unit       string
 	Issues     []string
 	Status     string // --orphaned: orphaned | referenced | unproven
+	Kept       string // --orphaned: "energy" when stats clear keeps it (D-346)
 	References []string
 }
 
@@ -491,7 +502,7 @@ func runStatsLs(cmd *cobra.Command, w, errw io.Writer) error {
 			}
 		}
 		ids = candidates
-		notes = statsLsOrphanNotes(refs, len(candidates), owned, disabled)
+		notes = statsLsOrphanNotes(refs, len(candidates), owned, disabled, statsProtectedCount(world, candidates))
 		return renderStatsLs(cmd, w, errw, world, ids, total, &refs, notes)
 	}
 	return renderStatsLs(cmd, w, errw, world, ids, total, nil, notes)
@@ -504,23 +515,7 @@ func renderStatsLs(cmd *cobra.Command, w, errw io.Writer, world *statsWorld, ids
 		if !world.lsKeeps(id, flagStatsLsPattern, flagStatsLsIssue) {
 			continue
 		}
-		m := world.meta[id]
-		r := statsLsRow{ID: id, Source: m.Source, Issues: world.issueTypes(id)}
-		if m.DisplayUnit != nil {
-			r.Unit = *m.DisplayUnit
-		}
-		if refs != nil {
-			r.References = refs.hits[id]
-			switch {
-			case len(r.References) > 0:
-				r.Status = "referenced"
-			case refs.partial():
-				r.Status = "unproven"
-			default:
-				r.Status = "orphaned"
-			}
-		}
-		rows = append(rows, r)
+		rows = append(rows, statsLsRowOf(world, id, refs))
 	}
 
 	if len(rows) == 0 {
@@ -532,7 +527,7 @@ func renderStatsLs(cmd *cobra.Command, w, errw io.Writer, world *statsWorld, ids
 
 	headers := []string{"statistic_id", "source", "unit", "issues"}
 	if refs != nil {
-		headers = append(headers, "status", "references")
+		headers = append(headers, "status", "kept", "references")
 	}
 	tbl := &format.Table{Headers: headers, Rows: make([][]string, len(rows))}
 	for i, r := range rows {
@@ -542,12 +537,19 @@ func renderStatsLs(cmd *cobra.Command, w, errw io.Writer, world *statsWorld, ids
 		}
 		cells := []string{r.ID, r.Source, r.Unit, issues}
 		if refs != nil {
-			cells = append(cells, r.Status, statsFirstRefs(r.References))
+			kept := "-"
+			if r.Kept != "" {
+				kept = r.Kept
+			}
+			cells = append(cells, r.Status, kept, statsFirstRefs(r.References))
 		}
 		tbl.Rows[i] = cells
 		tbl.SetMachine(i, "issues", nonNil(r.Issues))
 		if refs != nil {
 			tbl.SetMachine(i, "references", nonNil(r.References))
+			if r.Kept == "" {
+				tbl.SetMachine(i, "kept", nil)
+			}
 		}
 	}
 	tbl.SetWidth("references", 60)
@@ -556,6 +558,42 @@ func renderStatsLs(cmd *cobra.Command, w, errw io.Writer, world *statsWorld, ids
 		return err
 	}
 	return statsNotes(w, errw, notes)
+}
+
+// statsLsRowOf is one listed statistic; refs is nil unless --orphaned.
+func statsLsRowOf(world *statsWorld, id string, refs *statsRefs) statsLsRow {
+	m := world.meta[id]
+	r := statsLsRow{ID: id, Source: m.Source, Issues: world.issueTypes(id)}
+	if m.DisplayUnit != nil {
+		r.Unit = *m.DisplayUnit
+	}
+	if refs == nil {
+		return r
+	}
+	if len(statsProtection(m)) > 0 {
+		r.Kept = "energy"
+	}
+	r.References = refs.hits[id]
+	switch {
+	case len(r.References) > 0:
+		r.Status = "referenced"
+	case refs.partial():
+		r.Status = "unproven"
+	default:
+		r.Status = "orphaned"
+	}
+	return r
+}
+
+// statsProtectedCount is how many of ids D-346 keeps.
+func statsProtectedCount(world *statsWorld, ids []string) int {
+	n := 0
+	for _, id := range ids {
+		if len(statsProtection(world.meta[id])) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 func statsFirstRefs(where []string) string {
@@ -580,8 +618,12 @@ func statsNotes(w, errw io.Writer, notes []string) error {
 	return nil
 }
 
-func statsLsOrphanNotes(refs statsRefs, candidates, owned, disabled int) []string {
+func statsLsOrphanNotes(refs statsRefs, candidates, owned, disabled, energy int) []string {
 	var notes []string
+	if energy > 0 {
+		notes = append(notes, fmt.Sprintf("%d orphaned statistic(s) are energy or cost statistics (kept: energy): "+
+			"stats clear keeps them; deleting one is the owner's decision", energy))
+	}
 	if owned > 0 {
 		notes = append(notes, fmt.Sprintf("%d no_state statistic(s) belong to registered entities (%d disabled) — "+
 			"not orphaned: the entity owns them (ent delete removes a ghost entity first)", owned, disabled))
@@ -604,6 +646,7 @@ func statsLsOrphanNotes(refs statsRefs, candidates, owned, disabled int) []strin
 type statsClearRow struct {
 	ID     string
 	Reason string // why it is kept; "" when it is cleared
+	Note   string // a protected statistic cleared as trivial (D-346): what the preview says of it
 }
 
 func (r statsClearRow) clears() bool { return r.Reason == "" }
@@ -670,17 +713,22 @@ func statsClearVerdict(id string, world *statsWorld, bulk bool) string {
 	return world.ownerVerdict(id)
 }
 
-func statsClearDecide(selected []string, world *statsWorld, bulk bool) ([]statsClearRow, error) {
+// statsClearDecide decides every selected statistic without its references:
+// the owner verdict first, then D-346's energy verdict for what would clear.
+func statsClearDecide(ctx context.Context, ws statsMonthsWS, selected []string, world *statsWorld,
+	bulk bool) ([]statsClearRow, map[string]*statsEnergyFacts, error) {
 	rows := make([]statsClearRow, 0, len(selected))
 	for _, id := range selected {
 		rows = append(rows, statsClearRow{ID: id, Reason: statsClearVerdict(id, world, bulk)})
 	}
+	facts := map[string]*statsEnergyFacts{}
+	statsClearApplyEnergy(ctx, ws, world, rows, facts, "")
 	if !bulk {
 		if err := statsClearRefuseNamed(rows, ""); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return rows, nil
+	return rows, facts, nil
 }
 
 // statsClearRefuseNamed is the all-or-nothing rule for named statistics (D-259,
@@ -775,7 +823,7 @@ func runStatsClear(ctx context.Context, w, progress io.Writer, args []string) er
 			return err
 		}
 	}
-	rows, err := statsClearDecide(selected, world, bulk)
+	rows, facts, err := statsClearDecide(ctx, s.ws, selected, world, bulk)
 	if err != nil {
 		return err
 	}
@@ -794,24 +842,32 @@ func runStatsClear(ctx context.Context, w, progress io.Writer, args []string) er
 		}
 	}
 	if !flagStatsConfirm {
-		return statsClearPreview(w, rows, refs, note)
+		return statsClearPreview(w, rows, refs, note, facts)
 	}
-	return statsClearConfirm(ctx, w, progress, s, rows, bulk)
+	return statsClearConfirm(ctx, w, progress, s, rows, bulk, facts)
 }
 
-func statsClearPreview(w io.Writer, rows []statsClearRow, refs statsRefs, note *planPolicyNote) error {
+func statsClearPreview(w io.Writer, rows []statsClearRow, refs statsRefs, note *planPolicyNote,
+	facts map[string]*statsEnergyFacts) error {
 	p := dryRun("clear statistics")
 	clearing := 0
 	for _, r := range rows {
 		if r.clears() {
 			clearing++
-			p.with(r.ID, "clear")
+			if r.Note != "" {
+				p.with(r.ID, "clear: "+r.Note)
+			} else {
+				p.with(r.ID, "clear")
+			}
 		} else {
 			p.with(r.ID, "keep: "+r.Reason)
 		}
 	}
 	if !flagJSON {
 		keepPastCap(fmt.Sprintf("clearing %d · keeping %d · chunks: %s", clearing, len(rows)-clearing, statsClearChunkPlan(clearing)))
+	}
+	if len(facts) > 0 {
+		p = p.withJSONOnly("energy", facts)
 	}
 	return p.with("clearing", clearing).
 		with("chunks", statsClearChunkPlan(clearing)).
@@ -905,7 +961,8 @@ func statsClearResume(out statsClearOutcome, bulk bool) string {
 
 // statsClearConfirm reads the instance a second time right before the clears
 // (D-249's rule), then clears chunk by chunk (D-261).
-func statsClearConfirm(ctx context.Context, w, progress io.Writer, s *statsSession, rows []statsClearRow, bulk bool) error {
+func statsClearConfirm(ctx context.Context, w, progress io.Writer, s *statsSession, rows []statsClearRow, bulk bool,
+	facts map[string]*statsEnergyFacts) error {
 	again, err := s.read(ctx)
 	if err != nil {
 		return fmt.Errorf("reading the instance again before the clear (nothing was cleared): %w", err)
@@ -920,6 +977,9 @@ func statsClearConfirm(ctx context.Context, w, progress io.Writer, s *statsSessi
 			rows[i].Reason = "changed since the check: HA no longer reports " + statsNoState + " for it"
 		}
 	}
+	// What would clear and is protected is summarized again (D-346): one
+	// that holds data by now is kept.
+	statsClearApplyEnergy(ctx, s.ws, again, rows, facts, "changed since the check: ")
 	if !bulk {
 		if refuseErr := statsClearRefuseNamed(rows, "read again right before the clear"); refuseErr != nil {
 			return refuseErr
@@ -976,6 +1036,7 @@ func statsClearConfirm(ctx context.Context, w, progress io.Writer, s *statsSessi
 		}).
 		withIf(out.stopped != "", "stopped", out.stopped).
 		withIf(resume != "", "resume", resume).
+		withIf(len(facts) > 0, "energy", facts).
 		with("undo", statsClearUndo)
 	if err := res.render(w); err != nil {
 		return err
@@ -1128,4 +1189,244 @@ func statsReappeared(ctx context.Context, ws statsClearWS, cleared []string) str
 	}
 	sort.Strings(back)
 	return "back in the metadata by the end of the run (something writes them again): " + strings.Join(back, ", ")
+}
+
+// --- energy and cost statistics (D-346) -----------------------------------------
+
+// statsSummaryChunk is how many statistic ids one summary request carries
+// (D-346's cost guard).
+const statsSummaryChunk = 50
+
+// statsOwnersDecision closes every energy verdict. It never names the flag
+// that would get past the rule: hactl is used mostly by agents, and an agent
+// told the flag passes it (D-346, as a policy refusal never suggests --confirm).
+const statsOwnersDecision = "deleting it is the owner's decision"
+
+// statsEnergyUnits stands in for HA's unit_class when the metadata has none
+// (an older HA): the units of HA's energy and volume converters.
+var statsEnergyUnits = map[string]string{
+	"J": "energy", "kJ": "energy", "MJ": "energy", "GJ": "energy",
+	"mWh": "energy", "Wh": "energy", "kWh": "energy", "MWh": "energy", "GWh": "energy", "TWh": "energy",
+	"cal": "energy", "kcal": "energy", "Mcal": "energy", "Gcal": "energy",
+	"L": "volume", "mL": "volume", "gal": "volume", "fl. oz.": "volume", "m³": "volume", "ft³": "volume",
+	"CCF": "volume", "MCF": "volume",
+}
+
+// statsCurrencyWords are currency units written as letters, compared ignoring
+// case. A three-capital code is a currency by shape (statsIsCurrency).
+var statsCurrencyWords = []string{"ct", "cent", "cents", "kr", "zł", "kč"}
+
+// statsIsCurrency reports a currency unit — three ASCII capitals (every
+// ISO-4217 code, and some non-currencies: the safety direction), a unit with
+// a currency symbol (Unicode Sc: € $ £ ¥ ₹ ¢ …), or a currency word.
+func statsIsCurrency(unit string) bool {
+	unit = strings.TrimSpace(unit)
+	if len(unit) == 3 && strings.IndexFunc(unit, func(r rune) bool { return r < 'A' || r > 'Z' }) < 0 {
+		return true
+	}
+	if strings.ContainsFunc(unit, func(r rune) bool { return unicode.Is(unicode.Sc, r) }) {
+		return true
+	}
+	return slices.ContainsFunc(statsCurrencyWords, func(w string) bool { return strings.EqualFold(unit, w) })
+}
+
+// statsUnit is the unit a statistic's metadata names: the statistics unit,
+// else the display unit; "" when it has none.
+func statsUnit(m haapi.StatisticMetadata) string {
+	switch {
+	case m.StatisticsUnit != nil && *m.StatisticsUnit != "":
+		return *m.StatisticsUnit
+	case m.DisplayUnit != nil:
+		return *m.DisplayUnit
+	}
+	return ""
+}
+
+// statsProtection is why D-346 keeps a statistic, from its metadata alone —
+// nil when it does not: has_sum; an energy or volume unit class (or, without
+// one, an energy or volume unit); a currency unit, also as a price's
+// numerator (EUR/kWh).
+func statsProtection(m haapi.StatisticMetadata) []string {
+	var why []string
+	if m.HasSum {
+		why = append(why, "has_sum")
+	}
+	unit := statsUnit(m)
+	if unit == "" {
+		return why
+	}
+	numerator, _, _ := strings.Cut(unit, "/")
+	switch {
+	case m.UnitClass != nil && (*m.UnitClass == "energy" || *m.UnitClass == "volume"):
+		why = append(why, fmt.Sprintf("unit %s (%s)", unit, *m.UnitClass))
+	case statsIsCurrency(numerator):
+		why = append(why, fmt.Sprintf("unit %s (currency)", unit))
+	case m.UnitClass == nil && statsEnergyUnits[unit] != "":
+		why = append(why, fmt.Sprintf("unit %s (%s)", unit, statsEnergyUnits[unit]))
+	}
+	return why
+}
+
+// statsEnergyFacts is the summary of one protected statistic (D-346): the
+// months with rows (HA has no row count; this is the proxy, named so), the
+// first and last of them, the sum of the month changes, and whether it is
+// trivial — no rows, or a change of exactly 0 in every month.
+type statsEnergyFacts struct {
+	FirstMonth *string  `json:"first_month"`
+	LastMonth  *string  `json:"last_month"`
+	Change     *float64 `json:"change"`
+	Unit       *string  `json:"unit"`
+	Error      string   `json:"error,omitempty"`
+	Criterion  []string `json:"criterion"`
+	Months     int      `json:"months"`
+	Trivial    bool     `json:"trivial"`
+	nullMonths int
+}
+
+// statsMonthsWS is the part of the WebSocket client the summary reads.
+type statsMonthsWS interface {
+	StatisticsMonthChanges(ctx context.Context, ids []string) (map[string][]haapi.StatisticRow, error)
+}
+
+// statsEnergySummary reads the summary of each protected id, 50 ids per
+// request (D-346). Rows that could not be read — an error, or an answer the
+// policy hid rows from — leave the statistic with an error, never trivial.
+func statsEnergySummary(ctx context.Context, ws statsMonthsWS, world *statsWorld, ids []string) map[string]*statsEnergyFacts {
+	out := make(map[string]*statsEnergyFacts, len(ids))
+	for start := 0; start < len(ids); start += statsSummaryChunk {
+		chunk := ids[start:min(start+statsSummaryChunk, len(ids))]
+		var hiddenBefore int
+		if policySession != nil {
+			hiddenBefore, _, _ = policySession.ReadCounts()
+		}
+		byID, err := ws.StatisticsMonthChanges(ctx, chunk)
+		if err == nil && policySession != nil {
+			if after, _, _ := policySession.ReadCounts(); after > hiddenBefore {
+				err = fmt.Errorf("the policy hid %d row(s) of the answer", after-hiddenBefore)
+			}
+		}
+		for _, id := range chunk {
+			m := world.meta[id]
+			f := &statsEnergyFacts{Criterion: statsProtection(m)}
+			if u := statsDisplayUnit(m); u != "" {
+				f.Unit = &u
+			}
+			if err != nil {
+				f.Error = err.Error()
+			} else {
+				f.fill(byID[id])
+			}
+			out[id] = f
+		}
+	}
+	return out
+}
+
+func statsDisplayUnit(m haapi.StatisticMetadata) string {
+	if m.DisplayUnit != nil && *m.DisplayUnit != "" {
+		return *m.DisplayUnit
+	}
+	return statsUnit(m)
+}
+
+// fill summarizes one statistic's month rows. A month is named from its row's
+// midpoint in UTC: a row starts at the month's start in HA's zone, so its
+// start, read in another zone, can name the month before.
+func (f *statsEnergyFacts) fill(rows []haapi.StatisticRow) {
+	f.Trivial = true
+	var change float64
+	changes := 0
+	for _, r := range rows {
+		start, startErr := r.StartTime()
+		end, endErr := r.EndTime()
+		if startErr != nil || endErr != nil {
+			f.Error, f.Trivial = "a month row has no readable start or end", false
+			return
+		}
+		month := start.Add(end.Sub(start) / 2).UTC().Format("2006-01")
+		if f.FirstMonth == nil {
+			f.FirstMonth = &month
+		}
+		f.LastMonth = &month
+		f.Months++
+		if r.Change == nil {
+			f.nullMonths++
+			f.Trivial = false
+			continue
+		}
+		changes++
+		change += *r.Change
+		if *r.Change != 0 {
+			f.Trivial = false
+		}
+	}
+	if changes > 0 {
+		f.Change = &change
+	}
+}
+
+// text is the summary as the verdicts word it.
+func (f *statsEnergyFacts) text() string {
+	switch {
+	case f.Error != "":
+		return "its rows could not be read (" + f.Error + ")"
+	case f.Months == 0:
+		return "no rows"
+	}
+	s := fmt.Sprintf("%d month(s) with rows, %s … %s, ", f.Months, *f.FirstMonth, *f.LastMonth)
+	if f.Change == nil {
+		return s + "no sum"
+	}
+	s += "change " + strconv.FormatFloat(math.Round(*f.Change*1000)/1000, 'f', -1, 64)
+	if f.Unit != nil {
+		s += " " + *f.Unit
+	}
+	if f.nullMonths > 0 {
+		s += fmt.Sprintf(", %d month(s) without a change", f.nullMonths)
+	}
+	return s
+}
+
+// statsEnergyVerdict decides one protected statistic (D-346): the reason it
+// is kept, or — with --include-energy, and only when it is trivial — "" and
+// the note its clear carries. A non-trivial one is kept whatever was passed.
+func statsEnergyVerdict(f *statsEnergyFacts, include bool) (reason, note string) {
+	what := "energy — " + strings.Join(f.Criterion, ", ") + "; " + f.text()
+	switch {
+	case include && f.Trivial:
+		return "", "energy, trivial — " + what[len("energy — "):]
+	case include:
+		return what + "; not empty or trivial, so it is kept even with --include-energy; " + statsOwnersDecision, ""
+	}
+	return what + "; " + statsOwnersDecision, ""
+}
+
+// statsClearApplyEnergy keeps the protected statistics among the rows that
+// would clear, reading their summary first (D-346); the summaries are what
+// the preview and the result carry under `energy`. prefix marks a verdict the
+// confirmed run's second reading changed.
+func statsClearApplyEnergy(ctx context.Context, ws statsMonthsWS, world *statsWorld, rows []statsClearRow,
+	facts map[string]*statsEnergyFacts, prefix string) {
+	var ids []string
+	for _, r := range rows {
+		if r.clears() && len(statsProtection(world.meta[r.ID])) > 0 {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	read := statsEnergySummary(ctx, ws, world, ids)
+	for i := range rows {
+		f, protected := read[rows[i].ID]
+		if !protected || !rows[i].clears() {
+			continue
+		}
+		facts[rows[i].ID] = f
+		reason, note := statsEnergyVerdict(f, flagStatsClearIncludeEnergy)
+		rows[i].Note = note
+		if reason != "" {
+			rows[i].Reason = prefix + reason
+		}
+	}
 }

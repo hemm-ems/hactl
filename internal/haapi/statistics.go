@@ -33,8 +33,15 @@ type StatisticMetadata struct {
 	// DisplayUnit is the unit HA renders in (the entity's current unit);
 	// rows from statistics_during_period are converted to it by default.
 	DisplayUnit *string `json:"display_unit_of_measurement"`
-	HasMean     bool    `json:"has_mean"`
-	HasSum      bool    `json:"has_sum"`
+	// StatisticsUnit is the unit the rows are stored in, as it was given
+	// (EUR and € both occur); UnitClass is HA's converter class for it —
+	// energy, volume, power, temperature, unitless, … — and null for a unit
+	// HA has no converter for, a currency or a price among them (D-346,
+	// TestOracleStatisticIDsCarryUnitClassAndSum). Both are nullable.
+	StatisticsUnit *string `json:"statistics_unit_of_measurement"`
+	UnitClass      *string `json:"unit_class"`
+	HasMean        bool    `json:"has_mean"`
+	HasSum         bool    `json:"has_sum"`
 }
 
 // Identity reports the statistic id — a metadata row without one cannot be
@@ -124,6 +131,32 @@ func (ws *WSClient) StatisticsDuringPeriod(ctx context.Context, id string, start
 		return nil, err
 	}
 	return byID[id], nil
+}
+
+// StatisticsMonthChanges returns the month rows of the given statistics from
+// the epoch on, with `change` alone — one request for all of them (D-346's
+// summary). A row carries start, end and change; change counts the first
+// sum from 0 and is null for a mean statistic; an id without rows is absent
+// (TestOracleMonthChangeCountsTheFirstSumFromZero). Rows are in the display
+// unit.
+func (ws *WSClient) StatisticsMonthChanges(ctx context.Context, ids []string) (map[string][]StatisticRow, error) {
+	result, err := ws.sendCommand(ctx, "recorder/statistics_during_period", map[string]any{
+		"statistic_ids": ids,
+		"start_time":    time.Unix(0, 0).UTC().Format(time.RFC3339),
+		"period":        "month",
+		"types":         []string{"change"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var byID map[string][]StatisticRow
+	if err := json.Unmarshal(result, &byID); err != nil {
+		return nil, fmt.Errorf("parsing statistics: %w", err)
+	}
+	if err := degeneracy.Check("recorder/statistics_during_period", &byID); err != nil {
+		return nil, err
+	}
+	return byID, nil
 }
 
 // ListStatisticIDs returns the metadata of every statistic HA keeps — the

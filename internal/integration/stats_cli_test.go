@@ -15,7 +15,7 @@ import (
 // ---------------------------------------------------------------------------
 // `stats ls` / `stats clear` against a real HA (#200, D-256..D-262).
 //
-// One rig on statsHA: two statistics of sensors that never existed (the
+// One rig on statsHA: two mean statistics of sensors that never existed (the
 // orphans), one the energy configuration names, one external statistic, and
 // one of a sensor the entity registry holds disabled — HA reports that one
 // no_state exactly like a gone one (TestOracleValidateStatisticsDisabledSensorIsNoState).
@@ -43,7 +43,10 @@ func statsCLIRig(t *testing.T) *rawWS {
 	ws := dialRawWS(t, inst.URL(), inst.Token())
 	statsCLIOnce.Do(func() {
 		statsCLIDisabled = disabledSunSensor(t, ws)
-		importStats(t, ws, statsCLIGoneA, statsCLIGoneB, statsCLIEnergy, statsCLIExt, statsCLIDisabled)
+		// The orphans meant to be cleared are mean statistics: a kWh sum is an
+		// energy statistic, which stats clear keeps (D-346).
+		importMeanStats(t, ws, statsCLIGoneA, statsCLIGoneB)
+		importStats(t, ws, statsCLIEnergy, statsCLIExt, statsCLIDisabled)
 		ws.mustSucceed(t, map[string]any{"type": "energy/save_prefs",
 			"device_consumption": []any{map[string]any{"stat_consumption": statsCLIEnergy}}})
 	})
@@ -213,7 +216,7 @@ func TestStatsClearMultiChunkCompletesWithSummary(t *testing.T) {
 	for i := range 110 {
 		ids = append(ids, fmt.Sprintf("sensor.statscli_chunk_%03d", i))
 	}
-	importStats(t, ws, ids...)
+	importMeanStats(t, ws, ids...)
 	dir := inst.Dir()
 	sel := []string{"stats", "clear", "--orphaned", "--pattern", "sensor.statscli_chunk_*", "--allow-partial"}
 
@@ -241,5 +244,125 @@ func TestStatsClearMultiChunkCompletesWithSummary(t *testing.T) {
 	}
 	if got := statsMetadataIDs(t, ws, ids); len(got) != 0 {
 		t.Errorf("%d statistics are still in HA's metadata after the confirmed clear", len(got))
+	}
+}
+
+// TestStatsClearKeepsEnergyOnARealInstance — D-346 against HA's own recorder:
+// an orphaned kWh meter with data and one whose sum never moved are listed
+// `kept: energy`, a °C one is not; a named clear of the meter refuses the
+// whole run, and neither that refusal nor the bulk preview names the flag
+// that would get past it; the preview's summary is HA's own month rows; with
+// --include-energy the flat one is cleared and the meter is kept. HA's
+// metadata, read over raw WebSocket, is the proof.
+func TestStatsClearKeepsEnergyOnARealInstance(t *testing.T) {
+	inst := getStatsHA(t)
+	ws := dialRawWS(t, inst.URL(), inst.Token())
+	dir := inst.Dir()
+	const meter, flat, temp = "sensor.statscli_e_meter", "sensor.statscli_e_flat", "sensor.statscli_e_temp"
+	importEnergyOracle(t, ws, []energyOracleSeries{
+		{id: meter, unit: "kWh", sum: true, first: 10},
+		{id: flat, unit: "kWh", sum: true, flat: true},
+		{id: temp, unit: "°C"},
+	})
+	all := []string{meter, flat, temp}
+	assertThere := func(when string, ids ...string) {
+		t.Helper()
+		got := statsMetadataIDs(t, ws, all)
+		for _, id := range ids {
+			if _, ok := got[id]; !ok {
+				t.Fatalf("%s: %s left HA's statistics metadata", when, id)
+			}
+		}
+	}
+
+	rows := statsLsRows(t, "--orphaned", "--pattern", "sensor.statscli_e_*")
+	for id, want := range map[string]any{meter: "energy", flat: "energy", temp: nil} {
+		if r, listed := rows[id]; !listed || r["kept"] != want {
+			t.Errorf("stats ls --orphaned: %s row %v, want kept %v", id, r, want)
+		}
+	}
+
+	out, err := runHactlDirErr(t, dir, "stats", "clear", meter, temp, "--allow-partial", "--confirm")
+	if err == nil || !strings.Contains(err.Error(), "nothing was cleared") ||
+		!strings.Contains(err.Error(), meter+": energy — ") || !strings.Contains(err.Error(), "deleting it is the owner's decision") {
+		t.Errorf("named meter: err = %v, want the energy refusal naming it\n%s", err, out)
+	}
+	if err != nil && strings.Contains(out+err.Error(), "--include-energy") {
+		t.Errorf("the refusal names the flag that gets past it: %v\n%s", err, out)
+	}
+	assertThere("refused (named energy statistic)", all...)
+
+	sel := []string{"stats", "clear", "--orphaned", "--pattern", "sensor.statscli_e_*", "--allow-partial"}
+	assertEnergyPreviewIsHAs(t, ws, dir, sel, meter, temp)
+	assertThere("dry run", all...)
+
+	out, err = runHactlDirErr(t, dir, append(sel, "--include-energy", "--confirm", "--json")...)
+	if err != nil {
+		t.Fatalf("--include-energy --confirm: %v\n%s", err, out)
+	}
+	var res map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &res); jsonErr != nil {
+		t.Fatalf("--confirm --json is not one object: %v\n%s", jsonErr, out)
+	}
+	rd, _ := res["details"].(map[string]any)
+	if rd == nil {
+		rd = res
+	}
+	cleared := anyStrings(rd["cleared"])
+	for _, id := range []string{flat, temp} {
+		if !slices.Contains(cleared, id) {
+			t.Errorf("result: cleared %v lacks %s", cleared, id)
+		}
+	}
+	if kept, _ := rd["kept"].(map[string]any); kept[meter] == nil {
+		t.Errorf("result: kept %v lacks %s", rd["kept"], meter)
+	}
+
+	// HA's own recorder, read back over raw WebSocket — never through hactl.
+	got := statsMetadataIDs(t, ws, all)
+	for _, id := range []string{flat, temp} {
+		if _, there := got[id]; there {
+			t.Errorf("%s is still in HA's statistics metadata after the confirmed clear", id)
+		}
+	}
+	if _, there := got[meter]; !there {
+		t.Errorf("%s left HA's statistics metadata although it holds data: the energy rule did not hold", meter)
+	}
+}
+
+// assertEnergyPreviewIsHAs runs the bulk preview: it keeps the meter, clears
+// the °C statistic, never names --include-energy, and its summary of the
+// meter restates HA's own month rows (leg 1).
+func assertEnergyPreviewIsHAs(t *testing.T, ws *rawWS, dir string, sel []string, meter, temp string) {
+	t.Helper()
+	out, err := runHactlDirErr(t, dir, append(sel, "--json")...)
+	if err != nil {
+		t.Fatalf("preview: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "--include-energy") {
+		t.Errorf("the preview names the flag that gets past the energy rule:\n%s", out)
+	}
+	var plan map[string]any
+	if jsonErr := json.Unmarshal([]byte(out), &plan); jsonErr != nil {
+		t.Fatalf("preview --json is not one object: %v\n%s", jsonErr, out)
+	}
+	details, _ := plan["details"].(map[string]any)
+	if v, _ := details[meter].(string); !strings.HasPrefix(v, "keep: energy — ") {
+		t.Errorf("preview: %s = %q, want keep: energy — …", meter, v)
+	}
+	if details[temp] != "clear" {
+		t.Errorf("preview: %s = %v, want clear", temp, details[temp])
+	}
+	energy, _ := details["energy"].(map[string]any)
+	sum, _ := energy[meter].(map[string]any)
+	raw := statsRaw(t, ws, []string{meter}, time.Unix(0, 0), time.Now().Add(time.Hour), "month")[meter]
+	haChange := 0.0
+	for _, r := range raw {
+		c, _ := r["change"].(float64)
+		haChange += c
+	}
+	if sum == nil || sum["months"] != float64(len(raw)) || sum["change"] != haChange || sum["trivial"] != false {
+		t.Errorf("preview energy summary of %s = %v, want months %d, change %v, trivial false (HA's month rows)",
+			meter, sum, len(raw), haChange)
 	}
 }

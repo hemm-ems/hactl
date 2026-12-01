@@ -546,7 +546,7 @@ func seedSweep(t *testing.T, inst *hatest.Instance, dir string) sweepSeed {
 	t.Helper()
 	ws := dialRawWS(t, inst.URL(), inst.Token())
 	rig := buildPGRig(t, inst)
-	importStats(t, ws, sweepStatistic)
+	importMeanStats(t, ws, sweepStatistic) // not an energy statistic: stats clear would clear it (D-346)
 	t.Cleanup(func() {
 		c := dialRawWS(t, inst.URL(), inst.Token())
 		c.send(t, map[string]any{"type": "recorder/clear_statistics", "statistic_ids": []string{sweepStatistic}})
