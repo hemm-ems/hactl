@@ -444,8 +444,12 @@ func Execute() error {
 	}
 	// Manual delivery goes to stderr first, so a merged capture reads
 	// manual → marker → result/error (the layout the tuning evals measured);
-	// injection happens on errors too — that's when the agent needs it most.
-	maybeInjectManual(executed, os.Args[1:])
+	// injection happens on errors too — that's when the agent needs it most,
+	// and then one line naming the error comes before the manual (D-345).
+	// This runs after the command, so nothing needs buffering for that: the
+	// error is known, stdout is still in capBuf, and whatever the command
+	// streamed to stderr while it ran was written live, before this.
+	maybeInjectManual(executed, os.Args[1:], err)
 
 	// --stats is documented as printing "after any command", and used to be
 	// skipped on the error path — the run whose cost a caller most wants to

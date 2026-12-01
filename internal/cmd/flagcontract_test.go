@@ -599,3 +599,57 @@ func TestSinceIsReadThroughOneAccessor(t *testing.T) {
 		t.Fatalf("only %d files were scanned — the walk has stopped matching", scanned)
 	}
 }
+
+// TestGuessedPreviewFlagSaysThePreviewIsTheDefault is D-345 (d). Agents guess
+// `--dry-run`, `--preview`, `--plan` on a write, and hactl's preview IS the
+// write without `--confirm` — so four words of pflag left the caller to guess
+// again. The refusal now says what the caller was reaching for, on one line
+// that keeps pflag's own words first, and stays the flag contract's (exit 1).
+func TestGuessedPreviewFlagSaysThePreviewIsTheDefault(t *testing.T) {
+	for _, name := range guessedPreviewFlags {
+		flag := "--" + name
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"helper", "delete", flag, "x"},
+				"unknown flag: " + flag + " — this command previews by default (run it without " + flag + "); add --confirm to apply"},
+			{[]string{"ent", "ls", flag},
+				"unknown flag: " + flag + " — this command does not write, so there is nothing to preview (run it without " + flag + ")"},
+		} {
+			out, err := runCLI(t, tc.args...)
+			if !errors.Is(err, errFlagContract) {
+				t.Errorf("hactl %s: err = %v, want the flag contract to refuse it", strings.Join(tc.args, " "), err)
+				continue
+			}
+			if err.Error() != tc.want {
+				t.Errorf("hactl %s:\n got %q\nwant %q", strings.Join(tc.args, " "), err, tc.want)
+			}
+			if out != "" {
+				t.Errorf("hactl %s wrote %.60q to stdout while refusing", strings.Join(tc.args, " "), out)
+			}
+		}
+	}
+
+	// A group prints its help and writes nothing either way; it is answered as
+	// before, and so is any other unknown flag on a write.
+	if _, err := runCLI(t, "helper", "delete", "--bogus", "x"); err == nil || err.Error() != "unknown flag: --bogus" {
+		t.Errorf("an unknown flag that is no preview guess must be answered as before, got %v", err)
+	}
+}
+
+// TestGuessedPreviewFlagsAreNotDeclared holds D-345 (d)'s other half: these
+// names are answered, never accepted. A command that declared one would make
+// the hint above a lie for that command, and `--dry-run --confirm` a question.
+func TestGuessedPreviewFlagsAreNotDeclared(t *testing.T) {
+	for _, name := range guessedPreviewFlags {
+		if rootCmd.PersistentFlags().Lookup(name) != nil {
+			t.Errorf("--%s is a global flag; D-345 says the preview is the default, not a flag", name)
+		}
+		walkCommandTree(rootCmd, func(c *cobra.Command) {
+			if declaresFlag(c, name, "") {
+				t.Errorf("%s declares --%s; D-345 says the preview is the default, not a flag", c.CommandPath(), name)
+			}
+		})
+	}
+}

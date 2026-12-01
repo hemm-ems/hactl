@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,10 @@ var isTerminal = func(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 // captured), the progressive manual goes to stderr with the first command of
 // a session — stdout stays byte-identical for pipes, --json, and goldens.
 // Runs only from Execute(); RunWithOutputContext (MCP, tests) never injects.
-func maybeInjectManual(executed *cobra.Command, rawArgs []string) {
+//
+// It runs AFTER the command, so runErr — the error the command ended in, nil
+// on success — is known here and leads the delivered block (D-345, #253).
+func maybeInjectManual(executed *cobra.Command, rawArgs []string, runErr error) {
 	mode := manual.ModeFromEnv()
 	stdoutTTY, stderrTTY := isTerminal(os.Stdout), isTerminal(os.Stderr)
 	top := topCommandName(executed)
@@ -44,10 +48,36 @@ func maybeInjectManual(executed *cobra.Command, rawArgs []string) {
 	if text == "" {
 		return
 	}
-	// The trailing marker reproduces the tuned manual-before-result layout in
-	// any merged (2>&1 or stderr-then-stdout) capture; the note prefixes and
-	// this marker are parsed by dev/tuning/inject_tokens.py.
-	fmt.Fprintf(os.Stderr, "%s\n\n=== RESULT of hactl %s ===\n", text, strings.Join(rawArgs, " "))
+	writeDeliveredManual(os.Stderr, text, rawArgs, runErr)
+}
+
+// writeDeliveredManual writes a delivered manual block: the manual, then the
+// marker that separates it from the command's own output.
+//
+// The trailing marker reproduces the tuned manual-before-result layout in any
+// merged (2>&1 or stderr-then-stdout) capture; the note prefixes and this
+// marker are parsed by dev/tuning/inject_tokens.py.
+//
+// When the command failed, one line naming the error comes first (D-345). The
+// manual is 136 to 304 lines and the error used to be the line after it, so an
+// agent reading the head of the output took the manual for the answer — live,
+// on `helper delete --preview` and on a `ref scan` (#253). The full error still
+// follows the marker, where a caller matching on it already looks. Both CLI
+// delivery sites write through here, so they cannot lead differently.
+func writeDeliveredManual(w io.Writer, text string, rawArgs []string, runErr error) {
+	_, _ = fmt.Fprintf(w, "%s%s\n\n=== RESULT of hactl %s ===\n", errorLead(runErr), text, strings.Join(rawArgs, " "))
+}
+
+// errorLead is the line a delivered manual starts with when the command
+// failed — the error's first line, saying the manual follows — and "" when it
+// did not. Only the first line: the lines a refusal adds (a suggestion, an
+// address) belong with the full error after the marker.
+func errorLead(err error) string {
+	if err == nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+	return "error: " + line + " (manual follows)\n\n"
 }
 
 // shouldInject implements the gating table: delivery is on by default but
@@ -162,22 +192,26 @@ func confirmGuard(cmd *cobra.Command, args []string, rawArgs []string) error {
 		return nil
 	}
 
-	top := topCommandName(cmd)
-	if family, ok := manual.FamilyFor(top); ok && len(manual.FamilySections[family]) > 0 {
-		if text := manual.Claim(cacheDir, manual.SessionKey(), mode, family, time.Now()); text != "" {
-			fmt.Fprintf(os.Stderr, "%s\n\n=== RESULT of hactl %s ===\n", text, strings.Join(rawArgs, " "))
-		}
-	}
 	// Name the dry-run to run, verbatim. A refusal a caller cannot act on is a
 	// worse answer than the silence it replaced (H-25's third lesson), and the
 	// dry-run form of any write is the same command with --confirm removed —
 	// its flags included, since they are part of what the witness records.
 	form := dryRunForm(cmd, args)
-	return fmt.Errorf("--confirm refused: no dry-run of %q was recorded for this instance in the last %s, "+
+	refusal := fmt.Errorf("--confirm refused: no dry-run of %q was recorded for this instance in the last %s, "+
 		"so nothing has shown what this write would change — run `%s` without --confirm, present the plan "+
 		"to the user, and repeat with --confirm only after the user explicitly confirms "+
 		"(scripts: HACTL_MANUAL_MODE=off)",
 		form, witnessTTL, form)
+
+	top := topCommandName(cmd)
+	if family, ok := manual.FamilyFor(top); ok && len(manual.FamilySections[family]) > 0 {
+		if text := manual.Claim(cacheDir, manual.SessionKey(), mode, family, time.Now()); text != "" {
+			// The refusal is known before the manual is written, so it leads
+			// it like any other failure's error does (D-345).
+			writeDeliveredManual(os.Stderr, text, rawArgs, refusal)
+		}
+	}
+	return refusal
 }
 
 // dryRunForm renders the preview a caller has to run before this write: the

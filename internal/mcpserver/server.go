@@ -208,10 +208,12 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 		if !manualDelivered {
 			// First result of the session: prepend the manual (unless the
 			// call was rtfm — its output already is the manual). Injected
-			// even on errors: that's when the agent needs the manual most.
+			// even on errors: that's when the agent needs the manual most —
+			// and then the error's first line leads the item, because the
+			// error that ends it comes after the whole manual (D-345, #253).
 			manualDelivered = true
 			if path != "hactl rtfm" {
-				out = "[hactl manual — delivered once with this first tool result. Use it for every " +
+				out = errorLead(runErr) + "[hactl manual — delivered once with this first tool result. Use it for every " +
 					"subsequent command, flag, and workflow decision.]\n\n" + docs.Manual +
 					"\n\n=== RESULT of '" + in.Command + "' ===\n" + out
 			}
@@ -231,6 +233,18 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 			Content: append([]mcp.Content{&mcp.TextContent{Text: out}}, extra...),
 		}, nil, nil
 	}
+}
+
+// errorLead is the line a result carrying the manual starts with when the
+// command failed — the error's first line, saying the manual follows — and ""
+// when it did not (D-345). It is the CLI's lead (internal/cmd errorLead) in the
+// same words; this package does not import internal/cmd.
+func errorLead(err error) string {
+	if err == nil {
+		return ""
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+	return "error: " + line + " (manual follows)\n\n"
 }
 
 // dirFlagValues returns the value of every `--dir X` and `--dir=X` anywhere

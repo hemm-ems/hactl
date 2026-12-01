@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -146,12 +147,18 @@ func checkGlobalFlagDomains() error {
 //  2. Is it a near miss for one this command does take? Then it is a typo, and
 //     the answer is the flag itself.
 //
+// Before either, a flag that is a guess at a preview (D-345) is answered with
+// what the caller was reaching for — see previewGuessHint.
+//
 // The original message stays as the first line either way: it is what a caller
 // matching on hactl's output already sees, and the addition is an addition.
 func flagErrorHelp(cmd *cobra.Command, err error) error {
 	name, short := unknownFlagName(err)
 	if name == "" && short == "" {
 		return err
+	}
+	if hint := previewGuessHint(cmd, name); hint != "" {
+		return &flagContractError{fmt.Sprintf("%s — %s", err, hint)}
 	}
 	if where := commandsDeclaringFlag(cmd, name, short); len(where) > 0 {
 		return &flagContractError{fmt.Sprintf("%s\n%s does not take %s; it is declared by: %s",
@@ -164,6 +171,33 @@ func flagErrorHelp(cmd *cobra.Command, err error) error {
 		return &flagContractError{fmt.Sprintf("%s\ndid you mean one of: --%s?", err, strings.Join(near, ", --"))}
 	}
 	return err
+}
+
+// guessedPreviewFlags are the flags agents reach for when they want a write's
+// preview (D-345). hactl has none of them and never will: a write without
+// --confirm IS its preview, and a second spelling of the default would make
+// `--dry-run --confirm` a question. TestGuessedPreviewFlagsAreNotDeclared keeps
+// every name here undeclared, so the hint below can never contradict a flag.
+var guessedPreviewFlags = []string{
+	"dry-run", "dryrun", "preview", "plan", "what-if", "whatif", "noop", "no-op",
+}
+
+// previewGuessHint answers a guessed preview flag (D-345): on a write, that the
+// preview is the default and --confirm applies it; on a command that writes
+// nothing, that there is nothing to preview. "" for any other flag, and for a
+// group, which prints its help and has no preview or write of its own.
+//
+// pflag's four words alone sent the caller to guess again — and the guess it
+// was making is about the one convention every write in hactl shares.
+func previewGuessHint(cmd *cobra.Command, name string) string {
+	if cmd == nil || isFamilyGroup(cmd) || !slices.Contains(guessedPreviewFlags, name) {
+		return ""
+	}
+	flag := "--" + name
+	if cmd.Flags().Lookup("confirm") != nil {
+		return fmt.Sprintf("this command previews by default (run it without %s); add --confirm to apply", flag)
+	}
+	return fmt.Sprintf("this command does not write, so there is nothing to preview (run it without %s)", flag)
 }
 
 // spellFlag renders a flag the way the caller typed it.
