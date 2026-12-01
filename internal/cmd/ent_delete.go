@@ -51,9 +51,11 @@ var entDeleteReadback = 10 * time.Second
 
 // entDeleteGrepChunk is the most pattern text one companion search carries.
 // The term travels in the query string and aiohttp refuses a request line over
-// 8 KiB; 3,000 characters leave room for the escaping of every `\`, `|` and
-// `(` (D-248).
-const entDeleteGrepChunk = 3000
+// 8 KiB. The chunk's ids travel beside it as `ids` (D-347), so 2,000 pattern
+// characters: for an entity_id of length L the pattern spends L+2 characters
+// (`\.` and `|`), and the request line about 2L+9 once both are encoded —
+// at most three times the pattern, 6,000, for the shortest valid id (D-248).
+const entDeleteGrepChunk = 2000
 
 // entDeleteUndo is what the preview and the result say about undoing.
 const entDeleteUndo = "none through hactl. HA keeps a tombstone: if an integration provides the same " +
@@ -478,8 +480,9 @@ func searchConfigReferences(ctx context.Context, s entityRefSources, ids []strin
 	var truncated []string
 	var searched []companion.SearchedSource
 	older := false
-	for _, term := range entDeleteGrepTerms(ids) {
-		r, err := s.cc.RefGrep(ctx, term, true, false, refSearchSources)
+	out.scope.askedIDs = ids
+	for _, chunk := range entDeleteGrepChunks(ids) {
+		r, err := s.cc.RefGrep(ctx, entDeleteGrepTerm(chunk), true, false, refSearchSources, chunk)
 		if err != nil {
 			out.scope.configErr = fmt.Errorf("companion ref grep: %w", err)
 			return
@@ -489,7 +492,7 @@ func searchConfigReferences(ctx context.Context, s entityRefSources, ids []strin
 		} else if searched == nil {
 			searched = r.Searched
 		}
-		out.scope.configSkipped = appendUnreadConfigFiles(out.scope.configSkipped, r.Skipped)
+		recordSkipped(&out.scope, r.Skipped)
 		if r.Truncated {
 			truncated = append(truncated, fmt.Sprintf("%d of %d hits", len(r.Hits), r.Total))
 		}
@@ -543,16 +546,22 @@ func entDeleteAlternation(ids []string) string {
 	return strings.Join(quoted, "|")
 }
 
-// entDeleteGrepTerms cuts the ids into word-bounded alternations of at most
-// entDeleteGrepChunk characters each.
-func entDeleteGrepTerms(ids []string) []string {
-	var terms []string
+// entDeleteGrepTerm is one chunk's word-bounded alternation.
+func entDeleteGrepTerm(chunk []string) string {
+	return `\b(?:` + entDeleteAlternation(chunk) + `)\b`
+}
+
+// entDeleteGrepChunks cuts the ids into the chunks one companion search each
+// carries: as a word-bounded alternation of at most entDeleteGrepChunk
+// characters, and as `ids` beside it (D-347).
+func entDeleteGrepChunks(ids []string) [][]string {
+	var chunks [][]string
 	chunk := make([]string, 0, len(ids))
 	size := 0
 	flush := func() {
 		if len(chunk) > 0 {
-			terms = append(terms, `\b(?:`+entDeleteAlternation(chunk)+`)\b`)
-			chunk, size = chunk[:0:0], 0
+			chunks = append(chunks, chunk)
+			chunk, size = make([]string, 0, len(ids)), 0
 		}
 	}
 	for _, id := range ids {
@@ -564,7 +573,7 @@ func entDeleteGrepTerms(ids []string) []string {
 		size += n
 	}
 	flush()
-	return terms
+	return chunks
 }
 
 func runEntDelete(ctx context.Context, w io.Writer, args []string) error {
@@ -818,6 +827,10 @@ func entityRefScope(refs entityRefs) string {
 		words = "only " + words
 		notes = append(unread, notes...)
 	}
+	// A file the companion could not read but whose text holds none of the ids
+	// is no gap and no exception (D-347), and still went unread: it is named
+	// last, in the closing parentheses.
+	notes = append(notes, refs.scope.ruledOutClauses()...)
 	if len(notes) > 0 {
 		words += " (" + strings.Join(notes, "; ") + ")"
 	}

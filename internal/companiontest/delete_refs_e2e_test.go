@@ -320,7 +320,8 @@ func TestE2EEntRenameReportsAnEnergyPref(t *testing.T) {
 
 // TestE2EEntDeleteNamesAnUnparseableNodeAsAnException — #247, D-342: an
 // ESPHome node file with a real syntax error is skipped by the companion's
-// walk as `unparseable`. The delete still refuses without --allow-partial,
+// walk as `unparseable`. Its text names the ghost, so the companion cannot rule
+// it out (D-347) and the delete still refuses without --allow-partial,
 // naming the file once as the one config file that could not be read; with
 // --allow-partial the references line says the config files were searched
 // except that file — not "only … (config files unread …)", which would claim
@@ -334,7 +335,7 @@ func TestE2EEntDeleteNamesAnUnparseableNodeAsAnException(t *testing.T) {
 	assertNoGhostCleanup(t, ghost)
 	cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "hactl-companion-test-ha", "sh", "-c",
 		"mkdir -p /config/"+dir+" && cat > /config/"+bad)
-	cmd.Stdin = strings.NewReader("sensor:\n  - platform: [\n")
+	cmd.Stdin = strings.NewReader("sensor:\n  - platform: [\n    entity_id: " + ghost + "\n")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fixture: writing %s: %v\n%s", bad, err, out)
 	}
@@ -364,6 +365,58 @@ func TestE2EEntDeleteNamesAnUnparseableNodeAsAnException(t *testing.T) {
 	if !strings.HasPrefix(ref, "none found in the config files except "+bad+" (unparseable), esphome/, ") ||
 		strings.Contains(ref, "only ") || strings.Contains(ref, "config files unread") || strings.Count(ref, bad) != 1 {
 		t.Errorf("references = %q, want the config files searched except %s", ref, bad)
+	}
+	if !registryHas(t, ghost) {
+		t.Fatalf("%s left the registry although nothing was confirmed", ghost)
+	}
+}
+
+// TestE2EEntDeleteIgnoresANodeThatCannotNameTheID — #247 item 3, D-347, the
+// real-house case end to end: an ESPHome node with a prose line missing its
+// `#` (and the `- <<: !include` items the real one had) is unparseable, and its
+// text does not contain the ghost. hactl sends the id, the companion answers
+// `mentions: false`, and the delete previews WITHOUT --allow-partial — naming
+// the node as unread, in the text and in --json, never as searched.
+func TestE2EEntDeleteIgnoresANodeThatCannotNameTheID(t *testing.T) {
+	const key = "e2e_ghost_h247m"
+	const ghost = "script." + key
+	const dir = "esphome/e2e_h247m"
+	const bad = dir + "/node.yaml"
+	makeGhostScript(t, key)
+	assertNoGhostCleanup(t, ghost)
+	cmd := exec.CommandContext(t.Context(), "docker", "exec", "-i", "hactl-companion-test-ha", "sh", "-c",
+		"mkdir -p /config/"+dir+" && cat > /config/"+bad)
+	cmd.Stdin = strings.NewReader("esphome:\n  name: node\npackages:\n  - <<: !include common.yaml\n" +
+		"this note lost its hash\nsensor:\n  - platform: homeassistant\n    entity_id: sensor.outdoor\n")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: writing %s: %v\n%s", bad, err, out)
+	}
+	t.Cleanup(func() {
+		_ = exec.CommandContext(context.Background(), "docker", "exec", "hactl-companion-test-ha", "rm", "-rf", "/config/"+dir).Run()
+	})
+	clause := bad + " unread (unparseable) but its text does not contain " + ghost
+
+	out, err := runHactlE2E(t, "ent", "delete", ghost)
+	t.Logf("ent delete %s (node that cannot name it), err=%v:\n%s", ghost, err, out)
+	if err != nil || !strings.Contains(out, clause) || strings.Contains(out, "could not be read") {
+		t.Fatalf("the preview refused, or did not name the node as unread: %v\n%s", err, out)
+	}
+
+	stdout, stderr, err := runHactlE2EStreams(t, "ent", "delete", ghost, "--json", "--tokensmax", "0")
+	if err != nil {
+		t.Fatalf("--json preview: %v\n%s\n%s", err, stdout, stderr)
+	}
+	var doc struct {
+		Details map[string]any `json:"details"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &doc); err != nil {
+		t.Fatalf("preview --json: %v\n%s", err, stdout)
+	}
+	ref, _ := doc.Details["references"].(string)
+	t.Logf("references = %q", ref)
+	if !strings.HasPrefix(ref, "none found in the config files, esphome/, ") || !strings.HasSuffix(ref, "("+clause+")") ||
+		strings.Contains(ref, " except ") || strings.Contains(ref, "only ") {
+		t.Errorf("references = %q, want the config files searched and the node named last as unread", ref)
 	}
 	if !registryHas(t, ghost) {
 		t.Fatalf("%s left the registry although nothing was confirmed", ghost)

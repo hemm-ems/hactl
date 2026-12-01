@@ -1676,6 +1676,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 			with("references", refs).
 			withIf(len(unwritable) > 0, "unwritable_references", len(unwritable)).
 			withIf(len(unwritable) > 0, "unwritable", renameUnwritableRows(unwritable)).
+			withIf(len(scope.configRuledOut) > 0, "unread_without_id", strings.Join(scope.ruledOutClauses(), "; ")).
 			withPolicy(note).
 			withHint("use --confirm to rename the registry entry and rewrite every reference "+
 				"(reference detail: hactl ref scan "+oldID+")").
@@ -1722,7 +1723,7 @@ func addRenameReferences(ctx context.Context, plan *writePlan, src *refSources, 
 		return nil, fmt.Errorf("listing dashboards: %w", err)
 	}
 	dashPlans, _ := planDashboardReplacements(ctx, src.ws, dashboards, oldID, newID)
-	dry, err := src.cc.RefReplace(ctx, oldID, newID, true, refSearchSources)
+	dry, err := src.cc.RefReplace(ctx, oldID, newID, true, refSearchSources, []string{oldID})
 	if err != nil {
 		return nil, fmt.Errorf("companion ref replace: %w", err)
 	}
@@ -1760,7 +1761,7 @@ func renameScopeDetail(scope sweepScope) string {
 // message. Counting the hits from a partial answer and dropping the reason was
 // how the count could look complete.
 func countRenameReferences(ctx context.Context, src *refSources, target, newID string) (int, []companion.UnwritableHit, sweepScope, error) {
-	cfgResp, err := src.cc.RefScan(ctx, target, refSearchSources)
+	cfgResp, err := src.cc.RefScan(ctx, target, refSearchSources, []string{target})
 	if err != nil {
 		return 0, nil, sweepScope{}, fmt.Errorf("companion ref scan: %w", err)
 	}
@@ -1775,8 +1776,9 @@ func countRenameReferences(ctx context.Context, src *refSources, target, newID s
 	// never writes it, so every hit is unwritable (D-340).
 	energyRows, _, energyErr := scanEnergyReferences(ctx, src.ws, target)
 	unwritable = append(unwritable, energyUnwritable(energyRows, target, newID)...)
-	return writable, unwritable, sweepScope{configSkipped: appendUnreadConfigFiles(nil, cfgResp.Skipped), dash: dashScope,
-		energyErr: energyErr}, nil
+	scope := sweepScope{askedIDs: []string{target}, dash: dashScope, energyErr: energyErr}
+	recordSkipped(&scope, cfgResp.Skipped)
+	return writable, unwritable, scope, nil
 }
 
 // renameUnwritableRows is the preview's `unwritable` detail: each reference

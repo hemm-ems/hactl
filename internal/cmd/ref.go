@@ -210,10 +210,11 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 	//
 	// It searches every source the companion has (D-263): the include graph,
 	// the ESPHome node files and the options of every config entry.
-	if scan, scanErr := src.cc.RefScan(ctx, target, refSearchSources); scanErr != nil {
+	scope.askedIDs = []string{target}
+	if scan, scanErr := src.cc.RefScan(ctx, target, refSearchSources, scope.askedIDs); scanErr != nil {
 		scope.configErr = scanErr
 	} else {
-		scope.configSkipped = appendUnreadConfigFiles(scope.configSkipped, scan.Skipped)
+		recordSkipped(&scope, scan.Skipped)
 		coverage.searched = scan.Searched
 		for _, h := range scan.Hits {
 			rows = append(rows, refRow{h.Ref().SourceOrConfig(), h.Location, h.Path, h.Ref()})
@@ -397,7 +398,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	}
 	var dry *companion.RefReplaceResponse
 	if checkPlan || (refuseUnwritable && !prechecked) {
-		if dry, err = src.cc.RefReplace(ctx, oldVal, newVal, true, refSearchSources); err != nil {
+		if dry, err = src.cc.RefReplace(ctx, oldVal, newVal, true, refSearchSources, []string{oldVal}); err != nil {
 			return fmt.Errorf("companion ref replace (use `hactl dash replace` for dashboard-only renames): %w", err)
 		}
 	}
@@ -424,7 +425,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// --- Config side (companion) ---
 	// A write that silently skips config files is exactly the failure this tool
 	// exists to prevent, so a companion error aborts before anything is written.
-	cfgResp, err := src.cc.RefReplace(ctx, oldVal, newVal, !confirm, refSearchSources)
+	cfgResp, err := src.cc.RefReplace(ctx, oldVal, newVal, !confirm, refSearchSources, []string{oldVal})
 	if err != nil {
 		return fmt.Errorf("companion ref replace (use `hactl dash replace` for dashboard-only renames): %w", err)
 	}
@@ -481,7 +482,8 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	// confirmed run cannot refuse here — the companion has already written the
 	// files it could read — so it says what it did and what it could not, and
 	// never that nothing was renamed.
-	cfgSkipped := sweepScope{configSkipped: appendUnreadConfigFiles(nil, cfgResp.Skipped)}
+	cfgSkipped := sweepScope{askedIDs: []string{oldVal}}
+	recordSkipped(&cfgSkipped, cfgResp.Skipped)
 	if cfgSkipped.partial() && !allowPartial && !confirm {
 		return fmt.Errorf("%s could not be read (%v), so this rename cannot claim to cover every "+
 			"reference and nothing was renamed. Re-run with --allow-partial to rename in what could be read",
@@ -494,6 +496,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	}
 	coverage := searchCoverage{searched: cfgResp.Searched, dashboards: o.dashboardsScanned}
 	if total == 0 && len(unwritable) == 0 {
+		reportRuledOutFiles(w, cfgSkipped)
 		return emitEmptyList(w, fmt.Sprintf("%q not found in %s (%s)", oldVal, coverage.searchedWords(), coverage.notSearchedWords()))
 	}
 
@@ -517,6 +520,10 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	for _, u := range unwritable {
 		rows = append(rows, []string{u.Ref().SourceOrConfig(), u.Location, u.Path, "skipped: " + u.Reason})
 	}
+	// A file the companion could not read but whose text does not contain the
+	// old value is no gap (D-347); its row says it went unread, and why that
+	// does not matter.
+	rows = append(rows, ruledOutReplaceRows(cfgSkipped)...)
 
 	// A confirmed write that changed a file its checked plan did not list is
 	// reported after the fact (D-77, A-7): under --json the refusal is the
@@ -571,6 +578,18 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 			len(saveErrs), strings.Join(saveErrs, "; "), oldVal, newVal)
 	}
 	return nil
+}
+
+// ruledOutReplaceRows is one `ref replace` row per ruled-out file (D-347):
+// source config, no path, status "unread: unparseable; text does not contain
+// sensor.x".
+func ruledOutReplaceRows(scope sweepScope) [][]string {
+	rows := make([][]string, 0, len(scope.configRuledOut))
+	for _, f := range scope.configRuledOut {
+		rows = append(rows, []string{companion.RefSourceConfig, f.Location, "",
+			"unread: " + f.Reason + "; " + strings.TrimPrefix(scope.ruledOutText(), "its ")})
+	}
+	return rows
 }
 
 // renderReplaceReport renders the merged rows as a table, a dry-run plan
@@ -983,7 +1002,15 @@ type sweepScope struct {
 	statesErr     error // non-nil when /api/states could not be read (only reachable with --allow-partial)
 	configErr     error // non-nil when the companion could not be asked at all
 	configSkipped []companion.SkippedFile
-	dash          dashboardScanScope
+	// configRuledOut are files the companion could not read either, but whose
+	// raw text contains none of askedIDs (`mentions: false`, D-347): they hold
+	// no reference to those ids, so they are reported and never make the
+	// sweep partial. Kept apart from configSkipped, never in it.
+	configRuledOut []companion.SkippedFile
+	// askedIDs are the ids the sweep sent as `ids`, for the words that say
+	// what a ruled-out file's text does not contain.
+	askedIDs []string
+	dash     dashboardScanScope
 	// energyErr is non-nil when the energy configuration could not be read
 	// (D-285). An instance without one is not an error: nothing is there.
 	energyErr error
@@ -1011,6 +1038,49 @@ func unreadConfigFiles(skipped []companion.SkippedFile) []companion.SkippedFile 
 		}
 	}
 	return out
+}
+
+// recordSkipped records into s one companion answer's `skipped` (D-342, D-347): a
+// file it ruled out for the ids asked about goes to configRuledOut, every
+// other unread file to configSkipped, each location once. A file is ruled out
+// only while every answer that named it said so: a search asks once per chunk
+// of ids, and one chunk whose ids the file's text does contain makes it
+// unread for the whole sweep, whichever answer came first.
+func recordSkipped(s *sweepScope, skipped []companion.SkippedFile) {
+	at := func(loc string) func(companion.SkippedFile) bool {
+		return func(g companion.SkippedFile) bool { return g.Location == loc }
+	}
+	for _, f := range unreadConfigFiles(skipped) {
+		if f.RuledOut() {
+			if !slices.ContainsFunc(s.configSkipped, at(f.Location)) && !slices.ContainsFunc(s.configRuledOut, at(f.Location)) {
+				s.configRuledOut = append(s.configRuledOut, f)
+			}
+			continue
+		}
+		s.configRuledOut = slices.DeleteFunc(s.configRuledOut, at(f.Location))
+		s.configSkipped = appendUnreadConfigFiles(s.configSkipped, []companion.SkippedFile{f})
+	}
+}
+
+// ruledOutClauses is each ruled-out file in D-347's words: "esphome/bad.yaml
+// unread (unparseable) but its text does not contain sensor.x", or "… contains
+// none of the 3 ids" when the sweep asked about several. Every surface that
+// names such a file says it this way, in text and under --json.
+func (s sweepScope) ruledOutClauses() []string {
+	out := make([]string, 0, len(s.configRuledOut))
+	for _, f := range s.configRuledOut {
+		out = append(out, fmt.Sprintf("%s unread (%s) but %s", f.Location, f.Reason, s.ruledOutText()))
+	}
+	return out
+}
+
+// ruledOutText is what a ruled-out file's text lacks: "its text does not
+// contain sensor.x", or "its text contains none of the 3 ids".
+func (s sweepScope) ruledOutText() string {
+	if len(s.askedIDs) == 1 {
+		return "its text does not contain " + s.askedIDs[0]
+	}
+	return fmt.Sprintf("its text contains none of the %d ids", len(s.askedIDs))
 }
 
 // appendUnreadConfigFiles adds a companion walk's `skipped` to the unread
@@ -1140,6 +1210,7 @@ const bareArrayJSON = "--json is a bare array of rows with nowhere to say so"
 // a machine contract (H-10) — and a machine can only reach a partial answer by
 // passing --allow-partial, which is itself the acknowledgement.
 func reportSweepScope(w io.Writer, scope sweepScope) {
+	reportRuledOutFiles(w, scope)
 	if !scope.partial() {
 		return
 	}
@@ -1189,6 +1260,27 @@ func reportSweepScope(w io.Writer, scope sweepScope) {
 	if scope.entriesErr != nil {
 		_, _ = fmt.Fprintf(w, "partial sweep: the config entries could not be listed, so a reference to a "+
 			"restored ghost may be reported as live (--ghosts=false skips this read):\n  %v\n", scope.entriesErr)
+	}
+}
+
+// reportRuledOutFiles names the files the companion could not read but whose
+// text does not contain the ids asked about (D-347). They are no gap, so this
+// is no `partial sweep:` line and nothing refuses for it; it is said anyway,
+// because the file was not read. A --json document that is a bare array has no
+// place for it (H-10), so there it goes to the log.
+func reportRuledOutFiles(w io.Writer, scope sweepScope) {
+	if len(scope.configRuledOut) == 0 {
+		return
+	}
+	if flagJSON {
+		slog.Info("not a gap: config files that could not be read, but hold no reference to what was asked",
+			"unread_without_id", strings.Join(scope.ruledOutClauses(), "; "))
+		return
+	}
+	_, _ = fmt.Fprintf(w, "not a gap: these config file(s) could not be read, but %s:\n",
+		strings.Replace(scope.ruledOutText(), "its text", "their text", 1))
+	for _, f := range scope.configRuledOut {
+		_, _ = fmt.Fprintf(w, "  %s: %s\n", f.Location, f.Reason)
 	}
 }
 

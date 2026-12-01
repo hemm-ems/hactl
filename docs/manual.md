@@ -539,6 +539,16 @@ energy configuration and 4 of 4 dashboard(s)`. Only when the companion could
 not be asked at all, or capped its answer, does the line start `only` and say
 `config files unread: <reason>`. A skipped file is named once, however many
 requests the search took (a long list of ids is searched in chunks).
+A skipped file whose text does not contain any id being deleted cannot hold a
+reference to it, so it does **not** make the search partial and needs no
+`--allow-partial`; it is still named, as unread, in the line's closing
+parentheses: `none found in the config files, esphome/, … and 4 of 4
+dashboard(s) (esphome/bad.yaml unread (unparseable) but its text does not
+contain sensor.x)` (with several ids: `… contains none of the 3 ids`). The
+companion checks the raw bytes, ignoring case, so this is broader than the
+search itself; a file it cannot check (a denied file, a config file that names
+an include) still counts, and so does every skip from a companion older than
+this check.
 `not_searched` says what the search cannot see: the options of config entries other than
 helpers (the companion's term search reads the 17 helper domains alone;
 `ref scan` reads every entry), config-entry data and subentries, ids an ESPHome
@@ -2264,7 +2274,17 @@ its walk could not read (a renamed `!include` target, a file it may not open),
 and every `ref` command treats that as partial — `scan` says so, `validate`
 refuses to certify, `replace` refuses in dry run and, if a confirmed run hits
 it, names the files that may still hold the old id instead of reporting a
-completed rename.
+completed rename. One exception: `scan` and `replace` (and `ent rename`) ask
+about one id, and a skipped file whose raw text does not contain it cannot hold
+a reference to it. Such a file is **not a gap** — no refusal, no
+`--allow-partial` — but it is still named as unread: `scan` prints `not a gap:
+these config file(s) could not be read, but their text does not contain <id>:`
+with one `<location>: <reason>` line each (under `--json` that note goes to the
+log, the array has no place for it), `replace` adds a row with status `unread:
+<reason>; text does not contain <id>`, and `ent rename`'s preview has
+`unread_without_id`. A file the companion cannot check, or a companion older
+than the check, counts as before. `validate` asks about every id at once and
+`grep` about a free term, so for them every skipped file still counts.
 
 **A missing companion is not a degraded source, and `--allow-partial` does not
 cover it** — the companion is the transport for the config half, so every `ref`
