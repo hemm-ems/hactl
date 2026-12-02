@@ -201,8 +201,14 @@ func TestEntSetAreaRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("creating area: %v", err)
 	}
+	// No area is null on the wire: "" is an area id, which Home Assistant
+	// 2026.12 refuses as unknown (TestOracleRegistryAreaValidation).
+	var restoreArea any
+	if before.AreaID != "" {
+		restoreArea = before.AreaID
+	}
 	t.Cleanup(func() {
-		_ = ws.EntityRegistryUpdate(ctx, target.EntityID, map[string]any{"area_id": before.AreaID})
+		_ = ws.EntityRegistryUpdate(ctx, target.EntityID, map[string]any{"area_id": restoreArea})
 		_ = ws.AreaRegistryDelete(ctx, area.AreaID)
 	})
 
@@ -238,7 +244,7 @@ func TestEntSetAreaRoundTrip(t *testing.T) {
 	}
 
 	// --- restore, and assert the restore ---
-	if err := ws.EntityRegistryUpdate(ctx, target.EntityID, map[string]any{"area_id": before.AreaID}); err != nil {
+	if err := ws.EntityRegistryUpdate(ctx, target.EntityID, map[string]any{"area_id": restoreArea}); err != nil {
 		t.Fatalf("restoring area: %v", err)
 	}
 	if got := registryEntry(t, ws, target.EntityID); got.AreaID != before.AreaID {

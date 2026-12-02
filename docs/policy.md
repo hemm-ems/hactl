@@ -458,7 +458,9 @@ A few things worth knowing:
   the `domains` it names and every entity its `entity_globs` match (matched
   exactly as Home Assistant does: `[!a]ock.*` matches `lock.front_door`), and
   `recorder.purge` of every entity, so they need `control` on each;
-  `recorder.get_statistics` needs `read` on each entity's statistics. The
+  `recorder.get_statistics` needs `read` on each entity's statistics, and
+  `recorder.get_history` (Home Assistant 2026.12) `read` on each entity's
+  history and state, because its answer holds both. The
   `shopping_list` services change the shopping list's own entity.
   `homeassistant.set_location` moves `zone.home`, so it needs `control` on
   `zone.home`. `homeassistant.reload_config_entry` sets up an integration

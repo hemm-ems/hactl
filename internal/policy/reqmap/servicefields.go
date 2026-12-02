@@ -54,6 +54,7 @@ var mappedServices = map[string]fieldMapper{
 	"recorder.purge":          everyLiveEntity,
 	"recorder.purge_entities": purgeEntitiesFields,
 	"recorder.get_statistics": statisticIDsRead,
+	"recorder.get_history":    historyRead,
 	"shopping_list.*":         platformEntities("shopping_list", "todo"),
 	// Removing what a call names needs delete as well (D-194).
 	"scene.delete": deletesTarget("scene"),
@@ -346,6 +347,23 @@ func statisticIDsRead(cs *cascade, data map[string]any, _ *liveIndex, _ *Registr
 			continue
 		}
 		cs.add(policy.Read, policy.KindEntity, strings.ToLower(id), "stats")
+	}
+}
+
+// historyRead: recorder.get_history (Home Assistant 2026.12) returns the past
+// states of each entity it is asked for, nested under `history`, where the
+// answer filter does not look (D-182). Each needs what reading its history
+// needs, and its state as well: a service's answer is not masked state by
+// state as `ent hist` is (D-357). The ids are the call's own, live or not — an
+// entity that is gone may still have history.
+func historyRead(cs *cascade, data map[string]any, _ *liveIndex, _ *Registries) {
+	for _, id := range stringList(data["entity_id"]) {
+		if !strings.Contains(id, ".") {
+			continue // no entity id: Home Assistant refuses it
+		}
+		id = strings.ToLower(id)
+		cs.add(policy.Read, policy.KindEntity, id, "history")
+		cs.add(policy.Read, policy.KindEntity, id, "state")
 	}
 }
 

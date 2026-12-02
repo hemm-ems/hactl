@@ -206,8 +206,8 @@ type dashboardConfigState int
 
 const (
 	// dashConfigStored: `lovelace/config` returned a document. Either a config
-	// was saved for this dashboard, or configuration.yaml pins the default to
-	// YAML mode — in both cases the document is real and readable.
+	// was saved for this dashboard, or configuration.yaml defines it as a YAML
+	// dashboard — in both cases the document is real and readable.
 	dashConfigStored dashboardConfigState = iota
 	// dashConfigAbsent: HA holds no config for this dashboard
 	// ({"code":"config_not_found","message":"No config found."}). For the
@@ -1428,16 +1428,19 @@ func findDashboardIn(dashboards []haapi.LovelaceDashboard, urlPath string) (haap
 // The empty urlPath means the default dashboard. Its mode comes from its own
 // list entry, never from the fact that it has one: an unlisted default is
 // storage-mode (nothing else produces an unlisted default), and a listed one
-// carries the answer in `mode` — `yaml` when configuration.yaml pins it,
+// carries the answer in `mode` — `yaml` when configuration.yaml defines it,
 // `storage` when HA's own migration moved a stored default into the
 // collection. See defaultDashboardListing.
 func refuseYamlModeDashboardWrite(dashboards []haapi.LovelaceDashboard, urlPath string) error {
 	if urlPath == "" {
 		listing, listed := defaultDashboardListing(dashboards)
 		if listed && listing.Mode != dashboardStorageMode {
-			return fmt.Errorf("the default dashboard is %s-mode (configuration.yaml pins `lovelace: mode: %s`); "+
+			// Not `lovelace: mode: yaml`: Home Assistant 2026.12 removed that
+			// line, and a `lovelace` entry under `dashboards:` does the same
+			// on every version (D-356).
+			return fmt.Errorf("the default dashboard is %s-mode (configuration.yaml defines it under `lovelace:`); "+
 				"Home Assistant does not accept dashboard writes for it — edit its YAML file instead",
-				strings.ToUpper(listing.Mode), listing.Mode)
+				strings.ToUpper(listing.Mode))
 		}
 		return nil
 	}
