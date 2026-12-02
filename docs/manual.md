@@ -1266,7 +1266,7 @@ Refused, and there is no flag for any of it (D-351):
 | the series ran in parallel: more shared hours than the handover's | two sensors measured the same thing, merged it counts twice |
 | nothing to fill | the old series has no hour the new one lacks |
 | the sum drops at the splice and that is no clean restart | a correction or a restart — hactl does not guess; correct it in Developer Tools → Statistics, then merge |
-| an hour Home Assistant has not finished | it would be overwritten by HA's own compile. The current hour always, the one before it until 10 minutes past; the message names the time from which the same command runs (D-350) |
+| an hour Home Assistant has not finished | a row imported there makes HA's hourly compile fail, and every statistic in the house loses that hour. The current hour always, the one before it until 10 minutes past; the message names the time from which the same command runs (D-350) |
 
 The new sensor may be live. The confirmed run saves both series to
 `<instance>/backups/stats/<stamp>_merge_<new id>.json`, writes, waits for HA's
