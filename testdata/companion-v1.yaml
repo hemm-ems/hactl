@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.11.8
+  version: 2026.11.9
   description: YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write 
     with !include resolution.
@@ -1256,6 +1256,23 @@ paths:
                             OS, or for lying outside the config directory), `unparseable`
                             (could not be turned into a tree), `circular` (include
                             cycle).'
+                        mentions:
+                          type: boolean
+                          description: "Present only when the request sent `ids`,
+                            and then only when this file's bytes could be read. `true`:
+                            its raw text contains one of the `ids`, as a substring
+                            and ignoring case, so references to it may be in what
+                            was not parsed. `false`: none of the `ids` is in the raw
+                            text in any reading tried (UTF-8, UTF-16/32, YAML double-quote
+                            escapes decoded), so this file cannot hold a literal reference
+                            to them. Absent: unknown. The file is missing, a directory,
+                            unreadable, outside the config directory or refused by
+                            the path guard (`secrets.yaml` and `.storage` are never
+                            read to answer this), or it is a config file that names
+                            an `!include` the walk never followed. A caller treats
+                            absent like `true`. An id assembled at run time (`'sensor.'
+                            ~ name` in a template, an ESPHome `${substitution}`) is
+                            not in any file's text, parsed or not."
         4XX:
           $ref: '#/components/responses/Error'
         5XX:
@@ -1286,6 +1303,15 @@ paths:
           as `config_entry:<entry_id>` with a path under `options`. An unknown name,
           an empty value or an empty item is a 400. `entries` covers every config
           entry: a hit reports only `target` back."
+      - name: ids
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Comma-separated ids the caller is asking about (entity ids,
+          typically). When sent, each `skipped` entry carries `mentions`, saying
+          whether that file's raw text contains one of them. Changes nothing 
+          else in the answer. An empty value or an empty item is a 400.
   /v1/ref/grep:
     get:
       summary: Search every config file for a substring or pattern (read-only)
@@ -1493,6 +1519,23 @@ paths:
                             OS, or for lying outside the config directory), `unparseable`
                             (could not be turned into a tree), `circular` (include
                             cycle).'
+                        mentions:
+                          type: boolean
+                          description: "Present only when the request sent `ids`,
+                            and then only when this file's bytes could be read. `true`:
+                            its raw text contains one of the `ids`, as a substring
+                            and ignoring case, so references to it may be in what
+                            was not parsed. `false`: none of the `ids` is in the raw
+                            text in any reading tried (UTF-8, UTF-16/32, YAML double-quote
+                            escapes decoded), so this file cannot hold a literal reference
+                            to them. Absent: unknown. The file is missing, a directory,
+                            unreadable, outside the config directory or refused by
+                            the path guard (`secrets.yaml` and `.storage` are never
+                            read to answer this), or it is a config file that names
+                            an `!include` the walk never followed. A caller treats
+                            absent like `true`. An id assembled at run time (`'sensor.'
+                            ~ name` in a template, an ESPHome `${substitution}`) is
+                            not in any file's text, parsed or not."
         4XX:
           $ref: '#/components/responses/Error'
         5XX:
@@ -1564,6 +1607,15 @@ paths:
           Those flows keep the whole user input in `options` and ask for no credential;
           this route returns the matching text and accepts a regex, and other integrations
           keep API keys in options."
+      - name: ids
+        in: query
+        required: false
+        schema:
+          type: string
+        description: Comma-separated ids the caller is asking about (entity ids,
+          typically). When sent, each `skipped` entry carries `mentions`, saying
+          whether that file's raw text contains one of them. Changes nothing 
+          else in the answer. An empty value or an empty item is a 400.
   /v1/ref/entities:
     get:
       summary: Enumerate every entity_id-shaped reference across config files
@@ -1902,6 +1954,23 @@ paths:
                             OS, or for lying outside the config directory), `unparseable`
                             (could not be turned into a tree), `circular` (include
                             cycle).'
+                        mentions:
+                          type: boolean
+                          description: "Present only when the request sent `ids`,
+                            and then only when this file's bytes could be read. `true`:
+                            its raw text contains one of the `ids`, as a substring
+                            and ignoring case, so references to it may be in what
+                            was not parsed. `false`: none of the `ids` is in the raw
+                            text in any reading tried (UTF-8, UTF-16/32, YAML double-quote
+                            escapes decoded), so this file cannot hold a literal reference
+                            to them. Absent: unknown. The file is missing, a directory,
+                            unreadable, outside the config directory or refused by
+                            the path guard (`secrets.yaml` and `.storage` are never
+                            read to answer this), or it is a config file that names
+                            an `!include` the walk never followed. A caller treats
+                            absent like `true`. An id assembled at run time (`'sensor.'
+                            ~ name` in a template, an ESPHome `${substitution}`) is
+                            not in any file's text, parsed or not."
         4XX:
           $ref: '#/components/responses/Error'
         5XX:
@@ -1951,6 +2020,13 @@ paths:
                     is a 400. Only `config` is ever written; `esphome` and `entries`
                     hits are reported in `unwritable`. Without `config` nothing is
                     written at all."
+                ids:
+                  type: string
+                  description: Comma-separated ids the caller is asking about 
+                    (entity ids, typically). When sent, each `skipped` entry 
+                    carries `mentions`, saying whether that file's raw text 
+                    contains one of them. Changes nothing else in the answer. An
+                    empty value or an empty item is a 400.
         required: true
   /v1/config/templates:
     get:

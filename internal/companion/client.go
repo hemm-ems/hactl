@@ -300,12 +300,16 @@ func (c *Client) RelatedEntity(ctx context.Context, entityID string, stale bool)
 //
 // An older companion ignores `sources` and answers over the include graph
 // alone, without `searched`: the caller tells the two apart by Searched == nil.
-func (c *Client) RefScan(ctx context.Context, target string, sources RefSources) (*RefScanResponse, error) {
+//
+// ids asks, per skipped file, whether its raw text contains one of them
+// (`skipped[].mentions`, D-347); nil sends none, the answer before the field.
+func (c *Client) RefScan(ctx context.Context, target string, sources RefSources, ids []string) (*RefScanResponse, error) {
 	if err := RefTargetError(target); err != nil {
 		return nil, err
 	}
 	q := url.Values{"target": {target}}
 	sources.addTo(q)
+	addIDs(q, ids)
 	data, err := c.doGet(ctx, "/v1/ref/scan", q)
 	if err != nil {
 		return nil, err
@@ -327,9 +331,13 @@ func (c *Client) RefScan(ctx context.Context, target string, sources RefSources)
 //
 // sources as RefScan; over entries, grep reads the helper domains alone (the
 // companion's GREP_ENTRY_DOMAINS, `searched[].scope: helpers`).
-func (c *Client) RefGrep(ctx context.Context, term string, regex, caseSensitive bool, sources RefSources) (*RefGrepResponse, error) {
+//
+// ids as RefScan: a search for known ids sends them; a free term sends nil.
+func (c *Client) RefGrep(ctx context.Context, term string, regex, caseSensitive bool, sources RefSources,
+	ids []string) (*RefGrepResponse, error) {
 	q := url.Values{"term": {term}}
 	sources.addTo(q)
+	addIDs(q, ids)
 	if regex {
 		q.Set("regex", "true")
 	}
@@ -342,6 +350,14 @@ func (c *Client) RefGrep(ctx context.Context, term string, regex, caseSensitive 
 	}
 	var r RefGrepResponse
 	return &r, decodeResponse("/v1/ref/grep", data, &r)
+}
+
+// addIDs sets `ids` on q (companion D-16), or leaves q alone for none: an
+// empty list would be a 400, and no ids is the answer without `mentions`.
+func addIDs(q url.Values, ids []string) {
+	if len(ids) > 0 {
+		q.Set("ids", strings.Join(ids, ","))
+	}
 }
 
 // param is the wire form: comma-separated, as the companion reads it.
@@ -384,7 +400,10 @@ func (c *Client) RefEntities(ctx context.Context, sources RefSources) (*RefEntit
 //
 // sources widens what is searched, never what is written (companion C-19): a
 // hit outside the config source comes back in Unwritable and stays as it is.
-func (c *Client) RefReplace(ctx context.Context, oldVal, newVal string, dryRun bool, sources RefSources) (*RefReplaceResponse, error) {
+//
+// ids as RefScan, sent in the body.
+func (c *Client) RefReplace(ctx context.Context, oldVal, newVal string, dryRun bool, sources RefSources,
+	ids []string) (*RefReplaceResponse, error) {
 	// Both sides take the rule. The old value is the pattern, so a target that
 	// is not a whole token matches the interior of every id in the tree — `ref
 	// replace . X` planned 2747 rewrites of real config files. The new value is
@@ -399,6 +418,9 @@ func (c *Client) RefReplace(ctx context.Context, oldVal, newVal string, dryRun b
 	req := map[string]any{"old": oldVal, "new": newVal, "dry_run": dryRun}
 	if len(sources) > 0 {
 		req["sources"] = sources.param()
+	}
+	if len(ids) > 0 {
+		req["ids"] = strings.Join(ids, ",")
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

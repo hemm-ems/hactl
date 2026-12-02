@@ -222,9 +222,15 @@ type RefScanResponse struct {
 // HidesReferences as a partial answer, whether it is searching (`ref scan`,
 // which says so beside the hits), certifying (`ref validate`, which refuses),
 // or renaming (`ref replace`, `ent rename`, which refuse before the write).
+//
+// Mentions answers a request that named `ids` (companion D-16, hactl D-347):
+// whether the file's raw text contains one of them. nil — the request named no
+// ids, the companion could not tell, or it is older than the field — is the
+// skip as it always was; only an explicit false rules the file out.
 type SkippedFile struct {
 	Location string `json:"location"`
 	Reason   string `json:"reason"`
+	Mentions *bool  `json:"mentions,omitempty"`
 }
 
 // The reasons a companion walk records, verbatim from its SKIP_* constants.
@@ -257,6 +263,12 @@ const (
 // other three reasons name a file that EXISTS and was not read, and references
 // in those are genuinely unknown.
 func (f *SkippedFile) HidesReferences() bool { return f.Reason != SkipMissing }
+
+// RuledOut reports whether the companion read this unread file's raw text and
+// found none of the ids the request named (D-347): it cannot hold a reference
+// to them, so it is reported as unread but does not make the answer partial.
+// Only an explicit `mentions: false` rules a file out; an unknown never does.
+func (f *SkippedFile) RuledOut() bool { return f.Mentions != nil && !*f.Mentions }
 
 // RefScanHit is one literal reference found in a config file, reported against
 // the file it actually lives in (mirrors the Go jsonwalk hit shape).

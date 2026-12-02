@@ -32,6 +32,8 @@ type entDeleteRig struct {
 	entriesFail   bool
 	dashboard     any
 	grepTerms     []string
+	grepIDs       []string // each request's `ids` (D-347)
+	grepLines     []int    // each request's request-URI length
 	grepBody      func(term string) string
 	statesReads   int
 	onStatesRead  func(n int, r *entDeleteRig) // runs under mu before the answer
@@ -112,6 +114,8 @@ func newEntDeleteRig(t *testing.T, withCompanion bool) *entDeleteRig {
 			term := req.URL.Query().Get("term")
 			r.mu.Lock()
 			r.grepTerms = append(r.grepTerms, term)
+			r.grepIDs = append(r.grepIDs, req.URL.Query().Get("ids"))
+			r.grepLines = append(r.grepLines, len(req.URL.RequestURI()))
 			body := r.grepBody(term)
 			r.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
@@ -589,7 +593,11 @@ func TestEntDeleteChunksTheSearch(t *testing.T) {
 	for i := range 400 {
 		ids = append(ids, fmt.Sprintf("sensor.ghost_number_%04d", i))
 	}
-	terms := entDeleteGrepTerms(ids)
+	chunks := entDeleteGrepChunks(ids)
+	terms := make([]string, 0, len(chunks))
+	for _, chunk := range chunks {
+		terms = append(terms, entDeleteGrepTerm(chunk))
+	}
 	if len(terms) < 2 || len(terms) > 10 {
 		t.Fatalf("%d terms for 400 ids", len(terms))
 	}

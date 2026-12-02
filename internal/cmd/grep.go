@@ -169,7 +169,7 @@ func runGrep(ctx context.Context, w io.Writer, term string) error {
 	// pattern — the caller's input, exactly like the refusals above — so it
 	// ends the command instead of becoming "the config files could not be
 	// read" beside an answer.
-	resp, cfgErr := src.cc.RefGrep(ctx, term, flagGrepRegex, flagGrepCaseSensitive, refSearchSources)
+	resp, cfgErr := src.cc.RefGrep(ctx, term, flagGrepRegex, flagGrepCaseSensitive, refSearchSources, nil)
 	switch status, isStatus := haapi.HTTPStatus(cfgErr); {
 	case cfgErr == nil:
 		scope.configSkipped = appendUnreadConfigFiles(scope.configSkipped, resp.Skipped)
