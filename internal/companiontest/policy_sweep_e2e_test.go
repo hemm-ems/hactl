@@ -442,10 +442,12 @@ const e2eSweepStatistic = "sensor.pg_sweep_orphan_stat"
 func seedE2ESweepStatistic(t *testing.T, ws *e2eSweepWS) {
 	t.Helper()
 	start := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	// A mean statistic: a kWh sum is an energy statistic, which stats clear
+	// keeps whatever the policy says (D-346).
 	ws.must(t, map[string]any{"type": "recorder/import_statistics",
 		"metadata": map[string]any{"statistic_id": e2eSweepStatistic, "source": "recorder", "name": nil,
-			"unit_of_measurement": "kWh", "has_mean": false, "has_sum": true},
-		"stats": []map[string]any{{"start": start.Format(time.RFC3339), "state": 1.0, "sum": 1.0}}})
+			"unit_of_measurement": "°C", "has_mean": true, "has_sum": false},
+		"stats": []map[string]any{{"start": start.Format(time.RFC3339), "mean": 20.0, "min": 19.0, "max": 21.0}}})
 	t.Cleanup(func() {
 		c := dialE2ESweepWS(t)
 		c.send(t, map[string]any{"type": "recorder/clear_statistics", "statistic_ids": []string{e2eSweepStatistic}})

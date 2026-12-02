@@ -93,8 +93,11 @@ func newClosureRig(t *testing.T, kind string) *closureRig {
 			map[string]any{"entity": closureGhost}, map[string]any{"entity": closureStat},
 		}}}}
 	}
+	// A °C mean: an energy statistic would be kept before its references are
+	// searched (D-346).
 	statMeta := map[string]any{"statistic_id": closureStat, "source": "recorder", "name": nil,
-		"display_unit_of_measurement": "kWh", "has_mean": false, "has_sum": true}
+		"display_unit_of_measurement": "°C", "statistics_unit_of_measurement": "°C", "unit_class": "temperature",
+		"has_mean": true, "has_sum": false}
 
 	ws := map[string]any{
 		"config/entity_registry/list": []any{map[string]any{

@@ -1112,10 +1112,11 @@ write half and no raw WS passthrough (D-12).
 ```bash
 hactl stats ls                                    # every long-term statistic: statistic_id, source, unit, issues HA's validation reports
 hactl stats ls --issue units_changed              # only statistics with that issue type (no_state, units_changed, entity_no_longer_recorded, …)
-hactl stats ls --orphaned                         # statistics no entity owns, with status orphaned | referenced | unproven and where they are referenced
-hactl stats clear --orphaned                      # dry-run: which orphaned statistics would be cleared, which kept and why
+hactl stats ls --orphaned                         # statistics no entity owns, with status orphaned | referenced | unproven, where they are referenced, and kept: energy
+hactl stats clear --orphaned                      # dry-run: which orphaned statistics would be cleared, which kept and why (energy: with months, first/last month, change)
 hactl stats clear --orphaned --pattern 'sensor.old_*' --max 20 --confirm
-hactl stats clear sensor.old_meter --confirm      # named ids: all or nothing
+hactl stats clear sensor.old_temp --confirm       # named ids: all or nothing
+hactl stats clear --orphaned --include-energy     # only when the owner asked for it: also empty/trivial energy and cost statistics
 hactl stats clear --orphaned --wait 30m --confirm # wait up to 30 min per chunk of 50 on a large database
 ```
 
@@ -1141,6 +1142,15 @@ pass the first three, with `status`:
 | `referenced` | the `references` column names where (`energy: …`, a config file, `esphome/…`, `config_entry:…`, `dashboard …`); kept unless `--force-refs` |
 | `unproven` | nothing found, but the search could not read everything (no companion, a skipped file, an unreadable dashboard or energy configuration, or rows a policy hid) |
 
+The `kept` column (`--json`: `"kept": "energy"`, otherwise `null`) marks an
+**energy or cost statistic** (D-346): `stats clear` keeps it whatever its
+status. It is decided from the metadata alone, any of: `has_sum` (a meter or a
+cost: state_class `total`/`total_increasing`), a unit HA classes as `energy`
+or `volume` (Wh, kWh, GJ, m³, L, …), or a currency unit (`EUR`, `€`, any
+three-capital code, and a price like `EUR/kWh`). Old energy series are kept so
+they can be merged into their successor; that every counter with a sum is kept
+too is deliberate.
+
 Statistics of registered entities are not listed; a note counts them. Other
 issue types (`units_changed`, `entity_no_longer_recorded`,
 `state_class_removed`, …) are listed by `--issue` and never cleared by
@@ -1154,7 +1164,25 @@ again); and a referenced one unless `--force-refs`. **`--orphaned`** clears the
 orphaned statistics and lists every other `no_state` statistic as kept, with
 the reason (`registered`, `disabled`, `live`, `referenced in …`);
 `--pattern` narrows it, `--max N` refuses a run that would clear more than N
-instead of cutting it. The reference search is `ent delete`'s (the energy
+instead of cutting it.
+
+**Energy and cost statistics are kept** (D-346), with named ids and with
+`--orphaned` alike: a named one refuses the run, `--orphaned` lists it as kept.
+The reason reads `energy — <why>; <summary>; deleting it is the owner's
+decision`, and it is meant literally: an agent leaves the statistic alone and
+reports it. The summary says whether the series holds anything — `months`
+(how many months have rows: HA reports no row count, so this is the count
+hactl can read cheaply), `first_month` and `last_month` (month precision), and
+`change` (how much the sum moved over the whole series, in its unit; HA counts
+the first row's sum from 0, so a series that sits at a nonzero sum is not
+zero). `--json` carries it per statistic under `energy`. `--include-energy`
+also clears a protected statistic that is **empty or trivial** — no rows, or a
+change of exactly 0 in every month — and only when the owner asked for it; a
+statistic with data is kept even then, and nothing in hactl clears it. Its
+rows are read 50 statistics per request, and only for the protected ones the
+run decides about; a statistic whose rows could not be read is not trivial.
+
+The reference search is `ent delete`'s (the energy
 configuration is one of its sources, so it is searched for every delete, not
 only here): a search that could not read everything refuses the run unless
 `--allow-partial`, and the preview's `not_searched` names what it cannot see.
