@@ -141,6 +141,38 @@ func mapClearStatistics(c *call) (mapping, error) {
 	return m, nil
 }
 
+// mapEditStatistic is `edit entity:<id>/stats` (D-354): an import or an adjust
+// changes rows of one entity's statistics. A statistic without an entity is
+// refused as for a clear.
+func mapEditStatistic(id string) (mapping, error) {
+	if strings.Contains(id, ":") {
+		return mapping{}, refuse("no address", "an external statistic (%s) has no address in the policy grammar, "+
+			"so no profile can allow changing it", id)
+	}
+	ch, err := check(policy.Edit, policy.KindEntity, id, "stats")
+	return mapping{checks: []Check{ch}}, err
+}
+
+func mapAdjustSumStatistics(c *call) (mapping, error) {
+	id, err := c.requiredParam("statistic_id")
+	if err != nil {
+		return mapping{}, err
+	}
+	return mapEditStatistic(id)
+}
+
+func mapImportStatistics(c *call) (mapping, error) {
+	meta, ok := c.req.Params["metadata"].(map[string]any)
+	if !ok {
+		return mapping{}, fmt.Errorf("parameter %q is missing or no object", "metadata")
+	}
+	id, ok := meta["statistic_id"].(string)
+	if !ok || id == "" {
+		return mapping{}, fmt.Errorf("parameter %q is missing", "metadata.statistic_id")
+	}
+	return mapEditStatistic(id)
+}
+
 func mapDeviceRegistryUpdate(c *call) (mapping, error) {
 	id, err := c.requiredParam("device_id")
 	if err != nil {

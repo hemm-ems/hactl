@@ -507,6 +507,15 @@ ws recorder/validate_statistics = proven: TestEveryReadRowIsEnforced
 # Caller: stats clear, which asks the same plan first.
 ws recorder/clear_statistics = proven: TestEveryWriteRequestHasAMapping
 
+# map: edit entity:{metadata.statistic_id}/stats; an external statistic has no
+# address: refused, fail-closed (D-257, D-354). Caller: stats merge (and its
+# --undo), which asks the same plan first.
+ws recorder/import_statistics = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit entity:{statistic_id}/stats; an external statistic refused as above.
+# Caller: stats merge and its --undo.
+ws recorder/adjust_sum_statistics = proven: TestEveryWriteRequestHasAMapping
+
 # map: read, each source, legacy grid flow and tracked device by
 # entity:{statistic}/stats for every stat_* it names and entity:{e} for every
 # entity_* (D-142); an external statistic hides its source (D-141).
@@ -1105,6 +1114,12 @@ cmd hactl device delete = proven: TestDeviceDeleteRefusedByItsPlan
 # named ids before any refusal of the command's own, --orphaned after its
 # verdicts; an external statistic is a fail-closed denial (no address, D-257).
 cmd hactl stats clear = proven: TestStatsClearRefusedByItsPlan
+
+# map: edit entity:{new}/stats + read entity:{old}/stats (its rows are copied),
+# before any refusal of the command's own; with --undo edit + delete
+# entity:{the backup's statistic}/stats, because it clears the statistic before
+# it writes it back (D-354).
+cmd hactl stats merge = proven: TestStatsMergeRefusedByItsPlan
 
 # map: delete config_entry:{entry_id} + delete entity:{e}, device:{d} for every
 # registry row naming the entry — the cascade as a deliberate superset,

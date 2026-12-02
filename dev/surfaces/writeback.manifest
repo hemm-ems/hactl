@@ -144,6 +144,11 @@ hactl ent delete = proven: TestE2EEntDeleteRemovesAGhost
 # energy-referenced and disabled-entity statistics are still there.
 hactl stats clear = proven: TestStatsClearOrphanedRoundTrip
 
+# stats merge: the Docker test reads the merged hours over raw WS after the
+# confirmed run and compares them with totals computed by hand, then the
+# restored ones after --undo.
+hactl stats merge = proven: TestStatsMergeCLI
+
 #
 # config flow-start/flow-step/delete: read HA's own config-entry list over REST
 # after each step, with the entry's title and state as witnesses. flow-start's

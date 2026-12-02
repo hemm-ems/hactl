@@ -55,6 +55,9 @@ func TestMain(m *testing.M) {
 	if statsHA != nil {
 		statsHA.Stop()
 	}
+	if mergeHA != nil {
+		mergeHA.Stop()
+	}
 	if setupBinDir != "" {
 		_ = os.RemoveAll(setupBinDir)
 	}

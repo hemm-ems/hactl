@@ -73,6 +73,21 @@ func (c *Client) GetAPIStatus(ctx context.Context) ([]byte, error) {
 	return c.doGet(ctx, "/api/")
 }
 
+// ServerTime returns Home Assistant's own clock, from the Date header of
+// GET /api/ — one second fine, and the clock the recorder compiles by
+// (TestOracleStatsMergeWire).
+func (c *Client) ServerTime(ctx context.Context) (time.Time, error) {
+	header, err := c.doGetHeader(ctx, "/api/")
+	if err != nil {
+		return time.Time{}, err
+	}
+	t, err := http.ParseTime(header.Get("Date"))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the Date header of GET /api/: %w", err)
+	}
+	return t, nil
+}
+
 // GetConfig calls GET /api/config and returns the raw JSON body.
 func (c *Client) GetConfig(ctx context.Context) ([]byte, error) {
 	return c.doGet(ctx, "/api/config")
@@ -415,6 +430,16 @@ func (c *Client) doGetOnce(ctx context.Context, path string) ([]byte, error) {
 	return c.doOnce(req)
 }
 
+// doGetHeader is doGetOnce for a read whose answer is in the headers.
+func (c *Client) doGetHeader(ctx context.Context, path string) (http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating request: %w", err)
+	}
+	_, header, err := c.roundTrip(req)
+	return header, err
+}
+
 func (c *Client) doDelete(ctx context.Context, path string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, c.baseURL+path, nil)
 	if err != nil {
@@ -452,16 +477,22 @@ func (c *Client) doPostOnce(ctx context.Context, path string, body any) ([]byte,
 
 // doOnce executes a request without retry. Returns immediately on error or non-2xx.
 func (c *Client) doOnce(req *http.Request) ([]byte, error) {
+	body, _, err := c.roundTrip(req)
+	return body, err
+}
+
+// roundTrip is doOnce with the response's headers.
+func (c *Client) roundTrip(req *http.Request) ([]byte, http.Header, error) {
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
 
 	bodyBytes, err := drainRequestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req, gated, err := c.gate(req.Context(), req, bodyBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if bodyBytes != nil {
 		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
@@ -473,7 +504,7 @@ func (c *Client) doOnce(req *http.Request) ([]byte, error) {
 
 	if err != nil {
 		slog.Debug("HTTP request failed", "method", req.Method, "error", err, "duration", duration) //nolint:gosec // structured log
-		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
+		return nil, nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
 	}
 
 	respBody, readErr := io.ReadAll(resp.Body)
@@ -482,15 +513,16 @@ func (c *Client) doOnce(req *http.Request) ([]byte, error) {
 	slog.Debug("HTTP request", "method", req.Method, "status", resp.StatusCode, "duration", duration) //nolint:gosec // structured log
 
 	if readErr != nil {
-		return nil, fmt.Errorf("reading response body: %w", readErr)
+		return nil, nil, fmt.Errorf("reading response body: %w", readErr)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, httpStatusError(req.Method, req.URL.Path, resp.StatusCode, respBody)
+		return nil, nil, httpStatusError(req.Method, req.URL.Path, resp.StatusCode, respBody)
 	}
 
 	gated.observe(respBody)
-	return gated.filter(respBody)
+	filtered, err := gated.filter(respBody)
+	return filtered, resp.Header, err
 }
 
 // drainRequestBody reads and closes a request's body so it can be decided and

@@ -27,7 +27,7 @@ Full command set (family → subcommands):
 - `auto ls|show|cat|diff|apply|create|delete|rollback` · `script ls|show|cat|run|diff|apply|create|delete`
 - `helper ls|show|cat|create|delete` · `tpl eval|cat|create|delete` · `svc call`
 - `dash ls|show|save|create|delete|resources|grep|replace`
-- `device ls|show` · `label|area|floor ls|create|delete` · `stats ls|clear`
+- `device ls|show` · `label|area|floor ls|create|delete` · `stats ls|clear|merge`
 - `config entries|show|options|delete|files|file|block|flow-start|flow-step|flow-inspect`
 - `grep` · `ref scan|replace|validate` · `cache status|refresh|clear` · `companion status|logs|wireguard`
 - `policy show|check|lint|review|activate` · `agent add|ls`
@@ -1118,7 +1118,18 @@ hactl stats clear --orphaned --pattern 'sensor.old_*' --max 20 --confirm
 hactl stats clear sensor.old_temp --confirm       # named ids: all or nothing
 hactl stats clear --orphaned --include-energy     # only when the owner asked for it: also empty/trivial energy and cost statistics
 hactl stats clear --orphaned --wait 30m --confirm # wait up to 30 min per chunk of 50 on a large database
+hactl stats merge sensor.old_meter sensor.new_meter  # dry-run: continue the old sensor's history under its successor's id
+hactl stats merge sensor.old_meter sensor.new_meter --confirm
+hactl stats merge --undo <backup>                 # dry-run: restore the new id's statistics from the backup a merge wrote (--confirm to apply)
 ```
+
+**`stats clear` and `stats merge` (with `--undo`) are experimental** (D-355):
+their output and behaviour may change between releases; always dry-run first
+and read it; keep the backup path it prints. Both say so in `--help`, on one
+stderr line per run, and as `"experimental": true` in `--json` (the plan and the
+result; a policy refusal keeps its own keys). `stats clear` writes no backup —
+nothing of hactl's brings a cleared statistic back.
+`stats ls` is not experimental.
 
 Long-term statistics are the hourly aggregates HA keeps forever — also after
 the sensor they were compiled from is gone, which is what HA's Developer Tools
@@ -1222,6 +1233,67 @@ exits non-zero when anything is not confirmed cleared. There is no undo: only a
 backup taken before has the rows. External statistics can be cleared by name
 without a policy profile (the integration may import them again); under a
 profile they have no address and are always refused (D-257).
+
+#### Merging a statistic
+
+A sensor that was replaced — a new integration, a renamed device — leaves its
+history under the old id. `stats merge <old> <new>` continues it under the new
+one: afterwards `<new>` holds the hours of both. Experimental, see above.
+
+What it does with a sum (energy, water, cost): the new series' running total
+moves up by the old one's at the handover, and the hours only the old series
+has are imported below it. **The handover hour** — the one hour both may hold,
+when the swap happened inside it — counts what both recorded, as HA showed each
+of them. So the merged total is old + new, and the dry run prints all three;
+check them against what `ent hist <id> --stats` says before you confirm. A mean
+(temperature, power) has no running total: the old hours are copied with their
+mean, min and max. Units of one class are converted to the new id's (an old
+series in Wh, a new one in kWh). Several handovers back and forth are one merge.
+
+The dry run's lines: `fill` the hours it would import; `shift_new` from which
+hour on the new sums move and by how much; `handover_hour`; `enters` where a
+series begins or comes back from a gap and what that counts (`UNUSUAL`: far
+more than its usual hour — HA shows the same spike today; look at it first);
+`restarts` a meter that began again at zero at the splice; `decreases` drops
+inside a series, which are its own and stay as they are.
+
+Refused, and there is no flag for any of it (D-351):
+
+| refusal | why |
+|---|---|
+| an external statistic (`domain:name`) on either side | the integration that owns it writes its recent hours again and again, over what was merged |
+| a sum with a mean; units Home Assistant cannot convert | they are not one quantity |
+| the series ran in parallel: more shared hours than the handover's | two sensors measured the same thing, merged it counts twice |
+| nothing to fill | the old series has no hour the new one lacks |
+| the sum drops at the splice and that is no clean restart | a correction or a restart — hactl does not guess; correct it in Developer Tools → Statistics, then merge |
+| an hour Home Assistant has not finished | it would be overwritten by HA's own compile. The current hour always, the one before it until 10 minutes past; the message names the time from which the same command runs (D-350) |
+
+The new sensor may be live. The confirmed run saves both series to
+`<instance>/backups/stats/<stamp>_merge_<new id>.json`, writes, waits for HA's
+recorder and compares every hour with the plan; on a large database that takes
+minutes, with a progress line on stderr. A failure after the first write names
+the `--undo` command: restore first, **never merge again over a half-written
+statistic**, because a sum moved twice counts twice.
+
+hactl leaves two things alone (D-352). **The old series stays as it is**;
+`stats clear <old>` is the command for it, which keeps an energy or cost series
+that has data (D-346) — deleting it is the owner's decision. **The Energy
+dashboard is not edited**: when it names the old id, the dry run says where
+(`energy`). Pointing it at the new id is a separate step in Settings →
+Dashboards → Energy (HA's `energy/save_prefs`); while it names both, the merged
+hours count twice.
+
+**Undo.** `stats merge --undo <backup>` restores the new id's statistics from
+that file; it takes no ids, and it is a dry run without `--confirm`. HA cannot
+take single hours out of a statistic, so this clears it whole, imports the
+saved hours and reads them back — after saving what it holds now to a backup of
+its own (`…_undo_…json`), from which the undo can be undone the same way. Hours
+HA compiled since the merge are kept, with their sums moved back down. **All
+5-minute rows of the statistic are lost**: HA deletes them with it and cannot
+import them, so the last ten days or so show hourly values only. For a sensor
+that still records a sum, the run then waits up to 6 minutes for HA's next
+5-minute row and puts the running total back; if that fails it says which
+amount to add by hand.
 
 ### Config entries & flows
 
@@ -2634,7 +2706,7 @@ The id is Home Assistant's own identifier, written exactly as hactl prints it (a
 |---|---|
 | `entity:<id>` | control, create, delete |
 | `entity:<id>/registry/<field>` | edit |
-| `entity:<id>/stats` | delete |
+| `entity:<id>/stats` | edit, delete |
 | `device:<id>` | delete |
 | `device:<id>/registry/<field>` | edit |
 | `area:<id>` | create, edit, delete |
@@ -2742,6 +2814,8 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `device delete <x>` | `delete device:{x}` + `delete device:{c}` for each child device + `delete entity:{e}` for each entity Home Assistant removes with them (the device's own config entry and subentry); an entity it only detaches is not in the plan; registries hactl could not read make it every device and entity. A ZHA device, removed through `zha.remove`: the same plan + `control service:zha.remove` (D-291) |
 | `ent delete <x>…` | `delete entity:{x}` for each ghost the run deletes (a refused one is not checked) |
 | `stats clear <id>…`, `stats clear --orphaned` | `delete entity:{id}/stats` for each statistic the run clears — named ids before anything else is decided, `--orphaned` for the ones its verdicts clear; an external statistic (`domain:name`) has no address and is refused under every profile (`fail-closed: no address`, D-257) |
+| `stats merge <old> <new>` | `edit entity:{new}/stats` and `read entity:{old}/stats` — the merge copies the old rows to where the new id's readers see them — asked before anything else is decided. An external statistic is refused as above (D-354) |
+| `stats merge --undo <backup>` | `edit` and `delete entity:{id}/stats` for the statistic the backup names |
 | `config delete <x>` | `delete config_entry:{x}` + `delete` on every device and entity whose registry entry names that entry — checked as a deliberate superset (a device that also belongs to another entry is checked too) |
 | `config rm <path>` | `delete file:<path>` + `delete file:<p>` for every path the move takes — the companion's dry run lists them, a directory's every file and symlink (D-267); the `--confirm` run sends the dry run first and the move only for the same path. A path or a moved path the grammar cannot address (a `.`, `..` or `block` segment) is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config trash restore <id>` | `create file:<path>` + `create file:<p>` for every path in the companion's dry run's `restored` and every directory in its `recreated` (D-282); the `--confirm` run sends the dry run first and the restore only for the same id. A path the grammar cannot address is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |

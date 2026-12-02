@@ -108,11 +108,12 @@ const statsClearUndo = "none: HA deletes the rows and the metadata from the reco
 
 var statsCmd = family(&cobra.Command{
 	Use:   "stats",
-	Short: "List and clear long-term statistics (orphaned statistics cleanup)",
+	Short: "List, clear and merge long-term statistics",
 	Long: "Long-term statistics are the hourly aggregates HA's recorder keeps forever — also after the entity " +
 		"they were compiled from is gone. `stats ls` lists them with the issues HA's own validation reports " +
 		"(Developer Tools → Statistics), `stats ls --orphaned` the ones no entity owns; `stats clear` deletes " +
-		"them (dry-run by default). Reading one statistic's rows is `ent hist <id> --stats`.",
+		"them and `stats merge` continues an old sensor's under its successor's id (both experimental, dry-run by " +
+		"default). Reading one statistic's rows is `ent hist <id> --stats`.",
 })
 
 var statsLsCmd = &cobra.Command{
@@ -130,7 +131,7 @@ var statsLsCmd = &cobra.Command{
 	},
 }
 
-var statsClearCmd = &cobra.Command{
+var statsClearCmd = experimental(&cobra.Command{
 	Use:   "clear [statistic_id...]",
 	Short: "Delete long-term statistics no entity owns (dry-run by default)",
 	Long: "Delete the long-term statistics (rows and metadata) of the named statistic ids, or of every " +
@@ -148,7 +149,7 @@ var statsClearCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runStatsClear(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), args)
 	},
-}
+})
 
 func init() {
 	lf := statsLsCmd.Flags()

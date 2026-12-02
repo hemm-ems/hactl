@@ -31,15 +31,21 @@ Example client registration:
 		// Never write to cmd.OutOrStdout() here: Execute() echoes captured
 		// command output to stdout afterwards, which would corrupt the
 		// JSON-RPC stream the transport owns.
-		return mcpserver.Run(cmd.Context(), mcpserver.Options{
-			Runner:         RunWithOutputContext,
-			ResolvePath:    FindCommandPath,
-			AllowWrites:    flagMCPAllowWrites,
-			NoManualInject: flagMCPNoManualInject,
-			Dir:            flagDir,
-			Version:        version,
-		})
+		return mcpserver.Run(cmd.Context(), mcpOptions())
 	},
+}
+
+// mcpOptions is what `hactl mcp` serves with.
+func mcpOptions() mcpserver.Options {
+	return mcpserver.Options{
+		Runner:         RunWithOutputContext,
+		ResolvePath:    FindCommandPath,
+		AllowWrites:    flagMCPAllowWrites,
+		NoManualInject: flagMCPNoManualInject,
+		Dir:            flagDir,
+		Version:        version,
+		Experimental:   experimentalCommands(rootCmd),
+	}
 }
 
 func init() {

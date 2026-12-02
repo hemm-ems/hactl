@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -158,7 +159,7 @@ func mergeRenameEntity(t *testing.T, ws *rawWS, from, to string) {
 	ws.mustSucceed(t, map[string]any{"type": "config/entity_registry/update", "entity_id": from, "new_entity_id": to})
 }
 
-// mergeSunSensors is every disabled sun sensor of the basic fixture: registry
+// mergeSunSensors is every disabled sun sensor of the fixture: registry
 // entities with a statistics-shaped id and no state of their own, so a
 // rename moves a statistic without a live compile writing into it.
 func mergeSunSensors(t *testing.T, ws *rawWS) []string {
@@ -202,28 +203,47 @@ type mergeOracle struct {
 	hr func(int) time.Time
 }
 
+var (
+	mergeHA     *hatest.Instance
+	mergeHAOnce sync.Once
+)
+
+// getMergeHA is the family's instance, shared with the CLI tests of the
+// command (stats_merge_cli_test.go).
+func getMergeHA(t *testing.T) *hatest.Instance {
+	t.Helper()
+	mergeHAOnce.Do(func() {
+		mergeHA = hatest.StartShared(t, hatest.WithFixture("statscompile"))
+		waitForRunning(t, mergeHA)
+	})
+	if mergeHA == nil {
+		t.Fatal("stats merge HA instance unavailable")
+	}
+	return mergeHA
+}
+
 func TestOracleStatsMerge(t *testing.T) {
-	inst := hatest.Start(t, hatest.WithFixture("basic"))
-	waitForRunning(t, inst)
+	inst := getMergeHA(t)
 	ws := dialRawWS(t, inst.URL(), inst.Token())
 	now := time.Now().UTC().Truncate(time.Hour)
 	hr := func(n int) time.Time { return now.Add(time.Duration(n) * time.Hour) }
 	o := mergeOracle{ws: ws, hr: hr}
-	t.Run("NoImportAction", o.NoImportAction)
-	t.Run("ImportReplacesRowsAndRecomputesNothing", o.ImportReplacesRowsAndRecomputesNothing)
-	t.Run("ImportPartialMeanNullsMinMax", o.ImportPartialMeanNullsMinMax)
-	t.Run("ImportReplacesMetadataUnit", o.ImportReplacesMetadataUnit)
-	t.Run("AdjustSumShiftsFromTheHour", o.AdjustSumShiftsFromTheHour)
-	t.Run("ChangeUnitIsSilentOnExternal", o.ChangeUnitIsSilentOnExternal)
-	t.Run("RenameMovesStatisticOnlyOntoAFreeId", o.RenameMovesStatisticOnlyOntoAFreeId)
-	t.Run("RebaseNewVersusNaiveImport", o.RebaseNewVersusNaiveImport)
-	t.Run("ExportReimportIsIdentical", o.ExportReimportIsIdentical)
-	t.Run("RangeClearKeepsTheStatistic", o.RangeClearKeepsTheStatistic)
+	t.Run("NoImportAction", func(t *testing.T) { mergeNoImportAction(t, o) })
+	t.Run("ImportReplacesRowsAndRecomputesNothing", func(t *testing.T) { mergeImportReplacesRowsAndRecomputesNothing(t, o) })
+	t.Run("ImportPartialMeanNullsMinMax", func(t *testing.T) { mergeImportPartialMeanNullsMinMax(t, o) })
+	t.Run("ImportReplacesMetadataUnit", func(t *testing.T) { mergeImportReplacesMetadataUnit(t, o) })
+	t.Run("AdjustSumShiftsFromTheHour", func(t *testing.T) { mergeAdjustSumShiftsFromTheHour(t, o) })
+	t.Run("ChangeUnitIsSilentOnExternal", func(t *testing.T) { mergeChangeUnitIsSilentOnExternal(t, o) })
+	t.Run("RenameMovesStatisticOnlyOntoAFreeId", func(t *testing.T) { mergeRenameMovesStatisticOnlyOntoAFreeId(t, o) })
+	t.Run("RebaseNewVersusNaiveImport", func(t *testing.T) { mergeRebaseNewVersusNaiveImport(t, o) })
+	t.Run("ExportReimportIsIdentical", func(t *testing.T) { mergeExportReimportIsIdentical(t, o) })
+	t.Run("RangeClearKeepsTheStatistic", func(t *testing.T) { mergeRangeClearKeepsTheStatistic(t, o) })
 }
 
 // There is no service to import with: the recorder's actions do not
 // include import_statistics, so a merge goes over WebSocket only.
-func (o mergeOracle) NoImportAction(t *testing.T) {
+func mergeNoImportAction(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws := o.ws
 	env := ws.mustSucceed(t, map[string]any{"type": "get_services"})
 	var services map[string]map[string]any
@@ -241,7 +261,8 @@ func (o mergeOracle) NoImportAction(t *testing.T) {
 // An import over existing hours replaces the row whole: a key the new row
 // leaves out becomes null. Hours after it keep their sums — HA recomputes
 // nothing downstream — and no 5-minute rows appear. Same for an external id.
-func (o mergeOracle) ImportReplacesRowsAndRecomputesNothing(t *testing.T) {
+func mergeImportReplacesRowsAndRecomputesNothing(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	for _, id := range []string{"sensor.merge_overwrite", "merge_oracle:overwrite"} {
 		rows := make([]map[string]any, 0, 4)
@@ -274,7 +295,8 @@ func (o mergeOracle) ImportReplacesRowsAndRecomputesNothing(t *testing.T) {
 }
 
 // A mean row that leaves out min and max nulls them on the existing hour.
-func (o mergeOracle) ImportPartialMeanNullsMinMax(t *testing.T) {
+func mergeImportPartialMeanNullsMinMax(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	const id = "sensor.merge_mean"
 	mustMergeImport(t, ws, id, "°C", false, mergeMeanRow(hr(-3), 20), mergeMeanRow(hr(-2), 21))
@@ -288,7 +310,8 @@ func (o mergeOracle) ImportPartialMeanNullsMinMax(t *testing.T) {
 
 // The metadata is replaced by every import: a Wh import into a kWh
 // statistic turns its unit to Wh without converting a single stored row.
-func (o mergeOracle) ImportReplacesMetadataUnit(t *testing.T) {
+func mergeImportReplacesMetadataUnit(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	const id = "sensor.merge_unit"
 	mergeSeries(t, ws, id, 1, hr(-4), hr(-3))
@@ -306,7 +329,8 @@ func (o mergeOracle) ImportReplacesMetadataUnit(t *testing.T) {
 // in (a :30 start includes that hour), converts within the unit class, and
 // works on an external id. A unit outside the class is refused; an unknown
 // id is refused.
-func (o mergeOracle) AdjustSumShiftsFromTheHour(t *testing.T) {
+func mergeAdjustSumShiftsFromTheHour(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	for _, id := range []string{"sensor.merge_adjust", "merge_oracle:adjust"} {
 		mergeSeries(t, ws, id, 0, hr(-6), hr(-5), hr(-4), hr(-3))
@@ -336,7 +360,8 @@ func (o mergeOracle) AdjustSumShiftsFromTheHour(t *testing.T) {
 // change_statistics_unit converts a recorder statistic's rows and unit,
 // and answers success while doing nothing at all for an external one —
 // success is no evidence that anything changed.
-func (o mergeOracle) ChangeUnitIsSilentOnExternal(t *testing.T) {
+func mergeChangeUnitIsSilentOnExternal(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	const ext, rec = "merge_oracle:chunit", "sensor.merge_chunit"
 	mergeSeries(t, ws, ext, 1, hr(-3), hr(-2))
@@ -359,11 +384,12 @@ func (o mergeOracle) ChangeUnitIsSilentOnExternal(t *testing.T) {
 // that already has a statistic, the entity rename succeeds, the
 // statistics rename is refused in the log only, and both statistics stay.
 // The Energy dashboard keeps naming the old id either way.
-func (o mergeOracle) RenameMovesStatisticOnlyOntoAFreeId(t *testing.T) {
+func mergeRenameMovesStatisticOnlyOntoAFreeId(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	suns := mergeSunSensors(t, ws)
 	if len(suns) == 0 {
-		t.Fatal("the basic fixture has no disabled sun sensor")
+		t.Fatal("the fixture has no disabled sun sensor")
 	}
 	src := suns[0]
 	free, taken := "sensor.merge_rename_free", "sensor.merge_rename_taken"
@@ -409,7 +435,8 @@ func (o mergeOracle) RenameMovesStatisticOnlyOntoAFreeId(t *testing.T) {
 // both series' own consumption. Importing the old hours alone leaves one
 // large negative change at the handover and a total that lost the old
 // series.
-func (o mergeOracle) RebaseNewVersusNaiveImport(t *testing.T) {
+func mergeRebaseNewVersusNaiveImport(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	oldRows := []map[string]any{mergeSumRow(hr(-8), 10, 110), mergeSumRow(hr(-7), 11, 111), mergeSumRow(hr(-6), 12, 112)}
 	for _, c := range []struct {
@@ -457,7 +484,8 @@ func (o mergeOracle) RebaseNewVersusNaiveImport(t *testing.T) {
 // What a merge reads it can write back: rows read with
 // statistics_during_period and imported under another id read back equal,
 // sum and mean statistics alike. That is what a JSON backup restores.
-func (o mergeOracle) ExportReimportIsIdentical(t *testing.T) {
+func mergeExportReimportIsIdentical(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	for _, c := range []struct {
 		id, unit string
@@ -493,7 +521,8 @@ func (o mergeOracle) ExportReimportIsIdentical(t *testing.T) {
 
 // clear_statistics with a time range (new in 2026.11) deletes the rows of
 // the range and keeps the statistic itself.
-func (o mergeOracle) RangeClearKeepsTheStatistic(t *testing.T) {
+func mergeRangeClearKeepsTheStatistic(t *testing.T, o mergeOracle) {
+	t.Helper()
 	ws, hr := o.ws, o.hr
 	env := ws.mustSucceed(t, map[string]any{"type": "get_config"})
 	var cfg struct {

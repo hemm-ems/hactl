@@ -696,6 +696,10 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		// to reach the plan at all.
 		{args: []string{"stats", "clear", sweepStatistic}},
 		{args: []string{"stats", "clear", "--orphaned", "--allow-partial"}},
+		// Both ids are put to the policy before either series is read (D-354).
+		{args: []string{"stats", "merge", "sensor.pg_sweep_predecessor", sweepStatistic}},
+		{args: []string{"stats", "merge", "--undo", f("stats-backup.json",
+			`{"format":"hactl-stats-merge/1","target":{"metadata":{"statistic_id":"`+sweepStatistic+`"}}}`)}},
 		{args: []string{"svc", "call", "light.turn_on", "--data", data(s.lights[0])}},
 		{args: []string{"svc", "call", "lock.unlock", "--data", data(s.lock)}},
 		{args: []string{"svc", "call", "homeassistant.restart"}},

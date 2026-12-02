@@ -1,0 +1,20 @@
+# Statistics-merge fixture (#255): the basic instance plus `stats_compile`, a
+# custom component with one action that runs HA's own 5-minute statistics
+# compile for a given period. HA runs it once every five minutes; a test of
+# what a live sensor's sum does after a merge, a clear or an undo would
+# otherwise wait that long for each step.
+homeassistant:
+  name: Statistics Merge Fixture
+  unit_system: metric
+  time_zone: UTC
+  country: DE
+  latitude: 52.0
+  longitude: 13.0
+  elevation: 0
+
+default_config:
+
+recorder:
+  commit_interval: 1
+
+stats_compile:

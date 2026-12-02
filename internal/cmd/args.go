@@ -88,13 +88,6 @@ func takesAtLeast(n int) cobra.PositionalArgs {
 // (`dash show [url_path]`, `auto rollback [automation-id]`). An omitted
 // argument keeps its documented default; an argument that is present but blank
 // is still refused, because a caller who passed something meant something.
-//
-// today; the arity stays a parameter because these five constructors are the
-// whole vocabulary a command's contract is written in, and one of them silently
-// meaning "at most 1" is how the next two-optional-argument command gets the
-// wrong contract.
-//
-//nolint:unparam // every command with an optional identifier takes exactly one
 func takesAtMost(n int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error { return checkPositionals(cmd, args, 0, n) }
 }

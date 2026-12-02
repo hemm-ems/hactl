@@ -146,6 +146,7 @@ var writeCommands = map[string]bool{
 	"hactl script delete":              true,
 	"hactl script run":                 true,
 	"hactl stats clear":                true,
+	"hactl stats merge":                true,
 	"hactl svc call":                   true,
 	"hactl tpl create":                 true,
 	"hactl tpl delete":                 true,
