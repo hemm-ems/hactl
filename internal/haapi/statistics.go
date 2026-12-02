@@ -73,7 +73,8 @@ type StatisticRow struct {
 	Sum    *float64    `json:"sum"`
 	Change *float64    `json:"change"`
 	// LastReset is epoch milliseconds on the wire, and null for a meter that
-	// reports none.
+	// reports none. Only a read in the stored unit has it right: HA 2026.10
+	// converts it like a value (TestOracleStatsMergeWire).
 	LastReset *float64 `json:"last_reset"`
 }
 

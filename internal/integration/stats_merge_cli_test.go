@@ -69,11 +69,37 @@ func mergeDetails(t *testing.T, out string) map[string]any {
 	return details
 }
 
+// mergeLastResets lists the hourly rows that carry a last_reset, read in the
+// unit they are stored in.
+func mergeLastResets(t *testing.T, ws *rawWS, id, stored string, base time.Time) string {
+	t.Helper()
+	env := ws.mustSucceed(t, map[string]any{"type": "recorder/statistics_during_period", "statistic_ids": []string{id},
+		"period": "hour", "start_time": base.Add(-48 * time.Hour).Format(time.RFC3339),
+		"types": []string{"last_reset", "sum"}, "units": map[string]string{"energy": stored}})
+	var rows map[string][]struct {
+		Start     int64  `json:"start"`
+		LastReset *int64 `json:"last_reset"`
+	}
+	if err := json.Unmarshal(env.Result, &rows); err != nil {
+		t.Fatalf("last_reset of %s: %v\n%s", id, err, env.Result)
+	}
+	var out []string
+	for _, r := range rows[id] {
+		if r.LastReset != nil {
+			out = append(out, fmt.Sprintf("%d:%s", int(time.UnixMilli(r.Start).Sub(base).Hours()),
+				time.UnixMilli(*r.LastReset).UTC().Format(time.RFC3339)))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // TestOracleStatsMergeWire — the wire facts `stats merge` is built on beyond
 // TestOracleStatsMerge: HA's clock is readable from a Date header; a read
 // converts sum and state within the class when the request names the unit; the
 // metadata carries mean_type and unit_class; an import without rows changes
-// nothing; last_reset survives a round trip.
+// nothing; last_reset comes back as imported when the read names the stored
+// unit. In a read HA converts it may not: 2026.10 puts the reset's epoch through
+// the unit's factor too, 2026.11 does not.
 func TestOracleStatsMergeWire(t *testing.T) {
 	inst := getMergeHA(t)
 	ws := dialRawWS(t, inst.URL(), inst.Token())
@@ -94,8 +120,8 @@ func TestOracleStatsMergeWire(t *testing.T) {
 	if r := rows[id][0]; r["sum"] != 1.5 || r["state"] != 2.5 {
 		t.Errorf("units: {energy: kWh} answers sum %v state %v, want 1.5 and 2.5", r["sum"], r["state"])
 	}
-	if ms, _ := rows[id][0]["last_reset"].(float64); time.UnixMilli(int64(ms)).UTC().Format(time.RFC3339) != reset {
-		t.Errorf("last_reset = %v, want %s as epoch milliseconds", rows[id][0]["last_reset"], reset)
+	if got := mergeLastResets(t, ws, id, "Wh", base); got != "-5:"+reset {
+		t.Errorf("last_reset of a read in the stored unit = %s, want %s as epoch milliseconds", got, reset)
 	}
 
 	before := mergeMeta(t, ws, id)
@@ -174,7 +200,10 @@ func TestStatsMergeCLI(t *testing.T) {
 	base := time.Now().UTC().Truncate(time.Hour)
 	hr := func(n int) time.Time { return base.Add(time.Duration(n) * time.Hour) }
 	const oldID, newID = "sensor.mergecli_old", "sensor.mergecli_new"
-	mustMergeImport(t, ws, oldID, "Wh", true, mergeSumRow(hr(-10), 10000, 110000), mergeSumRow(hr(-9), 11000, 111000),
+	reset := hr(-30).Format(time.RFC3339)
+	withReset := mergeSumRow(hr(-9), 11000, 111000)
+	withReset["last_reset"] = reset
+	mustMergeImport(t, ws, oldID, "Wh", true, mergeSumRow(hr(-10), 10000, 110000), withReset,
 		mergeSumRow(hr(-8), 12000, 112000), mergeSumRow(hr(-7), 13000, 113000))
 	mustMergeImport(t, ws, newID, "kWh", true, mergeSumRow(hr(-7), 0.5, 0.5), mergeSumRow(hr(-6), 1.5, 1.5),
 		mergeSumRow(hr(-5), 2.5, 2.5), mergeSumRow(hr(-4), 3.5, 3.5))
@@ -226,6 +255,10 @@ func TestStatsMergeCLI(t *testing.T) {
 	rows := mergeRows(t, ws, newID, hr(-11), hr(0), "hour")
 	if len(rows) != 7 || !mergeEq(rows[0].state, 110) || !mergeEq(rows[3].state, 0.5) {
 		t.Errorf("states: want the old hours' own in kWh and the target's untouched: %s", mergeFmt(rows))
+	}
+	// the meter's reset is a time, whatever the unit the hour was converted to
+	if got := mergeLastResets(t, ws, newID, "kWh", base); got != "-9:"+reset {
+		t.Errorf("last_reset after the merge = %q, want -9:%s", got, reset)
 	}
 	if !mergeEq(rows[3].chg, 1.5) {
 		t.Errorf("the handover hour changes by %s, want the old series' 1 + the new one's 0.5", mergeFmt(rows[3:4]))

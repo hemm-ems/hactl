@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hemm-ems/hactl/internal/statsmerge"
 )
 
 // ---------------------------------------------------------------------------
@@ -26,6 +28,7 @@ import (
 type mergeStatRow struct {
 	at                          time.Time
 	sum, state, mean, low, high *float64
+	reset                       time.Time // zero: the meter reports none
 }
 
 type mergeRig struct {
@@ -141,6 +144,9 @@ func (r *mergeRig) during(cmd map[string]any) any {
 				m[k] = *v * factor
 			}
 		}
+		if !row.reset.IsZero() {
+			m["last_reset"] = float64(row.reset.UnixMilli()) * factor // as HA 2026.10 does
+		}
 		out = append(out, m)
 	}
 	if len(out) == 0 {
@@ -167,6 +173,9 @@ func (r *mergeRig) imported(cmd map[string]any) any {
 			return nil
 		}
 		row := mergeStatRow{at: at.UTC(), sum: val("sum"), state: val("state"), mean: val("mean"), low: val("min"), high: val("max")}
+		if s, ok := in["last_reset"].(string); ok {
+			row.reset, _ = time.Parse(time.RFC3339, s)
+		}
 		r.hourly[id] = slices.DeleteFunc(r.hourly[id], func(o mergeStatRow) bool { return o.at.Equal(row.at) })
 		r.hourly[id] = append(r.hourly[id], row)
 	}
@@ -772,4 +781,23 @@ func TestStatsMergeUndoRefusesWhatIsNoBackup(t *testing.T) {
 		}
 	}
 	r.assertNothingWritten("no backup")
+}
+
+// A reset time is no reading: what HA makes of it in a converted read must not
+// reach the target, and the own read's hours decide.
+func TestStatsMergeKeepsLastResetAcrossUnits(t *testing.T) {
+	r := newMergeRig(t).sums("sensor.old_meter", "Wh", -10, 10000, 11000, 12000).sums("sensor.new_meter", "kWh", -6, 0.5, 1.5)
+	reset := mergeHour(-30)
+	r.hourly["sensor.old_meter"][1].reset = reset
+	if out, _, err := runReads(t, r.ts.dir, "stats", "merge", "sensor.old_meter", "sensor.new_meter", "--confirm"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := r.hourly["sensor.new_meter"]
+	if len(got) != 5 || !got[0].reset.IsZero() || !got[1].reset.Equal(reset) || !got[2].reset.IsZero() {
+		t.Errorf("last_reset after the merge: %+v, want %s on the second hour alone", got, reset)
+	}
+	own := []statsmerge.Row{{Start: mergeHour(-2), LastReset: &reset}}
+	if rows := withOwnLastReset([]statsmerge.Row{{Start: mergeHour(-2)}, {Start: mergeHour(-1)}}, own); len(rows) != 1 || rows[0].LastReset != &reset {
+		t.Errorf("rows = %+v, want the hour both reads hold", rows)
+	}
 }

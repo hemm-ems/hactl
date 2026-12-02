@@ -133,6 +133,27 @@ func (r statsMergeRead) allRows(ctx context.Context, id string, m haapi.Statisti
 	return r.rows(ctx, id, time.Unix(0, 0), time.Time{}, "hour", m)
 }
 
+// withOwnLastReset gives converted rows the last_reset of the same hours read in
+// their own unit: HA 2026.10 puts that time through the unit's factor as if it
+// were a reading, and a merge would store it. An hour the own read lacks — it
+// was compiled between the two — is in no backup and is left out.
+func withOwnLastReset(converted, own []statsmerge.Row) []statsmerge.Row {
+	reset := make(map[int64]*time.Time, len(own))
+	for i := range own {
+		reset[own[i].Start.Unix()] = own[i].LastReset
+	}
+	out := make([]statsmerge.Row, 0, len(converted))
+	for _, row := range converted {
+		at, ok := reset[row.Start.Unix()]
+		if !ok {
+			continue
+		}
+		row.LastReset = at
+		out = append(out, row)
+	}
+	return out
+}
+
 // openRows are the 5-minute rows of id after its last hourly one: the hours HA
 // has not compiled yet.
 func (r statsMergeRead) openRows(ctx context.Context, id string, m haapi.StatisticMetadata, hourly []statsmerge.Row, now time.Time) ([]statsmerge.Row, error) {
@@ -642,6 +663,7 @@ func (r statsMergeRead) prepare(ctx context.Context, oldID, newID string) (*stat
 		if old, err = r.allRows(ctx, oldID, conv); err != nil {
 			return nil, err
 		}
+		old = withOwnLastReset(old, run.oldOwn)
 	}
 	if run.target, err = r.allRows(ctx, newID, run.newMeta); err != nil {
 		return nil, err
