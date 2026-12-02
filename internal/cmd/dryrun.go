@@ -97,6 +97,8 @@ type dryRunJSON struct {
 	Action  string         `json:"action"`
 	Hint    string         `json:"hint"`
 	DryRun  bool           `json:"dry_run"`
+	// Experimental marks the answer of a command of D-355.
+	Experimental bool `json:"experimental,omitempty"`
 }
 
 // render writes the preview as text, or as JSON under --json.
@@ -111,10 +113,11 @@ func (p *dryRunPlan) render(w io.Writer) error {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(dryRunJSON{
-			DryRun:  true,
-			Action:  p.action,
-			Details: details,
-			Hint:    p.hint,
+			DryRun:       true,
+			Action:       p.action,
+			Details:      details,
+			Hint:         p.hint,
+			Experimental: experimentalRun,
 		})
 	}
 

@@ -41,6 +41,16 @@ var unidentifiedWireStructs = map[string]string{
 	"autoShowResult":        "hactl's own --json output shape for `auto show`",
 	"agentRow":              "hactl's own --json output shape for `agent ls`",
 	"statsEnergyFacts":      "hactl's own --json output shape for `stats clear` (D-346's energy summary)",
+	"statsMergeSide":        "hactl's own --json output shape for `stats merge`",
+	"statsMergeSpan":        "hactl's own --json output shape for `stats merge`",
+	"statsMergeShift":       "hactl's own --json output shape for `stats merge`",
+	"statsMergeTotals":      "hactl's own --json output shape for `stats merge`",
+	"statsMergeDecreases":   "hactl's own --json output shape for `stats merge`",
+	"statsMergeCount":       "hactl's own --json output shape for `stats merge --undo`",
+	"statsUndoKept":         "hactl's own --json output shape for `stats merge --undo`",
+	"statsBackup":           "hactl's own backup file, written and read by hactl alone; readStatsBackup refuses one without its format mark and a statistic id",
+	"statsBackupSeries":     "one series of that backup file; a series without rows is a statistic that had none",
+	"StatisticImportRow":    "a request body hactl sends, not a payload it decodes",
 	"reviewDoc":             "hactl's own --json output shape for `policy review`",
 	"reviewGrant":           "hactl's own --json output shape for `policy review`",
 	"reviewCreate":          "hactl's own --json output shape for `policy review`",
@@ -166,7 +176,8 @@ var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys
 	"internal/haapi/websocket.go:CreateLongLivedToken:token": "decodes into a string; an empty token is an error right after the decode",
 	// The agent's own audit log, local: a line that decodes to nothing is
 	// shown as an empty line, never as a Home Assistant answer.
-	"internal/cmd/agent.go:lastAuditLine:l": "hactl's own audit log line, read back for `agent ls`; no wire, no Home Assistant answer",
+	"internal/cmd/agent.go:lastAuditLine:l":         "hactl's own audit log line, read back for `agent ls`; no wire, no Home Assistant answer",
+	"internal/cmd/stats_merge.go:readStatsBackup:b": "hactl's own backup file; one without its format mark or a statistic id is refused in the same condition",
 	// A generic document walked for strings, never rendered as an answer.
 	"internal/haapi/energy.go:EnergyPrefsDocument:doc": "decodes into map[string]any, which `stats clear` only walks for " +
 		"statistic ids (#200); a null answer is refused right after the decode, and the unconfigured case is HA's WS error " +

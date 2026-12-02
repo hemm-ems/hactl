@@ -905,6 +905,118 @@
    "facts_ref": "house"
   },
   {
+   "id": "ws-import-statistics",
+   "why": "stats merge (D-354): rows written into an entity's statistics are edit entity:<id>/stats",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/import_statistics",
+     "metadata": {
+      "statistic_id": "sensor.new_meter",
+      "source": "recorder",
+      "has_sum": true,
+      "mean_type": 0,
+      "unit_class": "energy",
+      "unit_of_measurement": "kWh",
+      "name": null
+     },
+     "stats": [
+      {
+       "start": "2026-03-01T00:00:00Z",
+       "sum": 1.5
+      }
+     ]
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws recorder/import_statistics",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "entity:sensor.new_meter/stats"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-import-statistics-external",
+   "why": "an external statistic has no address (D-257, D-354)",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/import_statistics",
+     "metadata": {
+      "statistic_id": "tibber:price",
+      "source": "recorder",
+      "has_sum": true,
+      "mean_type": 0,
+      "unit_class": "energy",
+      "unit_of_measurement": "kWh",
+      "name": null
+     },
+     "stats": [
+      {
+       "start": "2026-03-01T00:00:00Z",
+       "sum": 1.5
+      }
+     ]
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws recorder/import_statistics",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-adjust-sum-statistics",
+   "why": "stats merge (D-354): moving an entity's sums is edit entity:<id>/stats",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/adjust_sum_statistics",
+     "statistic_id": "sensor.new_meter",
+     "start_time": "2026-03-01T00:00:00Z",
+     "adjustment": 12.5,
+     "adjustment_unit_of_measurement": "kWh"
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws recorder/adjust_sum_statistics",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "entity:sensor.new_meter/stats"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-adjust-sum-statistics-external",
+   "why": "an external statistic has no address (D-257, D-354)",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "recorder/adjust_sum_statistics",
+     "statistic_id": "tibber:price",
+     "start_time": "2026-03-01T00:00:00Z",
+     "adjustment": 12.5,
+     "adjustment_unit_of_measurement": "kWh"
+    }
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "ws recorder/adjust_sum_statistics",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
    "id": "ws-devreg-fields",
    "why": "area_id, labels, name_by_user, field by field",
    "request": {

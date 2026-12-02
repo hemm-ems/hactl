@@ -112,6 +112,8 @@ type writeResultJSON struct {
 	Warnings []string       `json:"warnings,omitempty"`
 	OK       bool           `json:"ok"`
 	DryRun   bool           `json:"dry_run"`
+	// Experimental marks the answer of a command of D-355.
+	Experimental bool `json:"experimental,omitempty"`
 }
 
 // render writes the result as the command's own text, or as JSON under --json.
@@ -120,11 +122,12 @@ func (r *writeResult) render(w io.Writer) error {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(writeResultJSON{
-			OK:       true,
-			DryRun:   r.preview,
-			Action:   r.action,
-			Details:  r.details,
-			Warnings: r.warnings,
+			OK:           true,
+			DryRun:       r.preview,
+			Action:       r.action,
+			Details:      r.details,
+			Warnings:     r.warnings,
+			Experimental: experimentalRun,
 		})
 	}
 	var b strings.Builder

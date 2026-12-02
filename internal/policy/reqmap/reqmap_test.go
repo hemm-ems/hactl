@@ -165,6 +165,38 @@ var writeVectors = []vector{
 		refused: "fail-closed: unmappable request",
 	},
 	{
+		name: "a statistics import is edit entity:<id>/stats (D-354)",
+		req: ws("recorder/import_statistics", map[string]any{"metadata": map[string]any{"statistic_id": "sensor.new_meter"},
+			"stats": []any{}}),
+		disp: reqmap.Write, row: "ws recorder/import_statistics",
+		checks: []string{"edit entity:sensor.new_meter/stats"},
+	},
+	{
+		name: "an import into an external statistic is refused: it has no address (D-257)",
+		req: ws("recorder/import_statistics", map[string]any{"metadata": map[string]any{"statistic_id": "tibber:price"},
+			"stats": []any{}}),
+		disp: reqmap.Unmappable, row: "ws recorder/import_statistics",
+		refused: "fail-closed: no address",
+	},
+	{
+		name: "an import without metadata is unmappable",
+		req:  ws("recorder/import_statistics", map[string]any{"stats": []any{}}),
+		disp: reqmap.Unmappable, row: "ws recorder/import_statistics",
+		refused: "fail-closed: unmappable request",
+	},
+	{
+		name: "a sum adjustment is edit entity:<id>/stats (D-354)",
+		req:  ws("recorder/adjust_sum_statistics", map[string]any{"statistic_id": "sensor.new_meter", "adjustment": 1.5}),
+		disp: reqmap.Write, row: "ws recorder/adjust_sum_statistics",
+		checks: []string{"edit entity:sensor.new_meter/stats"},
+	},
+	{
+		name: "a sum adjustment naming no statistic is unmappable",
+		req:  ws("recorder/adjust_sum_statistics", map[string]any{"adjustment": 1.5}),
+		disp: reqmap.Unmappable, row: "ws recorder/adjust_sum_statistics",
+		refused: "fail-closed: unmappable request",
+	},
+	{
 		name: "device registry update maps area_id, labels, name_by_user",
 		req:  ws("config/device_registry/update", map[string]any{"device_id": "dev1", "area_id": "kitchen", "labels": []any{}, "name_by_user": "x"}),
 		disp: reqmap.Write, row: "ws config/device_registry/update",

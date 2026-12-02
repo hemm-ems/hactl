@@ -69,6 +69,7 @@ var rootCmd = family(&cobra.Command{
 // in the literal above: it calls confirmGuard, which walks a command's parent
 // chain up to rootCmd, and Go rejects that as an initialization cycle.
 func rootPreRun(cmd *cobra.Command, args []string) error {
+	noteExperimental(cmd, mcpserver.Stderr(cmd.Context()))
 	// The domain check runs before the value is installed anywhere, so a
 	// duration that cannot bound a connection never reaches one: `--timeout
 	// -1s` used to arrive at net.Dialer as a deadline already in the past and
@@ -535,6 +536,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		flagTimeout = defaultTimeout
 		helpRendered = false
 		structuredOutput = false
+		experimentalRun = false
 		capTrailer = nil
 		// pflag records `Changed` on the flag object, which outlives an
 		// invocation exactly as the variables above do. Leaving it set would

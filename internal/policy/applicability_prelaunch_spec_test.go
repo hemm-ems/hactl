@@ -40,7 +40,7 @@ var applicabilityRows = []struct {
 	{"entity:light.x/state", nil},
 	{"entity:light.x/attr/brightness", nil},
 	{"entity:light.x/history", nil},
-	{"entity:light.x/stats", nil},
+	{"entity:light.x/stats", []policy.Verb{policy.Edit, policy.Delete}},
 	{"device:dev1", []policy.Verb{policy.Delete}},
 	{"device:dev1/registry/area_id", []policy.Verb{policy.Edit}},
 	{"area:hall", []policy.Verb{policy.Create, policy.Edit, policy.Delete}},

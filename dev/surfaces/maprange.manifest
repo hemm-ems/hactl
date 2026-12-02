@@ -122,3 +122,4 @@ internal/policy/enforce/readfilter.go:(*answerFilter).maskMembers = exempt: the 
 internal/policy/reqmap/template.go:pyStr = exempt: collects a dict's keys and sort.Strings them before rendering it as Python's repr would
 internal/policy/reqmap/tplnames.go:TemplateNameTable = exempt: builds a name-to-bool table from fixed sets; every write is to a distinct key, so the table is the same whatever order the sets are walked in
 internal/policy/reqmap/template.go:collectVarDef = exempt: marks a script's fields as defined — a set whose content does not depend on the order its keys are walked in
+internal/statsmerge/plan.go:timeline = exempt: collects the hours' slots and slices.SortFunc orders them by hour, which is the map's key and therefore unique

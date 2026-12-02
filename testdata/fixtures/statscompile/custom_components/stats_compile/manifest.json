@@ -1,0 +1,10 @@
+{
+  "domain": "stats_compile",
+  "name": "Compile statistics on demand",
+  "codeowners": [],
+  "dependencies": ["recorder"],
+  "documentation": "https://github.com/hemm-ems/hactl",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "1.0.0"
+}

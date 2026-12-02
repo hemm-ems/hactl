@@ -668,6 +668,7 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		// seeded orphan is in the plan after them.
 		c("stats", "clear", e2eSweepStatistic),
 		c("stats", "clear", "--orphaned"),
+		c("stats", "merge", "sensor.pg_sweep_predecessor", e2eSweepStatistic),
 		c("svc", "call", "input_boolean.turn_on", "--data", data(e2eSweepHelperEnt)),
 		c("svc", "call", "script.turn_on", "--data", data("script."+e2eSweepScript)),
 		c("svc", "call", "homeassistant.restart"),

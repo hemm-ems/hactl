@@ -37,6 +37,9 @@ type Options struct {
 	// discovery (CWD walk, HACTL_DIR, ~/.hactl/default).
 	Dir     string
 	Version string
+	// Experimental lists the command paths that are experimental (D-355); the
+	// tool description names them.
+	Experimental []string
 }
 
 // runMu serializes tool calls: the CLI runner mutates package-global flag
@@ -141,6 +144,11 @@ func toolDescription(opts Options) string {
 		b.WriteString("READ-ONLY: mutating commands (svc call, auto apply/create/delete, script apply/run, " +
 			"helper/dash/area/floor/label create/delete, ...) are blocked; do not attempt them. " +
 			"The server must be restarted with 'hactl mcp --allow-writes' to enable writes.")
+	}
+	if len(opts.Experimental) > 0 {
+		fmt.Fprintf(&b, "\n\nEXPERIMENTAL commands: %s. Their output and behaviour may change between releases: "+
+			"always dry-run first and read it, and keep the backup path they print.",
+			strings.ReplaceAll(strings.Join(opts.Experimental, ", "), "hactl ", ""))
 	}
 	if opts.Dir != "" {
 		fmt.Fprintf(&b, "\n\nThis server is pinned to the instance at %s and answers from it only: "+

@@ -205,7 +205,7 @@ func TestVerbNotApplicableFindings(t *testing.T) {
 		{CodeVerbNotApplicable, "p", `allow "entity:*/state" [control]`, 10,
 			`"control" does not apply at entity:*/state — no command asks for it there, so the rule decides nothing for it (control on entity is checked at: entity:<id>)`},
 		{CodeVerbNotApplicable, "p", `deny "entity:*/state" [read control edit]`, 12,
-			`"edit" does not apply at entity:*/state — no command asks for it there, so the rule decides nothing for it (edit on entity is checked at: entity:<id>/registry/<field>)`},
+			`"edit" does not apply at entity:*/state — no command asks for it there, so the rule decides nothing for it (edit on entity is checked at: entity:<id>/registry/<field>, entity:<id>/stats)`},
 		{CodeVerbNotApplicable, "p", `deny "system:reload/*" [write]`, 14,
 			`"write" applies to nothing at system:reload/* — no command asks for a write there, so the rule decides nothing for writes`},
 		{CodeVerbNotApplicable, "q", `allow "area:*" [control]`, 18,

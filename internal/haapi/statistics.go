@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/hemm-ems/hactl/internal/degeneracy"
@@ -42,6 +43,10 @@ type StatisticMetadata struct {
 	UnitClass      *string `json:"unit_class"`
 	HasMean        bool    `json:"has_mean"`
 	HasSum         bool    `json:"has_sum"`
+	// MeanType says which mean the rows hold: 0 none, 1 arithmetic, 2 circular
+	// (a wind direction). HA 2025.11 and later send it; nil from an older one
+	// (TestOracleStatsMerge).
+	MeanType *int `json:"mean_type"`
 }
 
 // Identity reports the statistic id — a metadata row without one cannot be
@@ -67,6 +72,10 @@ type StatisticRow struct {
 	State  *float64    `json:"state"`
 	Sum    *float64    `json:"sum"`
 	Change *float64    `json:"change"`
+	// LastReset is epoch milliseconds on the wire, and null for a meter that
+	// reports none. Only a read in the stored unit has it right: HA 2026.10
+	// converts it like a value (TestOracleStatsMergeWire).
+	LastReset *float64 `json:"last_reset"`
 }
 
 // Identity reports the period start — a row without one cannot be placed on
@@ -80,6 +89,15 @@ func (r *StatisticRow) StartTime() (time.Time, error) { return epochMillis(r.Sta
 
 // EndTime is the period end.
 func (r *StatisticRow) EndTime() (time.Time, error) { return epochMillis(r.End) }
+
+// LastResetTime is when the meter last started over, nil when it reports none.
+func (r *StatisticRow) LastResetTime() *time.Time {
+	if r.LastReset == nil {
+		return nil
+	}
+	t := time.UnixMicro(int64(math.Round(*r.LastReset * 1000))).UTC()
+	return &t
+}
 
 func epochMillis(n json.Number) (time.Time, error) {
 	ms, err := n.Float64()
@@ -157,6 +175,89 @@ func (ws *WSClient) StatisticsMonthChanges(ctx context.Context, ids []string) (m
 		return nil, err
 	}
 	return byID, nil
+}
+
+// StatisticStoredRows returns one statistic's rows from start on — up to end,
+// unless it is zero — at the given period, with every value a recorder row
+// holds, in unit: the unit the rows are stored in, or another of the same
+// class. HA renders in the entity's display unit unless the request names one,
+// so a caller that writes what it read must name it (`stats merge`, #255).
+// unitClass is the statistic's; with none HA has no converter and the rows
+// come as they are stored.
+func (ws *WSClient) StatisticStoredRows(ctx context.Context, id string, start, end time.Time, period string, unitClass, unit *string) ([]StatisticRow, error) {
+	params := map[string]any{
+		"statistic_ids": []string{id},
+		"start_time":    start.UTC().Format(time.RFC3339),
+		"period":        period,
+		"types":         []string{"last_reset", "max", "mean", "min", "state", "sum"},
+	}
+	if !end.IsZero() {
+		params["end_time"] = end.UTC().Format(time.RFC3339)
+	}
+	if unitClass != nil && unit != nil {
+		params["units"] = map[string]string{*unitClass: *unit}
+	}
+	result, err := ws.sendCommand(ctx, "recorder/statistics_during_period", params)
+	if err != nil {
+		return nil, err
+	}
+	var byID map[string][]StatisticRow
+	if err := json.Unmarshal(result, &byID); err != nil {
+		return nil, fmt.Errorf("parsing statistics: %w", err)
+	}
+	if err := degeneracy.Check("recorder/statistics_during_period", &byID); err != nil {
+		return nil, err
+	}
+	return byID[id], nil
+}
+
+// StatisticImportRow is one hour of recorder/import_statistics. An absent
+// value is stored as null.
+type StatisticImportRow struct {
+	Start     string   `json:"start"`
+	LastReset *string  `json:"last_reset,omitempty"`
+	Mean      *float64 `json:"mean,omitempty"`
+	Min       *float64 `json:"min,omitempty"`
+	Max       *float64 `json:"max,omitempty"`
+	State     *float64 `json:"state,omitempty"`
+	Sum       *float64 `json:"sum,omitempty"`
+}
+
+// ImportStatistics writes hourly rows into a statistic, replacing an hour it
+// already holds. HA replaces the statistic's stored metadata with the one the
+// request carries, so meta must be the target's own, whole: a missing
+// mean_type or unit_class would be stored as missing (F4). HA answers when the
+// job is queued, not when it ran — the caller reads the rows back.
+func (ws *WSClient) ImportStatistics(ctx context.Context, meta *StatisticMetadata, rows []StatisticImportRow) error {
+	m := map[string]any{
+		"statistic_id":        meta.StatisticID,
+		"source":              meta.Source,
+		"name":                meta.Name,
+		"unit_of_measurement": meta.StatisticsUnit,
+		"unit_class":          meta.UnitClass,
+		"has_sum":             meta.HasSum,
+	}
+	if meta.MeanType != nil {
+		m["mean_type"] = *meta.MeanType
+	} else {
+		m["has_mean"] = meta.HasMean
+	}
+	_, err := ws.sendCommand(ctx, "recorder/import_statistics", map[string]any{"metadata": m, "stats": rows})
+	return err
+}
+
+// AdjustSumStatistics adds adjustment to every sum of a statistic from start
+// on, hourly and 5-minute rows alike; nothing else of a row changes (F5). HA
+// answers when the job is queued (F16). The request is not idempotent, and
+// sendCommand never repeats one.
+func (ws *WSClient) AdjustSumStatistics(ctx context.Context, id string, start time.Time, adjustment float64, unit *string) error {
+	_, err := ws.sendCommand(ctx, "recorder/adjust_sum_statistics", map[string]any{
+		"statistic_id":                   id,
+		"start_time":                     start.UTC().Format(time.RFC3339),
+		"adjustment":                     adjustment,
+		"adjustment_unit_of_measurement": unit,
+	})
+	return err
 }
 
 // ListStatisticIDs returns the metadata of every statistic HA keeps — the
