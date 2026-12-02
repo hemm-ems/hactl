@@ -200,6 +200,10 @@ func TestRunDashSave_YamlDefaultRefusedBothWays(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "YAML-mode") {
 			t.Fatalf("confirm=%v: want a yaml-mode refusal, got err=%v output:\n%s", confirm, err, buf.String())
 		}
+		// The line it used to blame is one Home Assistant 2026.12 removed (D-356).
+		if strings.Contains(err.Error(), "mode: yaml") || !strings.Contains(err.Error(), "defines it under `lovelace:`") {
+			t.Errorf("confirm=%v: the refusal names a configuration.yaml line the house need not have: %v", confirm, err)
+		}
 		if n := ts.commandCount("lovelace/config/save"); n != 0 {
 			t.Errorf("confirm=%v: save was sent %d time(s), want 0", confirm, n)
 		}

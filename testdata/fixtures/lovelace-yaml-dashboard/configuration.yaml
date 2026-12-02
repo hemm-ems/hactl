@@ -1,0 +1,23 @@
+# A default dashboard kept in YAML by a `lovelace` entry under `dashboards:` -
+# the form Home Assistant 2026.2 introduced and, since 2026.12 removed the
+# top-level `lovelace: mode: yaml` (fixture lovelace-yaml), the only one.
+homeassistant:
+  name: Test Home
+  unit_system: metric
+  time_zone: UTC
+  country: DE
+  latitude: 52.52
+  longitude: 13.405
+  elevation: 34
+
+default_config:
+
+lovelace:
+  resource_mode: yaml
+  dashboards:
+    lovelace:
+      mode: yaml
+      filename: ui-lovelace.yaml
+      title: Overview
+      icon: mdi:view-dashboard
+      show_in_sidebar: true

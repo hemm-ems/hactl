@@ -5,6 +5,8 @@ package integration
 import (
 	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -43,8 +45,8 @@ import (
 //     lovelace/config/delete     → success, and lovelace/config answers
 //     config_not_found again (the auto-generated state is restorable)
 //
-//  3. YAML mode (configuration.yaml `lovelace: {mode: yaml}` + ui-lovelace.yaml,
-//     fixture testdata/fixtures/lovelace-yaml):
+//  3. YAML mode (configuration.yaml `lovelace: dashboards: lovelace: {mode:
+//     yaml, …}` + ui-lovelace.yaml, fixture testdata/fixtures/lovelace-yaml-dashboard):
 //     lovelace/config            → the ui-lovelace.yaml content as JSON, both
 //     with no url_path and with url_path "lovelace" (same document)
 //     lovelace/info              → {"resource_mode":"yaml"}
@@ -54,6 +56,13 @@ import (
 //     [{"title":"Overview",...,"mode":"yaml","filename":"ui-lovelace.yaml",
 //     "url_path":"lovelace"}] — and "lovelace" is a slug no user-created
 //     dashboard can take (lovelace/dashboards/create requires a hyphen).
+//
+//  4. The older top-level option (`lovelace: {mode: yaml}`, fixture
+//     testdata/fixtures/lovelace-yaml), captured 2026-12-02 on both sides of its
+//     removal (core PR 191958, D-356):
+//     2026.11.3                  → exactly state 3
+//     2026.12.0                  → exactly state 1, writable: the key is
+//     ignored (an error is logged) and ui-lovelace.yaml is no dashboard
 // ============================================================================
 
 // rawWS is a minimal raw WebSocket session against HA, used where the oracle
@@ -250,13 +259,75 @@ func TestOracleLovelaceDefaultDashboardStates(t *testing.T) {
 }
 
 // TestOracleLovelaceYamlModeDefault pins the third state: a default dashboard
-// pinned to YAML mode is retrievable but not writable, and — unlike the other
-// two states — it appears in lovelace/dashboards/list itself, under the
-// reserved slug "lovelace". hactl's honest answers on top of that wire:
-// `dash show` renders the views summary, and `dash grep` reports the
-// dashboard exactly once (not once as "(default)" and again as "lovelace").
+// configuration.yaml defines in YAML is retrievable but not writable, and —
+// unlike the other two states — it appears in lovelace/dashboards/list itself,
+// under the reserved slug "lovelace". hactl's honest answers on top of that
+// wire: `dash show` renders the views summary, `dash grep` reports the
+// dashboard exactly once (not once as "(default)" and again as "lovelace"), and
+// a write is refused before Home Assistant is asked. The `dashboards:` form
+// answers the same on every version.
 func TestOracleLovelaceYamlModeDefault(t *testing.T) {
+	assertYamlModeDefault(t, hatest.Start(t, hatest.WithFixture("lovelace-yaml-dashboard")))
+}
+
+// TestOracleLovelaceLegacyYamlModeOption pins the fourth state: what the
+// top-level `lovelace: mode: yaml` does on each side of its removal. Up to
+// 2026.11 it makes the same YAML-mode default; 2026.12 ignores it, so the
+// default is auto-generated, nothing is listed, and a save stores a config —
+// and hactl says that, not that a YAML dashboard exists.
+func TestOracleLovelaceLegacyYamlModeOption(t *testing.T) {
 	inst := hatest.Start(t, hatest.WithFixture("lovelace-yaml"))
+	if !haAtLeast(t, inst, 2026, 12) {
+		assertYamlModeDefault(t, inst)
+		return
+	}
+	ws := dialRawWS(t, inst.URL(), inst.Token())
+	for _, msg := range []map[string]any{
+		{"type": "lovelace/config"},
+		{"type": "lovelace/config", "url_path": "lovelace"},
+	} {
+		env := ws.send(t, msg)
+		if env.Success {
+			t.Fatalf("%v answers a document although the option is removed: %s", msg, env.Result)
+		}
+		if code := env.errCode(t); code != "config_not_found" {
+			t.Errorf("%v: error code %q, want config_not_found", msg, code)
+		}
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(ws.mustSucceed(t, map[string]any{"type": "lovelace/dashboards/list"}).Result, &entries); err != nil {
+		t.Fatalf("parsing dashboards/list: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("dashboards/list = %v, want nothing: the removed option defines no dashboard", entries)
+	}
+
+	if out := runHactlDir(t, inst.Dir(), "dash", "show"); !strings.Contains(out, "auto-generated") {
+		t.Errorf("dash show must report the auto-generated default:\n%s", out)
+	}
+	if out := runHactlDir(t, inst.Dir(), "dash", "ls"); !strings.Contains(out, "no dashboards") {
+		t.Errorf("dash ls must list nothing:\n%s", out)
+	}
+	if out := runHactlDir(t, inst.Dir(), "dash", "grep", "yaml mode oracle"); strings.Contains(out, "views[0]") {
+		t.Errorf("dash grep found a card in a file that is no dashboard here:\n%s", out)
+	}
+
+	// Writable: hactl must not refuse it as YAML-mode.
+	file := filepath.Join(t.TempDir(), "dash.json")
+	if err := os.WriteFile(file, []byte(`{"views":[{"title":"Saved","path":"saved","cards":[]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runHactlDir(t, inst.Dir(), "dash", "save", "--file", file)
+	runHactlDir(t, inst.Dir(), "dash", "save", "--file", file, "--confirm")
+	if env := ws.mustSucceed(t, map[string]any{"type": "lovelace/config"}); !strings.Contains(string(env.Result), "Saved") {
+		t.Errorf("dash save --confirm did not reach Home Assistant: %s", env.Result)
+	}
+}
+
+// assertYamlModeDefault asserts state 3 on an instance whose default dashboard
+// is ui-lovelace.yaml, then what hactl answers on top of it.
+func assertYamlModeDefault(t *testing.T, inst *hatest.Instance) {
+	t.Helper()
 	ws := dialRawWS(t, inst.URL(), inst.Token())
 
 	// Retrievable: no url_path and url_path "lovelace" answer the same document.
@@ -315,5 +386,26 @@ func TestOracleLovelaceYamlModeDefault(t *testing.T) {
 	grep := runHactlDir(t, inst.Dir(), "dash", "grep", "yaml mode oracle")
 	if got := strings.Count(grep, "views[0].cards[0].content"); got != 1 {
 		t.Errorf("dash grep reported the yaml default %d time(s), want exactly 1:\n%s", got, grep)
+	}
+
+	// A write is refused by hactl itself, preview and --confirm alike, naming
+	// where the dashboard is defined in words true of both forms (D-356).
+	file := filepath.Join(t.TempDir(), "dash.json")
+	if err := os.WriteFile(file, []byte(`{"views":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"dash", "save", "--file", file},
+		{"dash", "save", "--file", file, "--confirm"},
+		{"dash", "replace", "yaml mode oracle", "x"},
+	} {
+		_, err := runHactlDirErr(t, inst.Dir(), args...)
+		if err == nil || !strings.Contains(err.Error(), "YAML-mode (configuration.yaml defines it under `lovelace:`)") {
+			t.Errorf("hactl %v: want the YAML-mode refusal, got %v", args, err)
+		}
+	}
+	after := ws.mustSucceed(t, map[string]any{"type": "lovelace/config"})
+	if string(after.Result) != string(envNoPath.Result) {
+		t.Errorf("the YAML default changed under a refused write:\n %s\n %s", envNoPath.Result, after.Result)
 	}
 }

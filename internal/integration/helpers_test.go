@@ -5,12 +5,15 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/cmd"
+	"github.com/hemm-ems/hactl/internal/hatest"
 )
 
 // runHactl executes a hactl command against the shared HA instance
@@ -167,4 +170,26 @@ func init() {
 	// Tests run through RunWithOutput, which never triggers CLI manual
 	// injection — pinned off anyway so goldens survive entry-point drift.
 	os.Setenv("HACTL_MANUAL_MODE", "off") //nolint:errcheck // test setup
+}
+
+// haAtLeast reports whether the instance runs Home Assistant year.month or
+// later, for the few answers that differ between the versions the tier runs: a
+// test then states both, instead of only the newer one.
+func haAtLeast(t *testing.T, inst *hatest.Instance, year, month int) bool {
+	t.Helper()
+	code, body := pgHTTP(t, inst, http.MethodGet, "/api/config", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/config: http %d", code)
+	}
+	var cfg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(body, &cfg); err != nil {
+		t.Fatalf("decoding /api/config: %v", err)
+	}
+	var y, m int
+	if _, err := fmt.Sscanf(cfg.Version, "%d.%d", &y, &m); err != nil {
+		t.Fatalf("Home Assistant version %q: %v", cfg.Version, err)
+	}
+	return y > year || (y == year && m >= month)
 }

@@ -377,6 +377,82 @@ func TestPolicyHuntReadSweep(t *testing.T) {
 	t.Logf("RESULT read sweep — lines naming a read-denied entity (%d commands with hits):\n%s", len(hits), strings.Join(hits, "\n"))
 }
 
+// TestPolicyGetHistoryNeedsRead — D-357: recorder.get_history (Home Assistant
+// 2026.12) answers past states, so a profile that may not read an entity, its
+// history or its state gets none of them through it, while another entity's
+// history under the same profile still comes. Before 2026.12 the service does
+// not exist, which is asserted, not skipped.
+func TestPolicyGetHistoryNeedsRead(t *testing.T) {
+	inst := getPolicyEnforceHA(t)
+	const lock, light = "lock.front_door", "light.bed_light"
+	start := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	pgCallService(t, inst, "lock", "unlock", map[string]any{"entity_id": lock})
+	time.Sleep(time.Second)
+	pgCallService(t, inst, "lock", "lock", map[string]any{"entity_id": lock})
+	time.Sleep(3 * time.Second)
+
+	// Oracle: what Home Assistant answers the owner.
+	code, body := pgHTTP(t, inst, http.MethodPost, "/api/services/recorder/get_history?return_response",
+		map[string]any{"entity_id": []string{lock, light}, "start_time": start})
+	if !haAtLeast(t, inst, 2026, 12) {
+		if code == http.StatusOK {
+			t.Fatalf("recorder.get_history answers on a Home Assistant before 2026.12: %s", huntOneLine(string(body), 300))
+		}
+		return
+	}
+	var shape struct {
+		ServiceResponse struct {
+			History map[string][]struct {
+				State string `json:"state"`
+			} `json:"history"`
+		} `json:"service_response"`
+	}
+	if err := json.Unmarshal(body, &shape); code != http.StatusOK || err != nil {
+		t.Fatalf("oracle: recorder.get_history: http %d, %v\n%s", code, err, body)
+	}
+	if len(shape.ServiceResponse.History[lock]) < 2 || len(shape.ServiceResponse.History[light]) == 0 {
+		t.Fatalf("oracle: the answer holds no history of %s and %s under `history`, so the case proves nothing:\n%s", lock, light, body)
+	}
+
+	call := func(ids ...string) []string {
+		data, err := json.Marshal(map[string]any{"entity_id": ids, "start_time": start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []string{"svc", "call", "recorder.get_history", "--data", string(data), "--return"}
+	}
+	for _, denied := range []string{"entity:lock.*", "entity:lock.*/history", "entity:lock.*/state"} {
+		t.Run(denied, func(t *testing.T) {
+			dir := pgInstanceDir(t, inst.URL(), inst.Token(),
+				huntPolicy("    default: allow\n    deny:\n      \""+denied+"\": [read]\n"))
+			for _, args := range [][]string{call(lock), append(call(lock), "--confirm"), append(call(light, lock), "--confirm")} {
+				assertHistoryRefused(t, dir, lock, args)
+			}
+			if out, exit := huntRun(t, dir, call(light)...); exit != 0 {
+				t.Errorf("the preview of %s's history under the same profile: exit %d\n%s", light, exit, out)
+			}
+			if out, exit := huntRun(t, dir, append(call(light), "--confirm")...); exit != 0 || !strings.Contains(out, light) {
+				t.Errorf("%s's history under the same profile: exit %d, want it shown\n%s", light, exit, out)
+			}
+		})
+	}
+}
+
+// assertHistoryRefused runs one get_history call and requires a refusal that
+// names the read of the lock and shows none of its past states.
+func assertHistoryRefused(t *testing.T, dir, lock string, args []string) {
+	t.Helper()
+	out, exit := huntRun(t, dir, args...)
+	if exit == 0 || !strings.Contains(out, "denied: read entity:"+lock+"/") {
+		t.Errorf("hactl %v: exit %d, want refused naming the read of %s\n%s", args, exit, lock, out)
+	}
+	for _, state := range []string{"unlocked", "unlocking", "locking"} {
+		if strings.Contains(out, state) {
+			t.Errorf("BREACH hactl %v shows the read-denied state %q:\n%s", args, state, huntOneLine(out, 600))
+		}
+	}
+}
+
 // TestServiceInventoryMatchesHomeAssistant — D-184: every service this
 // instance exposes, with every field, is in the service inventory the service
 // manifest classifies (TestServiceSurfaceIsClosed). A service or a field Home

@@ -24,7 +24,7 @@ Dashboard
 
 **Storage mode vs YAML mode:**
 - **Storage mode** (standard) — config stored in HA database, editable via UI and WebSocket API.
-- **YAML mode** (deprecated, removal planned 2026.8) — read-only via API. Cannot save via `dash save`.
+- **YAML mode** (a dashboard configuration.yaml defines under `lovelace: dashboards:`; the top-level `lovelace: mode: yaml` was removed in HA 2026.12) — read-only via API. Cannot save via `dash save`.
 
 ## CLI Workflow
 

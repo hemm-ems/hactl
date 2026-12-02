@@ -4,9 +4,13 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
+	"strings"
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/haapi"
+	"github.com/hemm-ems/hactl/internal/hatest"
 )
 
 // ============================================================================
@@ -135,6 +139,78 @@ func TestClearWiresNullAreaID(t *testing.T) {
 			t.Fatalf("device area_id: null did NOT clear the area — read back as %q, want \"\"", got)
 		}
 	})
+}
+
+// TestOracleRegistryAreaValidation asks what both registries make of an area id
+// that names no area, the empty string included. Up to 2026.11 they store it as
+// given; 2026.12 refuses it (core PR 194231) and leaves the entry as it was.
+// Either way "" is not how an area is cleared — null is, which is what
+// clearAreaWireValue sends, and which works on both.
+func TestOracleRegistryAreaValidation(t *testing.T) {
+	type registry struct {
+		name    string
+		inst    *hatest.Instance
+		updates func(area any) map[string]any
+		get     map[string]any
+	}
+	entityHA, deviceHA := getWriteHA(t), getDeviceWriteHA(t)
+	entity := pickRegisteredEntity(t, writeWS(t, entityHA)).EntityID
+	device := pickAnyDevice(t, oracleWS(t, deviceHA)).ID
+	for _, r := range []registry{
+		{"entity", entityHA, func(area any) map[string]any {
+			return map[string]any{"type": "config/entity_registry/update", "entity_id": entity, "area_id": area}
+		}, map[string]any{"type": "config/entity_registry/list"}},
+		{"device", deviceHA, func(area any) map[string]any {
+			return map[string]any{"type": "config/device_registry/update", "device_id": device, "area_id": area}
+		}, map[string]any{"type": "config/device_registry/list"}},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			ws := dialRawWS(t, r.inst.URL(), r.inst.Token())
+			// The stored value as the wire has it: null and "" are one value
+			// in haapi's structs and two here.
+			stored := func() any {
+				var rows []map[string]any
+				if err := json.Unmarshal(ws.mustSucceed(t, maps.Clone(r.get)).Result, &rows); err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range rows {
+					if row["entity_id"] == entity || row["id"] == device {
+						return row["area_id"]
+					}
+				}
+				t.Fatal("the probed entry is not in the registry")
+				return nil
+			}
+			before := stored()
+			t.Cleanup(func() { ws.send(t, r.updates(before)) })
+			ws.mustSucceed(t, r.updates(nil))
+			validates := haAtLeast(t, r.inst, 2026, 12)
+			for _, area := range []string{"", "no_such_area"} {
+				env := ws.send(t, r.updates(area))
+				assertAreaAnswer(t, area, validates, env.Success, string(env.Error), stored())
+				ws.mustSucceed(t, r.updates(nil))
+				if got := stored(); got != nil {
+					t.Errorf("area_id null left %v stored", got)
+				}
+			}
+		})
+	}
+}
+
+// assertAreaAnswer checks one write of an area id that names no area: refused
+// and nothing stored where Home Assistant validates it, stored as given before.
+func assertAreaAnswer(t *testing.T, area string, validates, accepted bool, wsErr string, stored any) {
+	t.Helper()
+	switch {
+	case validates && accepted:
+		t.Errorf("area_id %q was accepted; 2026.12 refuses an area it does not know", area)
+	case validates && !strings.Contains(wsErr, "not found"):
+		t.Errorf("area_id %q: refused with %s, want `Area … not found`", area, wsErr)
+	case validates && stored != nil:
+		t.Errorf("area_id %q was refused and changed the entry to %v", area, stored)
+	case !validates && (!accepted || stored != area):
+		t.Errorf("area_id %q: stored %v (error %s); up to 2026.11 it is stored as given", area, stored, wsErr)
+	}
 }
 
 // TestClearWiresEmptyLabels asks whether `labels: []` clears an entity's (and a

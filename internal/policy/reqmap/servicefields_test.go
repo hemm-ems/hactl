@@ -211,6 +211,23 @@ var serviceFieldVectors = []vector{
 		checks: []string{"read entity:sensor.power/stats", "control entity:sensor.power", "control service:recorder.get_statistics"},
 	},
 	{
+		name:  "recorder.get_history reads the history and the state of each entity it is asked for (D-357)",
+		req:   rest("POST", "/api/services/recorder/get_history?return_response", `{"entity_id":["sensor.power"],"start_time":"2026-12-01T00:00:00"}`),
+		facts: &reqmap.Facts{Live: fieldLive, Registries: fieldRegistries, Reach: &reqmap.Reach{EntityIDs: []string{"sensor.power"}}},
+		disp:  reqmap.Write, row: svcRow,
+		checks: []string{"read entity:sensor.power/history", "read entity:sensor.power/state",
+			"control entity:sensor.power", "control service:recorder.get_history"},
+	},
+	{
+		name:  "recorder.get_history reads ids as Home Assistant does: comma-separated, any case, gone ones too (D-357)",
+		req:   rest("POST", "/api/services/recorder/get_history?return_response", `{"entity_id":"LOCK.Front_Door, sensor.gone","start_time":"2026-12-01T00:00:00"}`),
+		facts: &reqmap.Facts{Live: fieldLive, Registries: fieldRegistries, Reach: &reqmap.Reach{EntityIDs: []string{"lock.front_door"}}},
+		disp:  reqmap.Write, row: svcRow,
+		checks: []string{"read entity:lock.front_door/history", "read entity:lock.front_door/state",
+			"read entity:sensor.gone/history", "read entity:sensor.gone/state",
+			"control entity:lock.front_door", "control service:recorder.get_history"},
+	},
+	{
 		name:  "shopping_list services act on the shopping list's own entity, which they never name",
 		req:   rest("POST", "/api/services/shopping_list/add_item", `{"name":"milk"}`),
 		facts: fieldFacts(),
@@ -245,6 +262,8 @@ func TestServiceClasses(t *testing.T) {
 		"shopping_list.add_item":       reqmap.ServiceMapped,
 		"homeassistant.turn_on":        reqmap.ServiceMapped,
 		"light.turn_on":                reqmap.ServiceTargetOnly,
+		"recorder.get_history":         reqmap.ServiceMapped,
+		"timer_list.get_timers":        reqmap.ServiceTargetOnly,
 		"conversation.reload":          reqmap.ServiceTargetOnly,
 		"zwave_js.clear_lock_usercode": reqmap.ServiceTargetOnly,
 	} {
