@@ -24,40 +24,7 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	exitCode := m.Run()
-	ha.Stop()
-	if faultyHA != nil {
-		faultyHA.Stop()
-	}
-	if realisticHA != nil {
-		realisticHA.Stop()
-	}
-	if oracleHA != nil {
-		oracleHA.Stop()
-	}
-	if writeHA != nil {
-		writeHA.Stop()
-	}
-	if domainDecodeHA != nil {
-		domainDecodeHA.Stop()
-	}
-	if deviceWriteHA != nil {
-		deviceWriteHA.Stop()
-	}
-	if deviceDeleteHA != nil {
-		deviceDeleteHA.Stop()
-	}
-	if idlessHA != nil {
-		idlessHA.Stop()
-	}
-	if policyEnforceHA != nil {
-		policyEnforceHA.Stop()
-	}
-	if statsHA != nil {
-		statsHA.Stop()
-	}
-	if mergeHA != nil {
-		mergeHA.Stop()
-	}
+	hatest.StopAll(exitCode != 0)
 	if setupBinDir != "" {
 		_ = os.RemoveAll(setupBinDir)
 	}
