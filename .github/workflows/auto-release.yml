@@ -17,6 +17,11 @@ on:
         description: "Override series (e.g. 2026.5). Empty = the series of HA's current stable."
         required: false
         default: ""
+      allow_beta_failure:
+        description: "Release even if the tests fail on HA beta"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: auto-release
@@ -132,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ha-version: [stable, prev, dev]
+        ha-version: [stable, prev, beta, dev]
         include:
           - ha-version: stable
             image: ghcr.io/home-assistant/home-assistant:stable
@@ -140,6 +145,13 @@ jobs:
           - ha-version: prev
             image: ${{ needs.versions.outputs.prev-ha-image }}
             required: true
+          # What beta breaks, stable breaks within the week. HA 2026.12 stopped a
+          # release on the evening it came out, over failures a beta run would
+          # have shown days earlier. Outside the beta week this is stable again.
+          # A scheduled run has no inputs, so beta is required there.
+          - ha-version: beta
+            image: ghcr.io/home-assistant/home-assistant:beta
+            required: ${{ !inputs.allow_beta_failure }}
           - ha-version: dev
             image: ghcr.io/home-assistant/home-assistant:dev
             required: false
@@ -150,21 +162,20 @@ jobs:
           go-version-file: go.mod
 
       - name: Run integration tests
-        if: matrix.required
+        id: int
+        continue-on-error: ${{ !matrix.required }}
         run: make test-int
         env:
           HACTL_HA_IMAGE: ${{ matrix.image }}
 
-      - name: Run integration tests (non-blocking)
-        if: '!matrix.required'
+      - name: Say what a failure means
+        if: always() && steps.int.outcome == 'failure'
         run: |
-          if make test-int; then
-            echo "::notice::HA dev integration tests passed"
-          else
-            echo "::warning::HA dev integration tests failed (non-blocking)"
+          if [ "${{ matrix.required }}" != "true" ]; then
+            echo "::warning::HA ${{ matrix.ha-version }} integration tests failed (non-blocking); this release doesn't list it as tested"
+          elif [ "${{ matrix.ha-version }}" = "beta" ]; then
+            echo "::error::HA beta integration tests failed. Fix them, or start the release with allow_beta_failure if the beta itself is broken."
           fi
-        env:
-          HACTL_HA_IMAGE: ${{ matrix.image }}
 
       - name: Detect HA version from container
         id: detect
@@ -184,12 +195,13 @@ jobs:
           echo "ha_version=${ha_full}" >> "$GITHUB_OUTPUT"
           echo "::notice title=HA Version::Tested against Home Assistant ${ha_full}"
 
+      # Only what passed: the release names these versions as tested.
       - name: Write version artifact
-        if: success()
+        if: steps.int.outcome == 'success'
         run: echo "${{ steps.detect.outputs.ha_version }}" > "ha-version-${{ matrix.ha-version }}.txt"
 
       - name: Upload version artifact
-        if: success()
+        if: steps.int.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ha-version-${{ matrix.ha-version }}
@@ -248,16 +260,8 @@ jobs:
         if: steps.changes.outputs.has_changes == 'true'
         id: tested
         run: |
-          versions=""
-          for f in ha-version-*.txt; do
-            [ -f "$f" ] || continue
-            v=$(cat "$f")
-            if [ -n "$versions" ]; then
-              versions="${versions}, ${v}"
-            else
-              versions="${v}"
-            fi
-          done
+          # beta and stable are usually the same version; name it once.
+          versions=$(cat ha-version-*.txt | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g')
           echo "tested_ha=${versions}" >> "$GITHUB_OUTPUT"
           echo "Tested HA versions: ${versions}"
 
