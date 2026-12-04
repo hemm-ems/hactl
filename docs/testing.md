@@ -419,7 +419,11 @@ The jobs run in parallel; `ci.yml` is the list of them, and each corresponds to 
 - `prev` — the release before current stable, resolved at runtime from Home Assistant's own releases by [`.github/actions/ha-versions`](../.github/actions/ha-versions/action.yml)
 - `dev` — the HA development build
 
-The `stable` and `prev` runs are required: a failure in either one blocks the pull request. The `dev` run is non-blocking — if HA dev introduces a breaking API change overnight, it shows up as a warning in the CI output rather than blocking a merge. This gives us advance notice of upcoming HA changes without making every PR depend on the stability of a pre-release build.
+The `stable` and `prev` runs are required: a failure in either one blocks the pull request. The `dev` run is non-blocking, because Home Assistant's development build can also break through its own bugs. Its job is green even when its tests fail, and the failure is only a warning inside the job, so don't read that check as "dev is fine".
+
+**HA Early Warning** ([`ha-early-warning.yml`](../.github/workflows/ha-early-warning.yml)) is what makes those failures visible. Every day it runs `make test-int` against Home Assistant `beta` and `dev`, and it keeps one open issue per failing lane, labelled `ha-early-warning`, with the version and the failing tests. It comments when the set of failing tests changes, and closes the issue when the lane passes. It exists because the three breaks of Home Assistant 2026.12 sat in the `dev` warnings from 16 November 2026 on, unread, until 2026.12 became `stable` and stopped a release.
+
+The **release workflows** (`patch-release.yml`, `auto-release.yml`) require `stable`, `prev` and `beta`. If the beta itself is broken, start the release with `allow_beta_failure`. A release lists only the Home Assistant versions its tests passed on.
 
 Both required lanes ask Home Assistant which versions those are, rather than deriving them from today's date. The two are not the same question: HA publishes `YYYY.M` in the first week of month M, so from the 1st until that release the calendar month names a series HA has not shipped. The old arithmetic — current month minus one — therefore resolved `prev` to the series `stable` already pointed at for the first week of every month, and the required lane tested the same image twice while the genuine previous release went untested. The tags record it: `v2026.7.15`, cut on 28 July, was tested against `2026.6.4, 2026.7.4`; `v2026.8.0`, cut on 1 August, against `2026.7.4, 2026.7.4`.
 

@@ -1,0 +1,77 @@
+name: HA Early Warning
+
+# Runs the integration tier against the Home Assistant versions nobody has
+# installed yet, every day, and keeps an issue open for as long as one of them
+# breaks hactl. See .github/scripts/ha-early-warning.sh for why a warning inside
+# a green CI job was not enough.
+
+on:
+  schedule:
+    # HA's nightly (`dev`) is built around 02:00 UTC. Off the top of the hour:
+    # GitHub delays or drops schedules at :00 under load.
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ha-early-warning
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Integration Tests (HA ${{ matrix.lane }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # `beta` is the same image as `stable` except in the week before HA's
+        # monthly release. The lane runs all the same, so it needs no calendar.
+        lane: [beta, dev]
+    env:
+      HACTL_HA_IMAGE: ghcr.io/home-assistant/home-assistant:${{ matrix.lane }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # Its own step, so a registry outage is a red run and not an issue that
+      # blames Home Assistant.
+      - name: Pull the HA image
+        id: pull
+        run: |
+          for attempt in 1 2 3; do
+            if docker pull --quiet "$HACTL_HA_IMAGE"; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 30
+          done
+          version=$(docker inspect "$HACTL_HA_IMAGE" --format '{{index .Config.Labels "io.hass.version"}}')
+          echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "::notice title=HA ${{ matrix.lane }}::Home Assistant ${version:-unknown}"
+
+      - name: Run integration tests
+        id: int
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          make test-int 2>&1 | tee test-int.log
+
+      - name: Open, update or close the issue
+        if: always() && steps.pull.outcome == 'success'
+        run: |
+          ./.github/scripts/ha-early-warning.sh \
+            "${{ matrix.lane }}" "${{ steps.int.outcome }}" "$HA_VERSION" test-int.log
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HA_VERSION: ${{ steps.pull.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ github.sha }}

@@ -23,6 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: make lint-workflows
+      - run: ./.github/scripts/ha-early-warning.test.sh
 
   # Lint runs `make lint`, not golangci-lint directly, so CI and a developer's
   # machine cannot lint different things. That mattered: the action ran
@@ -141,7 +142,7 @@ jobs:
           if make test-int; then
             echo "::notice::HA dev integration tests passed"
           else
-            echo "::warning::HA dev integration tests failed (non-blocking)"
+            echo "::warning::HA dev integration tests failed (non-blocking); the HA Early Warning workflow tracks this in an issue"
           fi
         env:
           HACTL_HA_IMAGE: ${{ steps.image.outputs.ha_image }}
