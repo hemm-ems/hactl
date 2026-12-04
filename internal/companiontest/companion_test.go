@@ -24,6 +24,10 @@ func TestWireGuardStatusAndConfig(t *testing.T) {
 	if st.State != "inactive" {
 		t.Errorf("state = %q, want inactive", st.State)
 	}
+	// The field the CLI renders for an inactive tunnel (companion v2026.12.0).
+	if st.StartupRetry == nil || st.StartupRetry.Running {
+		t.Errorf("startup_retry = %+v, want present and not running", st.StartupRetry)
+	}
 
 	// Pushing a config persists it (to /data/wireguard) and returns configured.
 	// We don't start it here — bringing the interface up needs NET_ADMIN, which

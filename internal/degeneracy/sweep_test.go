@@ -107,6 +107,8 @@ var unidentifiedWireStructs = map[string]string{
 	"UnwritableHit": "a row of a list the companion sends only when non-empty (C-19); its " +
 		"location, path and reason are rendered verbatim into the refusal, so a zero decode reads " +
 		"as an empty location in the message rather than as a hit that was not there",
+	"WireGuardStartupRetry": "every field but `running` is optional: `{\"running\": false}` alone is the documented " +
+		"answer when no start is being retried",
 	"WireGuardForward": "every field is optional: `{\"running\": false}` alone is the documented answer " +
 		"when no forward was started, and the counters are honestly zero before the first connection",
 
