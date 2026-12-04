@@ -767,6 +767,17 @@ type WireGuardStatusResponse struct {
 	Peers     []WireGuardPeer   `json:"peers,omitempty"`
 	Monitor   *WireGuardMonitor `json:"monitor,omitempty"`
 	HAForward *WireGuardForward `json:"ha_forward,omitempty"`
+	// StartupRetry is sent for an inactive tunnel only.
+	StartupRetry *WireGuardStartupRetry `json:"startup_retry,omitempty"`
+}
+
+// WireGuardStartupRetry says whether the add-on is still trying to start the
+// tunnel by itself. Only Running is present when it is not.
+type WireGuardStartupRetry struct {
+	Running       bool   `json:"running"`
+	Attempt       int    `json:"attempt,omitempty"`         // attempts made, the one at add-on start included
+	NextRetrySecs *int   `json:"next_retry_secs,omitempty"` // nil while an attempt runs
+	LastError     string `json:"last_error,omitempty"`
 }
 
 // WireGuardForward is Home Assistant's port carried into the tunnel, so a

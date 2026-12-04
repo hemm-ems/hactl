@@ -101,6 +101,7 @@ func runWireguardStatus(ctx context.Context, w io.Writer) error {
 func writeWireguardStatus(w io.Writer, st *companion.WireGuardStatusResponse) {
 	if st.State != "active" {
 		_, _ = fmt.Fprintf(w, "wireguard %s  %s\n", st.Tunnel, st.State)
+		writeWireguardStartupRetry(w, st.StartupRetry)
 		return
 	}
 	_, _ = fmt.Fprintf(w, "wireguard %s  active\n", st.Tunnel)
@@ -116,6 +117,23 @@ func writeWireguardStatus(w io.Writer, st *companion.WireGuardStatusResponse) {
 	}
 	writeWireguardMonitor(w, st.Monitor)
 	writeWireguardForward(w, st.HAForward)
+}
+
+// writeWireguardStartupRetry reports that the add-on is still trying to start
+// the tunnel. With no retry, or a companion that predates the field, "inactive"
+// is the whole answer.
+func writeWireguardStartupRetry(w io.Writer, r *companion.WireGuardStartupRetry) {
+	if r == nil || !r.Running {
+		return
+	}
+	next := "running now"
+	if r.NextRetrySecs != nil {
+		next = "next in " + fmtAge(*r.NextRetrySecs)
+	}
+	_, _ = fmt.Fprintf(w, "  startup  retrying (attempt %d, %s)\n", r.Attempt, next)
+	if r.LastError != "" {
+		_, _ = fmt.Fprintf(w, "    last error  %s\n", r.LastError)
+	}
 }
 
 // writeWireguardForward reports Home Assistant's port carried into the tunnel.

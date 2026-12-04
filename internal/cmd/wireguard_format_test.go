@@ -222,3 +222,39 @@ func TestWriteWireguardStatus_HAForward(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteWireguardStatus_StartupRetry — an inactive tunnel the add-on is still
+// trying to start must not read like one that is simply off (hactl-companion #160).
+func TestWriteWireguardStatus_StartupRetry(t *testing.T) {
+	next := 84
+	for _, tc := range []struct {
+		name  string
+		retry *companion.WireGuardStartupRetry
+		want  string
+	}{
+		{name: "older_companion", want: "wireguard wg0  inactive\n"},
+		{name: "not_retrying", retry: &companion.WireGuardStartupRetry{}, want: "wireguard wg0  inactive\n"},
+		{
+			name: "waiting",
+			retry: &companion.WireGuardStartupRetry{
+				Running: true, Attempt: 3, NextRetrySecs: &next, LastError: "DNS resolution failed for endpoint(s): vpn.example.com",
+			},
+			want: "wireguard wg0  inactive\n" +
+				"  startup  retrying (attempt 3, next in 1m24s)\n" +
+				"    last error  DNS resolution failed for endpoint(s): vpn.example.com\n",
+		},
+		{
+			name:  "attempt_in_progress",
+			retry: &companion.WireGuardStartupRetry{Running: true, Attempt: 4},
+			want:  "wireguard wg0  inactive\n  startup  retrying (attempt 4, running now)\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			writeWireguardStatus(&buf, &companion.WireGuardStatusResponse{Tunnel: "wg0", State: "inactive", StartupRetry: tc.retry})
+			if buf.String() != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", buf.String(), tc.want)
+			}
+		})
+	}
+}

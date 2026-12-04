@@ -2513,7 +2513,7 @@ hactl rtfm --skill policy-setup           # a procedure for an agent, shipped in
 ### WireGuard (companion lifeline)
 
 ```bash
-hactl companion wireguard status                       # tunnel state, handshake, rx/tx, monitor
+hactl companion wireguard status                       # tunnel state, handshake, rx/tx, monitor; while down: startup retries
 hactl companion wireguard config -f peer.conf --confirm # push a .conf (persisted on /data)
 hactl companion wireguard up --confirm                 # bring the tunnel up now
 hactl companion wireguard down --confirm               # bring the tunnel down now
@@ -2523,7 +2523,10 @@ Manages the companion's WireGuard tunnel — the remote lifeline hactl rides ove
 endpoints are Ingress-only (a bare bearer token gets 401); this command handles the
 Supervisor Ingress session auth automatically. Configs persist on the add-on's `/data`
 volume; `up`/`down` only affect the live interface. To have the tunnel return after a
-reboot, set the add-on's `vpn.enabled` option (it reconciles on every add-on (re)start).
+reboot, set the add-on's `vpn.enabled` option (it reconciles on every add-on (re)start). If the
+network is not there at that moment, the add-on keeps trying, at least every 5 minutes;
+`status` of the inactive tunnel then shows `startup  retrying` with the attempt, the next
+try and the last error, and `down --confirm` ends the retries (companion v2026.12.0 or newer).
 Mutations are dry-run by default — pass `--confirm` to apply. Use `--tunnel <name>` for a
 non-default tunnel (default `wg0`). Requires hactl-companion.
 
