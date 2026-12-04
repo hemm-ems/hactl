@@ -12,7 +12,9 @@
 //	    var code int
 //	    ha, code = hatest.StartMain(m, hatest.WithFixture("basic"))
 //	    if code != 0 { os.Exit(code) }
-//	    os.Exit(m.Run())
+//	    code = m.Run()
+//	    hatest.StopAll(code != 0)
+//	    os.Exit(code)
 //	}
 package hatest
 
@@ -96,15 +98,6 @@ func (i *Instance) Exec(ctx context.Context, cmd ...string) (int, string, error)
 	return code, string(out), nil
 }
 
-// Stop terminates the container and cleans up.
-func (i *Instance) Stop() {
-	if i.container != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		_ = i.container.Terminate(ctx)
-	}
-}
-
 // Option configures the HA test container.
 type Option func(*options)
 
@@ -144,7 +137,7 @@ func WithTimeout(d time.Duration) Option {
 
 // StartMain starts an HA container for use in TestMain.
 // Returns the Instance and a non-zero exit code if setup fails.
-// The caller should call os.Exit(m.Run()) after this.
+// The caller runs m.Run(), then StopAll, then os.Exit.
 func StartMain(m *testing.M, opts ...Option) (*Instance, int) {
 	_ = m // unused but kept for symmetry with standard TestMain pattern
 
@@ -157,7 +150,7 @@ func StartMain(m *testing.M, opts ...Option) (*Instance, int) {
 }
 
 // Start starts an HA container for use inside a single test.
-// Registers cleanup via t.Cleanup.
+// Registers cleanup via t.Cleanup; a failed test keeps its rig's directories.
 func Start(t *testing.T, opts ...Option) *Instance {
 	t.Helper()
 
@@ -165,13 +158,13 @@ func Start(t *testing.T, opts ...Option) *Instance {
 	if err != nil {
 		t.Fatalf("hatest: failed to start HA container: %v", err)
 	}
-	t.Cleanup(inst.Stop)
+	t.Cleanup(func() { inst.stop(t.Failed()) })
 	return inst
 }
 
 // StartShared starts an HA container that is NOT tied to a single test's cleanup.
 // Use this when sharing a container across multiple tests via sync.Once.
-// The caller is responsible for calling Stop() when done.
+// StopAll in TestMain stops it.
 func StartShared(t *testing.T, opts ...Option) *Instance {
 	t.Helper()
 
@@ -182,7 +175,7 @@ func StartShared(t *testing.T, opts ...Option) *Instance {
 	return inst
 }
 
-func start(opts ...Option) (*Instance, error) {
+func start(opts ...Option) (_ *Instance, err error) {
 	o := &options{
 		image:   imageFromEnv(),
 		timeout: defaultTimeout,
@@ -201,18 +194,26 @@ func start(opts ...Option) (*Instance, error) {
 		WaitingFor:   wait.ForHTTP("/api/onboarding").WithPort(haPort).WithStartupTimeout(o.timeout),
 	}
 
-	// Mount fixture directory if specified (copy to temp dir to avoid polluting originals)
-	var configDir string
-	if o.fixture != "" {
-		fixtureDir, err := resolveFixtureDir(o.fixture)
+	inst := &Instance{}
+	defer func() {
 		if err != nil {
-			return nil, fmt.Errorf("resolving fixture dir: %w", err)
+			// Once HA has run, its config dir holds the log that says why it
+			// did not come up. Before that there is only a copy of the fixture.
+			inst.discard(inst.container != nil)
+		}
+	}()
+
+	// Mount fixture directory if specified (copy to temp dir to avoid polluting originals)
+	if o.fixture != "" {
+		fixtureDir, fixErr := resolveFixtureDir(o.fixture)
+		if fixErr != nil {
+			return nil, fmt.Errorf("resolving fixture dir: %w", fixErr)
 		}
 		tmpConfig, cpErr := copyFixtureToTemp(fixtureDir)
+		inst.configDir = tmpConfig
 		if cpErr != nil {
 			return nil, fmt.Errorf("copying fixture to temp dir: %w", cpErr)
 		}
-		configDir = tmpConfig
 		req.HostConfigModifier = func(hc *container.HostConfig) {
 			hc.Binds = append(hc.Binds, tmpConfig+":/config")
 		}
@@ -224,6 +225,10 @@ func start(opts ...Option) (*Instance, error) {
 		ContainerRequest: req,
 		Started:          true,
 	})
+	// A container that started but never answered comes back with the error.
+	if container != nil {
+		inst.container = container
+	}
 	if err != nil {
 		return nil, fmt.Errorf("starting container: %w", err)
 	}
@@ -231,12 +236,10 @@ func start(opts ...Option) (*Instance, error) {
 	// Resolve URL
 	host, err := container.Host(ctx)
 	if err != nil {
-		_ = container.Terminate(ctx)
 		return nil, fmt.Errorf("getting container host: %w", err)
 	}
 	port, err := container.MappedPort(ctx, haPort)
 	if err != nil {
-		_ = container.Terminate(ctx)
 		return nil, fmt.Errorf("getting mapped port: %w", err)
 	}
 	baseURL := "http://" + net.JoinHostPort(host, port.Port())
@@ -246,7 +249,6 @@ func start(opts ...Option) (*Instance, error) {
 	// Complete headless onboarding
 	token, err := completeOnboarding(ctx, baseURL)
 	if err != nil {
-		_ = container.Terminate(ctx)
 		return nil, fmt.Errorf("onboarding: %w", err)
 	}
 
@@ -258,25 +260,19 @@ func start(opts ...Option) (*Instance, error) {
 	// a partial entity set — the race behind the flaky auto_ls golden test, which
 	// intermittently saw zero automations. Block until the core reports RUNNING.
 	if waitErr := waitForRunning(ctx, baseURL, token); waitErr != nil {
-		_ = container.Terminate(ctx)
 		return nil, fmt.Errorf("waiting for HA to finish starting: %w", waitErr)
 	}
 	slog.Info("hatest: HA core running")
 
 	// Create temp dir with .env
-	dir, err := createInstanceDir(baseURL, token)
+	inst.dir, err = createInstanceDir(baseURL, token)
 	if err != nil {
-		_ = container.Terminate(ctx)
 		return nil, fmt.Errorf("creating instance dir: %w", err)
 	}
 
-	return &Instance{
-		container: container,
-		url:       baseURL,
-		token:     token,
-		dir:       dir,
-		configDir: configDir,
-	}, nil
+	inst.url, inst.token = baseURL, token
+	register(inst)
+	return inst, nil
 }
 
 // completeOnboarding performs the full headless onboarding sequence:
@@ -553,12 +549,13 @@ func createInstanceDir(baseURL, token string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// The directory is returned with an error too, so the caller can remove it.
 	if err := writeEnvFile(dir, baseURL, token); err != nil {
-		return "", err
+		return dir, err
 	}
 	// Create cache dir
 	if err := os.MkdirAll(filepath.Join(dir, "cache"), 0o750); err != nil {
-		return "", err
+		return dir, err
 	}
 	return dir, nil
 }
@@ -580,7 +577,7 @@ func copyFixtureToTemp(srcDir string) (string, error) {
 		return "", err
 	}
 	if copyErr := copyTree(srcDir, tmpDir); copyErr != nil {
-		return "", copyErr
+		return tmpDir, copyErr
 	}
 	return tmpDir, nil
 }

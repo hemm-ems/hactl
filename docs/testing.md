@@ -88,6 +88,8 @@ Starting a Home Assistant instance is not as simple as `docker run`. HA requires
 
 Starting one container per test would make the suite take 20+ minutes. Instead, each test *package* starts a single container in `TestMain`, shares it across all tests in that package, and tears it down at the end. Tests that only read from HA can safely share a container because they do not interfere with each other.
 
+Each rig has two temp directories: the instance directory behind `Dir()` and the copy of the fixture that Home Assistant fills with `.storage`, its database and its log. Both are removed when the rig stops. A failed test keeps them and logs their paths, and so does `HACTL_KEEP_RIG=1`. A package that shares rigs across tests ends its `TestMain` with `hatest.StopAll`, which stops every rig that is still running.
+
 Write-path tests (those that actually modify HA configuration) are isolated in `write_test.go` and run in a specific order within that file. The error-path tests use a completely separate container with a deliberately broken fixture.
 
 ### Fixtures

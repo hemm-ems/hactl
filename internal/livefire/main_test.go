@@ -124,7 +124,7 @@ func TestMain(m *testing.M) {
 		exit = 1
 	}
 
-	rigHA.Stop()
+	hatest.StopAll(exit != 0)
 	// os.Exit skips deferred calls, so the build directory is removed here.
 	_ = os.RemoveAll(binDir)
 	os.Exit(exit)
