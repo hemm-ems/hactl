@@ -150,3 +150,5 @@ Run `hactl companion status` to diagnose connectivity.
 ---
 
 [Manual](docs/manual.md) · [Setup](docs/setup.md) · [Permission policy](docs/policy.md) · [Local LLMs](docs/local-llm.md) · [LLM tuning notes](docs/llm-tuning.md) · [Testing](docs/testing.md)
+
+Built by [Jan Kipping · kipp.ing](https://kipp.ing)
