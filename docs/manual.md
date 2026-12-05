@@ -491,7 +491,8 @@ the config and dashboard references are renamed, and the others are reported
 `skipped: <reason>` for you to change by hand; hactl never writes the energy
 configuration, so pick the new entity in the Energy dashboard's settings. An
 energy configuration that cannot be read refuses the run as an unread
-dashboard does (`--allow-partial` proceeds); none set up is nothing to search. Under `--json`, the dry run is
+dashboard does (`--allow-partial` proceeds and names it: the preview's `unread`,
+the report's `partial sweep:` line); none set up is nothing to search. Under `--json`, the dry run is
 one plan object; a confirmed run returns the reference report (registry success
 is the exit code).
 
@@ -2226,7 +2227,7 @@ hactl ref validate --exit-code --allow-partial  # gate on what could be read whe
 hactl ref validate --ghosts=false              # count references to restored ghosts as live (old behaviour)
 hactl ref replace sensor.old sensor.new        # dry-run: rename everywhere
 hactl ref replace sensor.old sensor.new --confirm   # apply
-hactl ref replace sensor.old sensor.new --confirm --allow-partial  # apply even when some dashboards can't be scanned/written
+hactl ref replace sensor.old sensor.new --confirm --allow-partial  # apply even when a dashboard or the energy configuration can't be read, or a reference can't be written
 ```
 
 Requires hactl-companion — it is what reads the config directory. `ref` is the
@@ -2401,29 +2402,44 @@ unread dashboard above them.
 `replace` is dry-run until `--confirm` and aborts before writing anything if
 the companion cannot be reached — a rename that silently skips config files is
 the exact failure this command exists to prevent. The **default dashboard is
-included** whenever it has a stored config. Two situations refuse with a
+included** whenever it has a stored config. Three situations refuse with a
 non-zero exit, before any write, unless `--allow-partial` is given: a dashboard
-whose config could not be read (the scan would be silently partial), and
-references in **YAML-mode dashboards**, which HA's API cannot write — under
-`--allow-partial` those are reported `skipped: yaml-mode` and everything else
-is renamed. A confirmed run is idempotent, so re-running after a partial
-failure is safe.
+whose config could not be read, an energy configuration that could not be read
+(either way the scan would be silently partial), and references in **YAML-mode
+dashboards**, which HA's API cannot write — under `--allow-partial` those are
+reported `skipped: yaml-mode` and everything else is renamed. **What went unread
+is said, in the preview and in the result** (D-359): under `--allow-partial` the
+text names each unread source in a `partial sweep: …` line below the
+`searched:` line (`partial sweep: the energy configuration could not be read, so
+references in it are unknown:` and the reason), and the `--json` preview carries
+it in `details.unread` (`energy configuration: <reason>`, one `; `-separated
+clause per source). A confirmed run's `--json` is the bare report, so there the
+scope goes to the log: the `--allow-partial` you passed is the acknowledgement.
+`ent rename --allow-partial` does the same: its preview has `unread`, and the
+reference report after the registry update has the `partial sweep:` lines. A
+confirmed run is idempotent, so re-running after a partial failure is safe.
 
-**What `replace` finds but does not write** (D-263, companion C-19): a
+**What `replace` finds but does not write** (D-263, companion C-19, D-359): a
 reference in an **ESPHome node file** (the change only takes effect after a
-reflash, and a node file is firmware source, not config Home Assistant reloads)
-or in a **config entry's options** (an entry changes through its options flow,
-`hactl config options <entry_id>`, never by editing `.storage`). Both are
-reported, never written. They refuse the run like YAML-mode dashboards do:
+reflash, and a node file is firmware source, not config Home Assistant reloads),
+in a **config entry's options** (an entry changes through its options flow,
+`hactl config options <entry_id>`, never by editing `.storage`), or in the
+**energy configuration** — read as `scan` reads it, every string equal to the
+old value, and changed in the Energy dashboard's settings: hactl does not write
+it (`energy/save_prefs` is unprobed). All three are reported, never written.
+The header then ends `· energy` (`· energy none (not set up)`, `· energy
+unread`). They refuse the run like YAML-mode dashboards do:
 without `--allow-partial` the preview shows the plan and then refuses, and a
 confirmed run refuses before writing anything, naming each reference and why —
 `esphome/livingroom.yaml at sensor[0].entity_id: esphome (reflash needed)`,
 `config_entry:01J… (min_max "Living room avg") at options.entity_ids[0]: config
-entry 01J… (use the options flow)`. Under `--allow-partial` they are rows with
+entry 01J… (use the options flow)`, `energy: device_consumption[0].stat_consumption
+(change it in the Energy dashboard)`. Under `--allow-partial` they are rows with
 status `skipped: <reason>`, and the preview counts them apart from what it would
 rename: `dry-run: would rename "sensor.old" → "sensor.new" (5 occurrence(s));
 not written: 2 (esphome 1, entries 1)`. Rename them by hand: edit and reflash
-the node, step through the helper's options flow.
+the node, step through the helper's options flow, pick the new entity in the
+Energy dashboard's settings.
 
 ### Logs & custom components
 

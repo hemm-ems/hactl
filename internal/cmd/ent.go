@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1630,7 +1629,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 	// Both paths scan first: the preview reports the reference count, and the
 	// confirmed run must refuse a partial dashboard scan BEFORE the registry
 	// write, or the refusal would arrive with the rename already done.
-	refs, unwritable, scope, err := countRenameReferences(ctx, src, oldID, newID)
+	refs, unwritable, scope, energy, err := countRenameReferences(ctx, src, oldID, newID)
 	if err != nil {
 		return err
 	}
@@ -1676,6 +1675,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 			with("references", refs).
 			withIf(len(unwritable) > 0, "unwritable_references", len(unwritable)).
 			withIf(len(unwritable) > 0, "unwritable", renameUnwritableRows(unwritable)).
+			withIf(scope.partial(), "unread", renameScopeDetail(scope)).
 			withIf(len(scope.configRuledOut) > 0, "unread_without_id", strings.Join(scope.ruledOutClauses(), "; ")).
 			withPolicy(note).
 			withHint("use --confirm to rename the registry entry and rewrite every reference "+
@@ -1696,12 +1696,10 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 		_, _ = fmt.Fprintf(w, "renamed registry entry %s -> %s\n", oldID, newID)
 	}
 
-	// The energy rows the scan found ride along to the report, so a rename
-	// --allow-partial names them skipped beside the companion's (D-340).
-	energyRows := slices.DeleteFunc(slices.Clone(unwritable), func(u companion.UnwritableHit) bool {
-		return u.Source != refSourceEnergy
-	})
-	if err := refReplaceRun(ctx, w, oldID, newID, true, flagEntRenameAllowPartial, checked, true, energyRows); err != nil {
+	// The energy read rides along to the report, so a rename --allow-partial
+	// names its rows skipped beside the companion's (D-340), or names it
+	// unread (D-359), without reading it twice.
+	if err := refReplaceRun(ctx, w, oldID, newID, true, flagEntRenameAllowPartial, checked, true, energy); err != nil {
 		var refusal *enforce.DeniedError
 		if errors.As(err, &refusal) {
 			return err // its report already said what was written (D-77)
@@ -1760,25 +1758,25 @@ func renameScopeDetail(scope sweepScope) string {
 // id after a confirmed rename is a dangling pointer left behind a success
 // message. Counting the hits from a partial answer and dropping the reason was
 // how the count could look complete.
-func countRenameReferences(ctx context.Context, src *refSources, target, newID string) (int, []companion.UnwritableHit, sweepScope, error) {
+func countRenameReferences(ctx context.Context, src *refSources, target, newID string) (int, []companion.UnwritableHit, sweepScope, *energyRead, error) {
 	cfgResp, err := src.cc.RefScan(ctx, target, refSearchSources, []string{target})
 	if err != nil {
-		return 0, nil, sweepScope{}, fmt.Errorf("companion ref scan: %w", err)
+		return 0, nil, sweepScope{}, nil, fmt.Errorf("companion ref scan: %w", err)
 	}
 	dashboards, err := src.ws.DashboardList(ctx)
 	if err != nil {
-		return 0, nil, sweepScope{}, fmt.Errorf("listing dashboards: %w", err)
+		return 0, nil, sweepScope{}, nil, fmt.Errorf("listing dashboards: %w", err)
 	}
 	hits, dashScope := scanDashboards(ctx, src.ws, dashboardScanTargets(dashboards), target)
 	unwritable := unwritableFromScan(cfgResp.Hits, newID)
 	writable := len(cfgResp.Hits) - len(unwritable) + len(hits)
 	// The energy configuration, read as `ref scan` reads it (D-285); hactl
 	// never writes it, so every hit is unwritable (D-340).
-	energyRows, _, energyErr := scanEnergyReferences(ctx, src.ws, target)
-	unwritable = append(unwritable, energyUnwritable(energyRows, target, newID)...)
-	scope := sweepScope{askedIDs: []string{target}, dash: dashScope, energyErr: energyErr}
+	energy := refReplaceEnergy(ctx, src.ws, target, newID)
+	unwritable = append(unwritable, energy.hits...)
+	scope := sweepScope{askedIDs: []string{target}, dash: dashScope, energyErr: energy.err}
 	recordSkipped(&scope, cfgResp.Skipped)
-	return writable, unwritable, scope, nil
+	return writable, unwritable, scope, energy, nil
 }
 
 // renameUnwritableRows is the preview's `unwritable` detail: each reference

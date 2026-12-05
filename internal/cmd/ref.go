@@ -322,6 +322,22 @@ func refReplaceWithOptions(ctx context.Context, w io.Writer, oldVal, newVal stri
 	return refReplaceRun(ctx, w, oldVal, newVal, confirm, allowPartial, nil, false, nil)
 }
 
+// energyRead is one read of the energy configuration for a rewrite (D-340,
+// D-359): the references found there, which hactl never writes; the
+// `searched:` header's words for it; and the error when it could not be read.
+type energyRead struct {
+	hits  []companion.UnwritableHit
+	words string
+	err   error
+}
+
+// refReplaceEnergy reads the energy configuration as `ref scan` does (D-285)
+// and turns every hit into a reference the rewrite reports and does not write.
+func refReplaceEnergy(ctx context.Context, ws *haapi.WSClient, oldVal, newVal string) *energyRead {
+	rows, words, err := scanEnergyReferences(ctx, ws, oldVal)
+	return &energyRead{hits: energyUnwritable(rows, oldVal, newVal), words: words, err: err}
+}
+
 // refReplaceRun is ref replace. checked is the plan a composing command (`ent
 // rename`) already checked in this invocation, before its own first write; nil
 // when the rewrite checks its own plan (D-77): under a profile a confirmed run
@@ -329,11 +345,11 @@ func refReplaceWithOptions(ctx context.Context, w io.Writer, oldVal, newVal stri
 // then sends the real one. prechecked says the composing command already
 // refused the references the companion does not write (`ent rename` does, from
 // its scan, before the registry update), so this run asks no dry run for them.
-// found are references the composing command found outside the companion and
-// does not write (`ent rename`'s energy hits, D-340): the report lists them
-// with the companion's unwritable rows.
+// energy is the composing command's own read of the energy configuration
+// (`ent rename`, D-340), so a rename reads it once; nil when this run reads it
+// itself (D-359). Its hits are listed with the companion's unwritable rows.
 func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, confirm, allowPartial bool,
-	checked *refCheckedPlan, prechecked bool, found []companion.UnwritableHit) error {
+	checked *refCheckedPlan, prechecked bool, energy *energyRead) error {
 	// Both sides before anything is contacted: `ref replace . X` planned 2747
 	// rewrites of real config files on the reference instance, because `\b.\b`
 	// matches the dot inside every id. The client refuses this too — this is the
@@ -361,19 +377,23 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 		return fmt.Errorf("listing dashboards: %w", err)
 	}
 	plans, scope := planDashboardReplacements(ctx, src.ws, dashboards, oldVal, newVal)
-
-	// A dashboard that could not be scanned means the rename cannot claim to
-	// cover every reference — a silent skip here is exactly the failure this
-	// command exists to prevent (mirrors `ref validate`'s asymmetric-failure
-	// design: partial is refused unless explicitly allowed).
-	if scope.partial() && !allowPartial {
-		return fmt.Errorf("%d of %d dashboard(s) could not be scanned (%s), so this rename cannot claim to cover "+
-			"every reference; nothing was renamed. Re-run with --allow-partial to rename in what could be read",
-			len(scope.unscanned), scope.total(), strings.Join(scope.unscanned, "; "))
+	// The energy configuration (D-359): read as `ref scan` reads it, never
+	// written — every hit is a reference this run reports and leaves.
+	if energy == nil {
+		energy = refReplaceEnergy(ctx, src.ws, oldVal, newVal)
 	}
-	if scope.partial() {
-		slog.Warn("renaming with a partial dashboard scan (--allow-partial); references in unscanned dashboards are left unchanged",
-			"scanned", scope.scanned, "of", scope.total(), "unscanned", scope.unscanned)
+	sweep := sweepScope{askedIDs: []string{oldVal}, dash: scope, energyErr: energy.err}
+
+	// A dashboard or an energy configuration that could not be read means the
+	// rename cannot claim to cover every reference — a silent skip here is
+	// exactly the failure this command exists to prevent (mirrors `ref
+	// validate`'s asymmetric-failure design: partial is refused unless
+	// explicitly allowed). Under --allow-partial the report names what went
+	// unread (D-359).
+	if sweep.partial() && !allowPartial {
+		return fmt.Errorf("%s could not be read, so this rename cannot claim to cover every reference; "+
+			"nothing was renamed. Re-run with --allow-partial to rename in what could be read: %s",
+			strings.Join(sweep.unreadSources(), " and "), renameScopeDetail(sweep))
 	}
 
 	// References found in YAML-mode dashboards cannot be rewritten over the
@@ -393,7 +413,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// first, as before, and the refusal names every kind of hit.
 	checkPlan := confirm && checked == nil && policySession != nil
 	refuseUnwritable := confirm && !allowPartial
-	if refuseUnwritable && skippedHits > 0 && !checkPlan {
+	if refuseUnwritable && skippedHits > 0 && !checkPlan && len(energy.hits) == 0 {
 		return yamlHitsError(skippedHits, skippedLabels, oldVal)
 	}
 	var dry *companion.RefReplaceResponse
@@ -417,6 +437,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 		if dry != nil {
 			dryUnwritable = dry.Unwritable
 		}
+		dryUnwritable = append(slices.Clone(dryUnwritable), energy.hits...)
 		if refusal := unwritableRefusal(oldVal, skippedHits, skippedLabels, dryUnwritable); refusal != nil {
 			return refusal
 		}
@@ -444,7 +465,8 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	return finishRefReplace(ctx, w, src, refReplaceOutcome{
 		oldVal: oldVal, newVal: newVal, confirm: confirm, allowPartial: allowPartial,
 		plans: plans, skippedHits: skippedHits, skippedLabels: skippedLabels,
-		cfgResp: cfgResp, note: note, checked: checked, dashboardsScanned: scope.scanned, found: found,
+		cfgResp: cfgResp, note: note, checked: checked, dashboardsScanned: scope.scanned, energy: energy,
+		sweep: sweep,
 	})
 }
 
@@ -459,8 +481,11 @@ type refReplaceOutcome struct {
 	note                  *planPolicyNote
 	checked               *refCheckedPlan
 	dashboardsScanned     int
-	// found are the unwritable references the caller found itself (D-340).
-	found []companion.UnwritableHit
+	// energy is the read of the energy configuration (D-340, D-359).
+	energy *energyRead
+	// sweep is what the run read outside the companion: the dashboards and
+	// the energy configuration, with what went unread (D-359).
+	sweep sweepScope
 }
 
 // finishRefReplace reports the rewrite: it refuses a preview over unread
@@ -469,8 +494,8 @@ type refReplaceOutcome struct {
 func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refReplaceOutcome) error {
 	oldVal, newVal, confirm, allowPartial, cfgResp := o.oldVal, o.newVal, o.confirm, o.allowPartial, o.cfgResp
 	// What the run found and does not write: the companion's rows, then the
-	// caller's own (D-340).
-	unwritable := append(slices.Clone(cfgResp.Unwritable), o.found...)
+	// energy configuration's (D-340, D-359).
+	unwritable := append(slices.Clone(cfgResp.Unwritable), o.energy.hits...)
 	// The same failure one level in: the companion answers 200 and names, in
 	// `skipped`, each file the walk could not read. A file that keeps the old id
 	// is a dangling pointer left behind a success message — the companion's own
@@ -494,9 +519,14 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	for _, p := range o.plans {
 		total += len(p.changed)
 	}
-	coverage := searchCoverage{searched: cfgResp.Searched, dashboards: o.dashboardsScanned}
+	coverage := searchCoverage{searched: cfgResp.Searched, dashboards: o.dashboardsScanned, energy: o.energy.words}
+	// Everything that went unread, the companion's skipped files included, is
+	// named where the answer is read (D-359): the `partial sweep:` lines in
+	// text, `unread` in a --json preview, the log beside a --json report.
+	report := o.sweep
+	recordSkipped(&report, cfgResp.Skipped)
 	if total == 0 && len(unwritable) == 0 {
-		reportRuledOutFiles(w, cfgSkipped)
+		reportSweepScope(w, report)
 		return emitEmptyList(w, fmt.Sprintf("%q not found in %s (%s)", oldVal, coverage.searchedWords(), coverage.notSearchedWords()))
 	}
 
@@ -515,6 +545,13 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 		}
 		_, _ = fmt.Fprintln(w, coverage.headerLine())
 	}
+	if !flagJSON || confirm {
+		reportPartialSources(w, report)
+	}
+	unread := ""
+	if report.partial() {
+		unread = renameScopeDetail(report)
+	}
 
 	rows, saveErrs := buildReplaceRows(ctx, src.ws, cfgResp.Changes, o.plans, confirm)
 	for _, u := range unwritable {
@@ -532,7 +569,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	if outside != nil && flagJSON {
 		return renderWrittenOutsidePlan(w, outside)
 	}
-	if err := renderReplaceReport(w, rows, oldVal, newVal, total, len(unwritable), confirm, o.note); err != nil {
+	if err := renderReplaceReport(w, rows, oldVal, newVal, total, len(unwritable), unread, confirm, o.note); err != nil {
 		return err
 	}
 	if !flagJSON {
@@ -594,7 +631,9 @@ func ruledOutReplaceRows(scope sweepScope) [][]string {
 
 // renderReplaceReport renders the merged rows as a table, a dry-run plan
 // object under --json, or the plain table for a confirmed run.
-func renderReplaceReport(w io.Writer, rows [][]string, oldVal, newVal string, total, unwritable int, confirm bool, note *planPolicyNote) error {
+// unread names what went unread for a --json preview (D-359); "" when nothing.
+func renderReplaceReport(w io.Writer, rows [][]string, oldVal, newVal string, total, unwritable int, unread string,
+	confirm bool, note *planPolicyNote) error {
 	// Under --json a preview and a completed rename used to return structurally
 	// identical documents, differing only in a `status` cell reading "pending"
 	// rather than "applied". A caller must be able to tell a plan from a result
@@ -606,6 +645,7 @@ func renderReplaceReport(w io.Writer, rows [][]string, oldVal, newVal string, to
 			with("to", newVal).
 			with("occurrences", total).
 			withIf(unwritable > 0, "not_written", unwritable).
+			withIf(unread != "", "unread", unread).
 			with("rows", rows).
 			withPolicy(note).
 			render(w)
@@ -1211,6 +1251,13 @@ const bareArrayJSON = "--json is a bare array of rows with nowhere to say so"
 // passing --allow-partial, which is itself the acknowledgement.
 func reportSweepScope(w io.Writer, scope sweepScope) {
 	reportRuledOutFiles(w, scope)
+	reportPartialSources(w, scope)
+}
+
+// reportPartialSources is reportSweepScope's `partial sweep: …` half: one
+// line per unread source in text, the log under --json. `ref replace` has its
+// ruled-out files as rows already, so it prints only this half (D-359).
+func reportPartialSources(w io.Writer, scope sweepScope) {
 	if !scope.partial() {
 		return
 	}

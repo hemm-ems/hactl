@@ -318,6 +318,55 @@ func TestE2EEntRenameReportsAnEnergyPref(t *testing.T) {
 	}
 }
 
+// TestE2ERefReplaceReportsAnEnergyPref — #244 (D-359): `ref replace` alone
+// reads the energy configuration as `ent rename` does. A statistic the Energy
+// dashboard uses is named in the preview and refused, a confirmed run refuses
+// before writing, and --allow-partial reports it skipped and leaves the energy
+// configuration as it was.
+func TestE2ERefReplaceReportsAnEnergyPref(t *testing.T) {
+	const source = "sensor.ref244_energy_source"
+	const renamed = "sensor.ref244_energy_renamed"
+	refSrcFlow(t, "template", map[string]any{"next_step_id": "sensor"},
+		map[string]any{"name": "ref244 energy source", "state": "{{ 1 }}"})
+	waitForHAState(t, source)
+	saveEnergyPrefs(t, map[string]any{"device_consumption": []any{map[string]any{"stat_consumption": source}}})
+
+	const where = "energy: device_consumption[0].stat_consumption (change it in the Energy dashboard)"
+	for _, extra := range [][]string{nil, {"--confirm"}} {
+		out, err := runHactlE2E(t, append([]string{"ref", "replace", source, renamed}, extra...)...)
+		t.Logf("ref replace %v (energy), err=%v:\n%s", extra, err, out)
+		if err == nil || !strings.Contains(out, where) || !strings.Contains(out, "nothing was renamed") {
+			t.Errorf("%v: the energy reference was not named in a refusal: %v\n%s", extra, err, out)
+		}
+	}
+
+	out, err := runHactlE2E(t, "ref", "replace", source, renamed, "--confirm", "--allow-partial")
+	t.Logf("ref replace --confirm --allow-partial (energy), err=%v:\n%s", err, out)
+	if err != nil {
+		t.Fatalf("ref replace --allow-partial: %v\n%s", err, out)
+	}
+	for _, want := range []string{"not written: 1 (energy 1)", "· energy",
+		"skipped: change it in the Energy dashboard", "device_consumption[0].stat_consumption"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("--allow-partial report lacks %q:\n%s", want, out)
+		}
+	}
+
+	ws := haapi.NewWSClient(haURL, haToken)
+	if err = ws.Connect(t.Context()); err != nil {
+		t.Fatalf("connecting to HA: %v", err)
+	}
+	defer func() { _ = ws.Close() }()
+	doc, err := ws.EnergyPrefsDocument(t.Context())
+	if err != nil {
+		t.Fatalf("energy/get_prefs: %v", err)
+	}
+	raw, _ := json.Marshal(doc["device_consumption"])
+	if !strings.Contains(string(raw), source) || strings.Contains(string(raw), renamed) {
+		t.Errorf("the energy configuration changed although hactl does not write it: %s", raw)
+	}
+}
+
 // TestE2EEntDeleteNamesAnUnparseableNodeAsAnException — #247, D-342: an
 // ESPHome node file with a real syntax error is skipped by the companion's
 // walk as `unparseable`. Its text names the ghost, so the companion cannot rule
