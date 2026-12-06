@@ -18,7 +18,8 @@ import (
 	"github.com/hemm-ems/hactl/internal/surfaceaudit"
 )
 
-// writeModule lays out a throwaway Go module (no dependencies) and returns its
+// writeModule lays out a throwaway Go module (no dependencies unless the files
+// bring a go.mod of their own — see withWebsocket) and returns its
 // root with symlinks resolved, so the paths go/packages reports and the paths
 // the test computes agree.
 func writeModule(t *testing.T, files map[string]string) string {
@@ -27,7 +28,9 @@ func writeModule(t *testing.T, files map[string]string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files["go.mod"] = "module example.com/fx\n\ngo 1.26\n"
+	if _, ok := files["go.mod"]; !ok {
+		files["go.mod"] = "module example.com/fx\n\ngo 1.26\n"
+	}
 	for rel, src := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
@@ -47,9 +50,13 @@ import (
 	"encoding/json"
 )
 
-type conn interface{ WriteJSON(v any) error }
+// wsConn stands for haapi's gated connection: the one receiver a websocket
+// write is accepted on (D-368).
+type wsConn struct{}
 
-type WSClient struct{ c conn }
+func (c *wsConn) WriteJSON(v any) error { _ = v; return nil }
+
+type WSClient struct{ c *wsConn }
 
 func (ws *WSClient) sendCommand(ctx context.Context, cmdType string, params map[string]any) (json.RawMessage, error) {
 	_, _ = ctx, params

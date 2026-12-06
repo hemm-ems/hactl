@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"sync"
 	"sync/atomic"
@@ -1034,7 +1035,10 @@ func (ws *WSClient) connect(ctx context.Context) error {
 	slog.Debug("connecting to HA websocket", "url", u.String())
 
 	dialer := &websocket.Dialer{
-		Proxy:            websocket.DefaultDialer.Proxy,
+		// What websocket.DefaultDialer carries, spelled out: the default
+		// dialer is a transport with a 45s constant handshake, and a use of
+		// it anywhere is a site of its own on the transport surface (H-23).
+		Proxy:            http.ProxyFromEnvironment,
 		NetDialContext:   (&net.Dialer{Timeout: dialBound()}).DialContext,
 		HandshakeTimeout: handshakeBound(),
 	}

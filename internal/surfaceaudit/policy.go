@@ -237,21 +237,30 @@ func loadTarget(root string, target buildTarget, pathSet map[string]bool) (pkgPa
 // spelling cannot (a *http.Client's Do, a RoundTrip, a type that aliases
 // http.Request).
 func productRequests(root string) ([]requestSite, error) {
+	reqs, _, err := productRequestsAndBuilds(root)
+	return reqs, err
+}
+
+// productRequestsAndBuilds is productRequests, plus the distinct release builds
+// it type-checked, for a surface that goes on to read their SSA.
+func productRequestsAndBuilds(root string) ([]requestSite, []productBuild, error) {
 	files, builds, err := productFiles(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	reqs, err := policyRequests(files)
-	if err != nil {
-		return nil, err
-	}
+	// Both halves report: a send the syntactic half refuses is often a dial the
+	// typed half refuses too, and the reader should see both.
+	reqs, errs := policyRequestsAndErrors(files)
 	helpers := builderHelpers(files)
 	seen := map[string]bool{}
-	var errs []string
+	for _, e := range errs {
+		seen[e] = true
+	}
+	typed := map[string]bool{}
 	for _, b := range builds {
-		berrs, terr := typedSendErrors(root, b, helpers)
+		berrs, terr := typedSendErrors(root, b, helpers, typed)
 		if terr != nil {
-			return nil, terr
+			return nil, nil, terr
 		}
 		for _, e := range berrs {
 			if !seen[e] {
@@ -260,11 +269,24 @@ func productRequests(root string) ([]requestSite, error) {
 			}
 		}
 	}
+	// A product file no release build compiles was read by the syntactic half
+	// only; its connections are checked by spelling, since no type says what
+	// they are (D-368).
+	for _, f := range files {
+		if !typed[filepath.Join(root, filepath.FromSlash(f.rel))] {
+			for _, e := range untypedConnErrors(f) {
+				if !seen[e] {
+					seen[e] = true
+					errs = append(errs, e)
+				}
+			}
+		}
+	}
 	if len(errs) > 0 {
 		sort.Strings(errs)
-		return nil, fmt.Errorf("requests no site can name:\n  %s", strings.Join(errs, "\n  "))
+		return nil, nil, fmt.Errorf("requests no site can name:\n  %s", strings.Join(errs, "\n  "))
 	}
-	return reqs, nil
+	return reqs, builds, nil
 }
 
 // typedSendErrors resolves every identifier of one release build's packages by
@@ -273,7 +295,7 @@ func productRequests(root string) ([]requestSite, error) {
 // (*Client).Do, any RoundTrip — and each http.Request literal, outside the
 // request builders and their helpers. A RoundTrip inside a RoundTrip method is
 // a transport forwarding a request built elsewhere, not a new one.
-func typedSendErrors(root string, b productBuild, helpers map[string]bool) ([]string, error) {
+func typedSendErrors(root string, b productBuild, helpers map[string]bool, typed map[string]bool) ([]string, error) {
 	t := b.targets[0]
 	cfg := &packages.Config{Mode: packages.LoadSyntax, Dir: root, Env: t.env()}
 	pkgs, err := packages.Load(cfg, b.pkgPaths...)
@@ -293,11 +315,13 @@ func typedSendErrors(root string, b productBuild, helpers map[string]bool) ([]st
 			}
 			rel = filepath.ToSlash(rel)
 			dir := filepath.ToSlash(filepath.Dir(rel))
+			typed[abs] = true
 			for _, decl := range file.Decls {
 				for _, fn := range sendUnits(decl) {
 					name := funcName(fn)
 					builds := helpers[dir+"|"+name] || isBuilder(dir, name)
 					errs = append(errs, typedUnitErrors(p, rel, name, fn, builds)...)
+					errs = append(errs, typedConnErrors(p, rel, dir, name, fn)...)
 				}
 			}
 		}
@@ -328,6 +352,160 @@ func typedUnitErrors(p *packages.Package, rel, name string, fn *ast.FuncDecl, bu
 		if what != "" {
 			errs = append(errs, fmt.Sprintf("%s:%d (%s): %s outside the request builders, which no policy site names",
 				rel, p.Fset.Position(n.Pos()).Line, name, what))
+		}
+		return true
+	})
+	return errs
+}
+
+// The connection rule of the policy surface (D-368). Every websocket message
+// leaves through haapi's gated connection — (*wsConn).WriteJSON asks reqgate
+// before it writes — and every connection hactl opens is opened by
+// internal/haapi, where it is bounded by --timeout (H-23) and wired to the gate.
+// The syntactic half keys a WriteJSON by the literal type of its message
+// whatever it is called on, so a raw *websocket.Conn dialled anywhere else and
+// writing a type the manifest already lists used to pass as an existing, proven
+// site while bypassing the gate entirely (lane A, probe E). Resolved by type:
+//
+//   - a websocket write (WriteJSON, WriteMessage, WriteControl, NextWriter,
+//     WritePreparedMessage) and the raw-connection accessors (UnderlyingConn,
+//     NetConn) are accepted only with haapi's wsConn as the receiver, and the
+//     raw connection only inside wsConn's own methods — the gate forwarding
+//     what it decided;
+//   - a dial — gorilla's (*Dialer).Dial/DialContext (DefaultDialer included),
+//     net.Dial*, (*net.Dialer).Dial/DialContext, tls.Dial*,
+//     (*tls.Dialer).Dial/DialContext — anywhere but internal/haapi is an
+//     extractor error.
+//
+// Test rigs (internal/hatest, the fake Supervisor, livefire) dial freely: the
+// binary does not import them, so they are not in the build this reads — by
+// the definition of the product, not by a path list. A product file no release
+// build compiles is checked by spelling instead (untypedConnErrors).
+const (
+	gatedConnType = "wsConn"
+	wsModule      = "github.com/gorilla/websocket"
+)
+
+// wsWriteMethods are the websocket.Conn methods that put a frame on the wire or
+// hand out what does.
+var wsWriteMethods = map[string]bool{
+	"WriteJSON": true, "WriteMessage": true, "WriteControl": true, "NextWriter": true,
+	"WritePreparedMessage": true, "UnderlyingConn": true, "NetConn": true,
+}
+
+// typedConnErrors is the connection rule for one function or initialiser.
+func typedConnErrors(p *packages.Package, rel, dir, name string, fn *ast.FuncDecl) []string {
+	inGate := dir == haapiDir && strings.HasPrefix(name, "(*"+gatedConnType+").")
+	var errs []string
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		f, ok := p.TypesInfo.Uses[id].(*types.Func)
+		if !ok {
+			return true
+		}
+		where := fmt.Sprintf("%s:%d (%s)", rel, p.Fset.Position(id.Pos()).Line, name)
+		if what := dialFunc(f); what != "" && dir != haapiDir {
+			errs = append(errs, where+": "+what+" opens a connection outside "+haapiDir+
+				", the one package whose connections are bounded by --timeout (H-23) and pass the policy gate (H-29)")
+		}
+		if wsWriteMethods[f.Name()] && isMethod(f) {
+			recv := recvNamed(f)
+			switch {
+			case recv != nil && recv.Obj().Name() == gatedConnType && recv.Obj().Pkg() != nil &&
+				strings.HasSuffix(recv.Obj().Pkg().Path(), "/"+haapiDir):
+				// the gated connection: every message it writes is decided first
+			case inGate && recv != nil && recv.Obj().Pkg() != nil && recv.Obj().Pkg().Path() == wsModule:
+				// the gate forwarding what it decided to the raw connection
+			default:
+				errs = append(errs, where+": "+f.FullName()+" is a websocket write that does not go through haapi's gated "+
+					gatedConnType+" — the policy gate never sees it; send through sendCommand or the gated connection")
+			}
+		}
+		return true
+	})
+	return errs
+}
+
+// dialFunc names a function or method that opens a network connection, or "".
+func dialFunc(f *types.Func) string {
+	if f.Pkg() == nil {
+		return ""
+	}
+	path := f.Pkg().Path()
+	recv := recvNamed(f)
+	switch {
+	case path == "net" && recv == nil && strings.HasPrefix(f.Name(), "Dial"):
+		return "net." + f.Name()
+	case path == "crypto/tls" && recv == nil && strings.HasPrefix(f.Name(), "Dial"):
+		return "tls." + f.Name()
+	case (path == "net" || path == "crypto/tls" || path == wsModule) && recv != nil &&
+		recv.Obj().Name() == "Dialer" && strings.HasPrefix(f.Name(), "Dial"):
+		return f.FullName()
+	}
+	return ""
+}
+
+func isMethod(f *types.Func) bool {
+	sig, _ := f.Type().(*types.Signature)
+	return sig != nil && sig.Recv() != nil
+}
+
+// recvNamed is a method's receiver as a named type, through a pointer, or nil.
+func recvNamed(f *types.Func) *types.Named {
+	sig, _ := f.Type().(*types.Signature)
+	if sig == nil || sig.Recv() == nil {
+		return nil
+	}
+	t := sig.Recv().Type()
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = ptr.Elem()
+	}
+	named, _ := types.Unalias(t).(*types.Named)
+	return named
+}
+
+// untypedConnErrors is the connection rule, by spelling, for a product file no
+// release build compiles: any dial or dialer of net, crypto/tls or the
+// websocket package under the name the file imports it by, and any websocket
+// write, outside internal/haapi. Nothing can be resolved there, so everything
+// that could be one is refused.
+func untypedConnErrors(f srcFile) []string {
+	dir := filepath.ToSlash(filepath.Dir(f.rel))
+	if dir == haapiDir {
+		return nil
+	}
+	names := map[string]string{}
+	for _, imp := range f.ast.Imports {
+		path, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		base := map[string]string{"net": "net", "crypto/tls": "tls", wsModule: "websocket"}[path]
+		if base == "" {
+			continue
+		}
+		name := base
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		names[name] = path
+	}
+	var errs []string
+	ast.Inspect(f.ast, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		where := fmt.Sprintf("%s:%d", f.rel, f.fset.Position(sel.Pos()).Line)
+		if pkg, isID := sel.X.(*ast.Ident); isID && names[pkg.Name] != "" &&
+			(strings.HasPrefix(sel.Sel.Name, "Dial") || sel.Sel.Name == "DefaultDialer") {
+			errs = append(errs, where+": "+pkg.Name+"."+sel.Sel.Name+" in a file no release build compiles opens a connection outside "+haapiDir)
+		}
+		if wsWriteMethods[sel.Sel.Name] {
+			errs = append(errs, where+": ."+sel.Sel.Name+" in a file no release build compiles cannot be shown to go through haapi's gated "+gatedConnType)
 		}
 		return true
 	})
@@ -486,6 +664,16 @@ func uniqueSorted(ss []string) []string {
 // recognised by the name each file imports it under, not by the spelling
 // `http`; a dot import of it is refused, since it hides every call it makes.
 func policyRequests(files []srcFile) ([]requestSite, error) {
+	out, errs := policyRequestsAndErrors(files)
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("requests no site can name:\n  %s", strings.Join(errs, "\n  "))
+	}
+	return out, nil
+}
+
+// policyRequestsAndErrors is policyRequests with its refusals as a sorted list,
+// so a caller can report them beside the typed half's.
+func policyRequestsAndErrors(files []srcFile) ([]requestSite, []string) {
 	helpers := builderHelpers(files)
 	var out []requestSite
 	var errs []string
@@ -505,11 +693,8 @@ func policyRequests(files []srcFile) ([]requestSite, error) {
 			}
 		}
 	}
-	if len(errs) > 0 {
-		sort.Strings(errs)
-		return nil, fmt.Errorf("requests no site can name:\n  %s", strings.Join(errs, "\n  "))
-	}
-	return out, nil
+	sort.Strings(errs)
+	return out, errs
 }
 
 // sendUnits returns the bodies a declaration can send from: a function with a

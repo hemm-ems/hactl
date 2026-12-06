@@ -226,6 +226,15 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 			"internal/haapi/transport.go:HTTPClient:http.Client",
 			"internal/haapi/websocket.go:(*WSClient).connect:websocket.Dialer",
 		}},
+		// The two retry helpers the REST clients route every request through,
+		// each gated by the shared predicate. Naming both is the point: H-1 was
+		// enforced against one client for months while the other retried every
+		// POST, and a derivation that found one helper would look green while
+		// proving half the rule.
+		{"retry", surfaceaudit.RetrySurface, []string{
+			"internal/haapi/client.go:(*Client).doWithRetry [gated by httpretry]",
+			"internal/companion/client.go:(*Client).doWithRetry [gated by httpretry]",
+		}},
 		// One key per leg: the schema, the whole-payload read, and the join.
 		// fetchAutomations is the site H-21 was written for — the listing that
 		// died on an entity it does not list.
