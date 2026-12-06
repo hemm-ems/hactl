@@ -2221,8 +2221,10 @@ command (E-7). The request layer then never refuses a confirmed write that the
 command layer allowed; when it does, the command layer's plan was wrong, and
 the refusal is an error that names what was already written — never a log
 line. The write commands are derived, never hand-listed: every `--confirm`
-command, and every entrypoint that reaches a mapped write request or a
-`system:cache` write without one (D-80).
+command, and every entrypoint that reaches a mapped write request without one
+(D-80). The local cache is no write: it is derived, rebuildable state, and
+`cache clear|refresh` are reads (D-360). A read-only MCP server's write class
+is this same set (D-364).
 
 **The pole.** Fail closed, while a profile is in effect: an unmapped mutating
 request is denied (an unmapped read too, from W-2 on, D-145), unparseable is
@@ -2262,8 +2264,8 @@ cited below):**
   `companion.Client` sends (`companion.Endpoints`), plus a scan that no
   `companion.Client` method builds a path outside them) and the command set
   derived from the live cobra tree (every `--confirm` command, plus every
-  entrypoint that reaches a mapped write request or a `system:cache` write
-  without one — derived, never listed). Unclassified, stale and phantom rows
+  entrypoint that reaches a mapped write request without one — derived,
+  never listed). Unclassified, stale and phantom rows
   fail as on every surface. BUILT in stage 2a (see "Enforced by" below): the
   request set is derived from the hactl binary's own packages (test rigs are
   not product), every file of them whatever its build constraints and every
@@ -2283,8 +2285,13 @@ cited below):**
   (`internal/policy/reqmap`) and with `companion.Endpoints`
   (`TestPolicyManifestIsInLockstepWithTheClassifier`), and the command census
   is checked to hold every `--confirm` command plus config show, config
-  flow-inspect, cache clear|refresh, mcp and setup, and none of six read
-  commands (`TestPolicyCommandCensusFindsEveryWriter`).
+  flow-inspect, mcp and setup, and none of eight read commands — cache
+  clear|refresh among them (D-360) — (`TestPolicyCommandCensusFindsEveryWriter`).
+  The MCP gate's read/write class is derived from the command tree by the
+  same predicate and held to the census in both directions, with no
+  exception list (`TestMCPClassIsThePolicyCommandCensus`, D-364); every
+  census member has `--confirm` unless it is one of the justified writers
+  without it (`TestWriteCommandsHaveConfirmFlag`).
 - `TestEveryWriteRequestHasAMapping`: table-driven, one case per mapped write
   row — the request in, the `(resource, verb)` set out; plus the whole-path
   vectors (a dot segment, `%2F`, a placeholder absorbing two segments →
@@ -2393,13 +2400,14 @@ must go red on exactly that command.
   TestWholePathRule, TestUnmappedRequests, TestEveryRowHasAVector.
   Built in stage 2b, registry family (2026-11-01): the plans of `ent` and
   `device set-label|set-area`, `area|floor create|delete`, `label delete`,
-  `config delete|options|flow-start|flow-step|flow-inspect`, `config show`'s
-  probe and `cache clear|refresh` — each the manual's row, checked in the
+  `config delete|options|flow-start|flow-step|flow-inspect` and `config show`'s
+  probe — each the manual's row, checked in the
   preview and under `--confirm` before the first write, refused naming the
   rule (TestRegistryFamilyPlansAreTheManualsTable,
   TestRegistryFamilyRefusesItsPlanNamingTheRule,
   TestRegistryFamilyRefusalJSONIsThePreviewEnvelope,
-  TestConfigShowProbeSkippedWhenDenied, TestCacheClearRefusedKeepsTheCache);
+  TestConfigShowProbeSkippedWhenDenied; the cache's commands are reads since
+  D-360: TestCacheIsReadClassEverywhere);
   the delete cascades planned through the request layer's own mapping
   (D-93: TestRequestChecksIsTheRequestLayersMapping); without a profile each
   preview sends exactly the requests it sent before

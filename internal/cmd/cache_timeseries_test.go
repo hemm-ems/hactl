@@ -127,3 +127,44 @@ func TestRunCacheStatus_JSONReportsTimeseriesCache(t *testing.T) {
 		t.Errorf("timeseries_db_size missing or zero in --json:\n%s", buf.String())
 	}
 }
+
+// TestCacheClearRepairsADamagedCache (D-366c): the cache is derived state
+// (D-360), so `cache clear` is how a damaged one is repaired — a database it
+// cannot open is removed, not a reason to refuse. hactl's own bookkeeping in
+// cache/ (the audit log) survives.
+func TestCacheClearRepairsADamagedCache(t *testing.T) {
+	for _, damaged := range []string{"traces.db", "timeseries.db"} {
+		t.Run(damaged, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("HA_URL=http://localhost:9999\nHA_TOKEN=tok\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cacheDir := filepath.Join(dir, "cache")
+			if err := os.MkdirAll(cacheDir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cacheDir, damaged), []byte(strings.Repeat("half-written ", 500)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			audit := filepath.Join(cacheDir, "policy-audit.log")
+			if err := os.WriteFile(audit, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			withFlagDir(t, dir)
+
+			var buf bytes.Buffer
+			if err := runCacheClear(context.Background(), &buf); err != nil {
+				t.Fatalf("cache clear refused a damaged %s instead of repairing it: %v", damaged, err)
+			}
+			if !strings.Contains(buf.String(), "cache cleared") {
+				t.Errorf("output = %q, want 'cache cleared'", buf.String())
+			}
+			if err := runCacheStatus(context.Background(), &bytes.Buffer{}); err != nil {
+				t.Errorf("the cache does not open after the clear: %v", err)
+			}
+			if _, err := os.Stat(audit); err != nil {
+				t.Errorf("cache clear removed the audit log: %v", err)
+			}
+		})
+	}
+}

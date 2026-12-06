@@ -507,27 +507,6 @@ func rootPostRun(*cobra.Command, []string) error {
 	return finishPolicySession(nil)
 }
 
-// writesWithoutConfirm are the write commands that have no --confirm (the
-// policy write surface's cmd rows, dev/surfaces/policy.manifest): each writes
-// as it runs. `config show` is not one of them here — it is a read command
-// whose probe its plan checks — nor are `setup` and `mcp`, which no session
-// covers. TestWriteCommandsAreThePolicyWriteSurface holds this list and the
-// --confirm commands to the manifest.
-var writesWithoutConfirm = map[string]bool{
-	"hactl config flow-inspect": true,
-	"hactl cache clear":         true,
-	"hactl cache refresh":       true,
-}
-
-// isWriteCommand reports whether cmd is a write command, whose own reads are
-// exempt from read enforcement (D-82): every --confirm command, previewed or
-// confirmed, and the few that write without one. The owner's `agent add` and
-// `policy activate` are not among them: they run without any session
-// (ownerRun, D-163), so there is nothing whose reads to exempt (D-172).
-func isWriteCommand(cmd *cobra.Command) bool {
-	return cmd.Flags().Lookup("confirm") != nil || writesWithoutConfirm[cmd.CommandPath()]
-}
-
 // isPreview reports whether cmd runs as a preview: it has --confirm and it is
 // not set.
 func isPreview(cmd *cobra.Command) bool {

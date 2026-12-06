@@ -9,7 +9,7 @@ import (
 var flagMCPAllowWrites bool
 var flagMCPNoManualInject bool
 
-var mcpCmd = &cobra.Command{
+var mcpCmd = neverOverMCP(&cobra.Command{
 	Use:   "mcp",
 	Short: "Run hactl as an MCP server (stdio)",
 	Long: `Serve hactl over the Model Context Protocol on stdin/stdout, exposing the
@@ -33,13 +33,13 @@ Example client registration:
 		// JSON-RPC stream the transport owns.
 		return mcpserver.Run(cmd.Context(), mcpOptions())
 	},
-}
+})
 
 // mcpOptions is what `hactl mcp` serves with.
 func mcpOptions() mcpserver.Options {
 	return mcpserver.Options{
 		Runner:         RunWithOutputContext,
-		ResolvePath:    FindCommandPath,
+		Resolve:        ResolveMCP,
 		AllowWrites:    flagMCPAllowWrites,
 		NoManualInject: flagMCPNoManualInject,
 		Dir:            flagDir,

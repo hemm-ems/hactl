@@ -147,3 +147,44 @@ func TestGetOrCreate_DifferentPrefixes(t *testing.T) {
 		t.Errorf("second ID has wrong prefix: %q", id2)
 	}
 }
+
+// TestSaveReplacesTheFileWhole (D-366b): Save goes through a temporary file and
+// a rename, so a concurrent reader — another hactl process of the instance —
+// never parses half a registry, and a crash leaves the old one or the new one.
+func TestSaveReplacesTheFileWhole(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ids.json")
+	reg := NewRegistry(path)
+	reg.GetOrCreate("trc", "automation.a/run1")
+	if err := reg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.GetOrCreate("trc", "automation.a/run2")
+	if err = reg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) {
+		t.Error("Save rewrote ids.json in place; a concurrent reader can parse half of it")
+	}
+	if after.Mode().Perm() != 0o600 {
+		t.Errorf("ids.json mode = %v, want 0600", after.Mode().Perm())
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, "*.tmp*")); len(leftovers) != 0 {
+		t.Errorf("temporary files left behind: %v", leftovers)
+	}
+	fresh := NewRegistry(path)
+	if err := fresh.Load(); err != nil {
+		t.Fatalf("loading the saved registry: %v", err)
+	}
+	if _, ok := fresh.Resolve(reg.GetOrCreate("trc", "automation.a/run2")); !ok {
+		t.Error("the saved registry lost an entry")
+	}
+}

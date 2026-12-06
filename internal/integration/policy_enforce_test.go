@@ -950,8 +950,8 @@ profiles:
 		return l.Command == "hactl svc call persistent_notification.create" && !l.DryRun && l.Layer == "request" && l.Allowed
 	})
 
-	// cache clear is itself a checked write (delete system:cache) and never
-	// removes the log.
+	// cache clear is a read (D-360): it checks nothing, writes no audit line,
+	// and never removes the log.
 	if out, cerr := runHactlDirErr(t, dir, "cache", "clear"); cerr != nil {
 		t.Fatalf("cache clear under a profile that does not deny it failed: %v\n%s", cerr, out)
 	}
@@ -962,10 +962,10 @@ profiles:
 	if !bytes.HasPrefix(after, raw) {
 		t.Errorf("cache clear rewrote the audit log instead of appending to it")
 	}
-	if !slices.ContainsFunc(readAuditLines(t, after), func(l pgAuditLine) bool {
-		return l.Command == "hactl cache clear" && l.Resource == "system:cache" && l.Verb == "delete" && l.Allowed
+	if slices.ContainsFunc(readAuditLines(t, after), func(l pgAuditLine) bool {
+		return l.Command == "hactl cache clear"
 	}) {
-		t.Errorf("cache clear's check (delete system:cache) is not in the audit log:\n%s", after)
+		t.Errorf("cache clear wrote an audit line — it is a read and checks no write (D-360):\n%s", after)
 	}
 }
 

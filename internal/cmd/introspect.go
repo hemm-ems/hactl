@@ -4,17 +4,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// FindCommandPath resolves raw CLI args (without the binary name) to the
-// canonical command path, e.g. "hactl ent set-label". Flags may appear
-// anywhere in args; cobra's Find skips them using the registered flag sets.
-func FindCommandPath(args []string) (string, error) {
-	c, _, err := rootCmd.Find(args)
-	if err != nil {
-		return "", err
-	}
-	return c.CommandPath(), nil
-}
-
 // LeafCommandPaths returns the canonical path of every runnable leaf command,
 // e.g. "hactl ent ls". Group commands that only hold subcommands are omitted;
 // groups with their own Run (`hactl log`) are included.

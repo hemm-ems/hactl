@@ -123,7 +123,7 @@ func emittedChecks(t *testing.T) []check {
 // the request vectors, transcribed from the manual's "What each write command
 // checks" table: svc call's deny-only typed checks, the typed create/delete/
 // config edits, the kind-wide creates, the cascades, dash save's views, the
-// config-flow checks, wireguard and the cache.
+// config-flow checks and wireguard. The cache is no write (D-360).
 var commandPlanShapes = []string{
 	"automation: control", "script: control", "helper: control", "template: control", // svc call, typed, deny-only
 	"script:/run control", "service: control", "entity: control",
@@ -139,7 +139,6 @@ var commandPlanShapes = []string{
 	"dashboard: create", "dashboard: delete",
 	"config_entry: delete", "device: delete", "config_entry:/options edit", "config_entry: create", "config_entry: edit",
 	"system:wireguard edit", "system:wireguard control",
-	"system:cache delete", "system:cache edit",
 }
 
 func emittedShapes(t *testing.T) map[string]bool {

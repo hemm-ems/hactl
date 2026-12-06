@@ -67,11 +67,15 @@
 #                                     hand-listed (D-80): each --confirm
 #                                     command of the live cobra tree, plus
 #                                     every entrypoint that reaches a mapped
-#                                     write request or a system:cache write
-#                                     without --confirm (today config show's
-#                                     probe, config flow-inspect, cache
-#                                     clear|refresh), and the two that
+#                                     write request without --confirm (today
+#                                     config show's probe and config
+#                                     flow-inspect), and the two that
 #                                     dispatch or bootstrap (mcp, setup).
+#                                     The local cache is no write: cache
+#                                     clear|refresh are reads (D-360). The
+#                                     MCP gate's write class is held to this
+#                                     set (TestMCPClassIsThePolicyCommandCensus,
+#                                     D-364).
 #                                     Reachability is over the product's SSA
 #                                     call graph from each command's Run and
 #                                     every hook cobra runs around it (its
@@ -81,8 +85,8 @@
 #                                     (surfaceaudit.PolicyCommandSites); the
 #                                     sinks are the client methods sending a
 #                                     write row's request plus the declared
-#                                     system:cache, dispatch and bootstrap
-#                                     APIs — named as APIs, never as commands.
+#                                     dispatch and bootstrap APIs — named as
+#                                     APIs, never as commands.
 #
 # The request half reads every product file whatever its build constraints,
 # function bodies and package-level initialisers alike, and resolves net/http
@@ -1164,8 +1168,9 @@ cmd hactl config flow-start = proven: TestRegistryFamilyRefusesItsPlanNamingTheR
 cmd hactl config flow-step = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
 
 # map: a command without --confirm that drives a flow: its GET runs the
-# flow's current step (D-74, R-5), so it checks the matching write before
-# sending — without --options create and edit on every config_entry id, with
+# flow's current step (D-74, R-5; observed on 2026.12.0, D-365), so it checks
+# the matching write before sending — without --options create and edit on
+# every config_entry id, with
 # --options edit config_entry:{handler}/options (kind-wide when the handler is
 # unknown). Denied -> refused, naming the rule (it has nothing else to do).
 cmd hactl config flow-inspect = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
@@ -1188,15 +1193,12 @@ cmd hactl companion wireguard down = proven: TestWireguardRefusedByItsPlan
 # skipped with a note, never a refusal of config show (D-79).
 cmd hactl config show = proven: TestConfigShowProbeSkippedWhenDenied
 
-# map: delete system:cache (local only, sends nothing; D-79). The audit log
-# survives it.
-cmd hactl cache clear = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
-
-# map: edit system:cache (local write; its HA requests are phase-3 reads;
-# D-79). hactl's implicit bookkeeping writes — id cache, log and timeseries
-# caches, the confirm witness, backups, the instance lock, the audit log — are
-# exempt and are no write site.
-cmd hactl cache refresh = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
+# cache clear and cache refresh are no write site (D-360, withdrawing D-79's
+# system:cache mapping): the cache is derived, rebuildable local state, so
+# both are reads, and refresh's requests to Home Assistant follow the read
+# rules. hactl's implicit bookkeeping writes — id cache, log and timeseries
+# caches, the confirm witness, backups, the instance lock, the audit log —
+# stay exempt and are no write site either (D-79).
 
 # map: exempt (bootstrap). Writes <instance>/.env and probes GET /api/; no
 # policy resource. A broken policy.yaml refuses it like every command outside

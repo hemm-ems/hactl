@@ -23,7 +23,7 @@ var (
 	flagSetupForce bool
 )
 
-var setupCmd = &cobra.Command{
+var setupCmd = neverOverMCP(&cobra.Command{
 	Use:   "setup",
 	Args:  takesNone(),
 	Short: "First-time setup — creates .env in the current directory",
@@ -36,7 +36,7 @@ var setupCmd = &cobra.Command{
 		// would hide prompts until after stdin is fully read (silent hang).
 		return runSetup(cmd.Context(), os.Stdout, os.Stdin)
 	},
-}
+})
 
 func init() {
 	setupCmd.Flags().StringVar(&flagSetupURL, "url", "", "HA URL (with --token: non-interactive setup)")

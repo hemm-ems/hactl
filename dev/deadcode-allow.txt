@@ -18,7 +18,6 @@
 # --- harness -----------------------------------------------------------------
 internal/cmd/root.go RunWithOutput            # harness: the entry point every CLI test drives the cobra tree through
 internal/cmd/introspect.go LeafCommandPaths   # harness: enumerates the cobra tree for the H-10 command-tree walk
-internal/mcpserver/gate.go ClassifiedPaths    # harness: enumerates the write-gate classification for its sweep tests
 internal/companion/discovery.go DiscoveryReasons  # harness: the closed set of discovery failure reasons, so H-24's "each reason names its own fix" can be quantified over the set rather than over the reasons somebody remembered; the product handles one reason at a time and never enumerates them
 
 internal/policy/reqmap/rows.go MatchTemplate    # harness: keys a source path built by concatenation by its classifier row, for the H-29 closure gate (internal/surfaceaudit)

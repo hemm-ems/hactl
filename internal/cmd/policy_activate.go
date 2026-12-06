@@ -24,7 +24,7 @@ import (
 // effect. An agent drafts; the owner, at a terminal of their own, reviews the
 // draft, types its profile name, and only then is policy.yaml replaced.
 
-var policyActivateCmd = &cobra.Command{
+var policyActivateCmd = ownerOnly(&cobra.Command{
 	Use:   "activate <draft>",
 	Short: "Put a draft policy in effect — the owner's command; it needs a terminal and asks for the profile name",
 	Long: "Lint the draft (a broken one is refused), print its review, ask the owner to type the profile name, " +
@@ -37,7 +37,7 @@ var policyActivateCmd = &cobra.Command{
 		// cmd.OutOrStdout(), which would hide the prompt until the answer.
 		return runPolicyActivate(cmd.Context(), os.Stdin, os.Stdout, args[0])
 	},
-}
+})
 
 func init() {
 	policyCmd.AddCommand(policyActivateCmd)

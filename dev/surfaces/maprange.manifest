@@ -58,7 +58,6 @@ internal/cmd/label.go:matchingLabelIDs = exempt: builds a set of label ids consu
 internal/cmd/script.go:normalizeScriptCreateYAML = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
 internal/cmd/script.go:normalizeScriptYAML = exempt: entered only when len(top) == 1, so the walk visits exactly one key — there is no order to observe
 internal/manual/state.go:loadSession = exempt: TTL eviction deletes expired sessions during the walk; nothing renders and the surviving set is order-independent
-internal/mcpserver/gate.go:ClassifiedPaths = exempt: feeds the classification exhaustiveness tests, which compare membership in both directions; per-set slice order is never rendered
 internal/surfaceaudit/scan.go:callArgsMention = exempt: membership scan returning a bool; no order is observable in the answer
 internal/surfaceaudit/partialscope.go:calledNames = exempt: the names collected from the set are sorted before they are returned, so the site note is a function of the code rather than of map order
 internal/hatest/recorder.go:verifyRecorderSchema = exempt: presence check over required columns; which missing column aborts first may vary, but that is the test rig refusing to run, never a command's answer

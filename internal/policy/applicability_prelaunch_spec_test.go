@@ -67,7 +67,7 @@ var applicabilityRows = []struct {
 	{"file:packages/x.yaml/block/b1", nil},
 	{"service:light.turn_on", []policy.Verb{policy.Control}},
 	{"system:wireguard", []policy.Verb{policy.Control, policy.Edit}},
-	{"system:cache", []policy.Verb{policy.Edit, policy.Delete}},
+	{"system:cache", nil}, // the cache is derived state: clearing or refreshing it is a read (D-360)
 	{"system:logs", nil},
 	{"system:check_config", nil},
 	{"system:reload", nil},

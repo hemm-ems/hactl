@@ -392,11 +392,11 @@ func e2eSweepManifest(t *testing.T) (checked map[string]bool, exempt map[string]
 
 func e2eSweepPath(t *testing.T, args []string) string {
 	t.Helper()
-	p, err := cmd.FindCommandPath(args)
+	r, err := cmd.ResolveMCP(args)
 	if err != nil {
 		t.Fatalf("%v resolves to no command: %v", args, err)
 	}
-	return p
+	return r.Path
 }
 
 // ---------------------------------------------------------------------------
@@ -628,8 +628,6 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("auto", "delete", e2eSweepAuto),
 		c("auto", "rollback", e2eSweepAuto),
 		c("rollback", e2eSweepAuto),
-		c("cache", "clear"),
-		c("cache", "refresh"),
 		c("companion", "wireguard", "config", "-f", f(t, "wg0.conf", "[Interface]\nPrivateKey = x\n")),
 		c("companion", "wireguard", "up"),
 		c("companion", "wireguard", "down"),
@@ -679,7 +677,7 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 
 // e2eSweepNoConfirm are the write commands without --confirm.
 var e2eSweepNoConfirm = map[string]bool{
-	"hactl cache clear": true, "hactl cache refresh": true, "hactl config flow-inspect": true,
+	"hactl config flow-inspect": true,
 }
 
 // assertE2ESweepRefused checks one refused run of the binary.
@@ -967,6 +965,9 @@ func TestE2EPolicySweepReadsDenyAllCLI(t *testing.T) {
 		{"auto", "diff", e2eSweepAuto, "-f", diff},
 		{"auto", "ls"},
 		{"auto", "show", "pg_sweep_secret_auto"},
+		// Reads since D-360.
+		{"cache", "clear"},
+		{"cache", "refresh"},
 		{"cache", "status"},
 		{"cc", "logs", "hacs"},
 		{"cc", "ls"},

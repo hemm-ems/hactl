@@ -205,7 +205,7 @@ func TestReadsUnchangedWithoutAReadDeny(t *testing.T) {
 func TestMCPCarriesTheTrailerBesideTheAnswer(t *testing.T) {
 	f := buildContractFixture(t)
 	writePolicyFile(t, f.dir, readsPolicy)
-	srv := mcpserver.NewServer(mcpserver.Options{Runner: RunWithOutputContext, ResolvePath: FindCommandPath, Dir: f.dir, NoManualInject: true})
+	srv := mcpserver.NewServer(mcpserver.Options{Runner: RunWithOutputContext, Resolve: ResolveMCP, Dir: f.dir, NoManualInject: true})
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, serverT, nil)

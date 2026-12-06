@@ -12,8 +12,22 @@ import (
 )
 
 // fakeResolver resolves the leading non-flag tokens against a static tree,
-// mimicking cmd.FindCommandPath closely enough for handler tests.
-func fakeResolver(args []string) (string, error) {
+// mimicking cmd.ResolveMCP closely enough for handler tests.
+// fakeClasses is the fake tree's MCP classes; the real ones are derived from
+// the cobra tree by cmd.ResolveMCP (D-364).
+var fakeClasses = map[string]Class{
+	"hactl":          ClassGroup,
+	"hactl ent":      ClassGroup,
+	"hactl svc":      ClassGroup,
+	"hactl ent ls":   ClassRead,
+	"hactl ent show": ClassRead,
+	"hactl svc call": ClassWrite,
+	"hactl setup":    ClassNever,
+	"hactl version":  ClassRead,
+	"hactl rtfm":     ClassRead,
+}
+
+func fakeResolver(args []string) (Command, error) {
 	known := map[string]bool{
 		"hactl ent ls":   true,
 		"hactl ent show": true,
@@ -34,7 +48,7 @@ func fakeResolver(args []string) (string, error) {
 			path += " " + a
 		}
 	}
-	return path, nil
+	return Command{Path: path, Class: fakeClasses[path]}, nil
 }
 
 func callTool(t *testing.T, opts Options, command string) *mcp.CallToolResult {
@@ -83,7 +97,7 @@ func TestToolHandlerRunsCommand(t *testing.T) {
 			_, _ = fmt.Fprint(w, "id state\nlight.x on\n")
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	}
 	res := callTool(t, opts, "ent ls --domain light")
 	if res.IsError {
@@ -105,7 +119,7 @@ func TestToolHandlerStripsLeadingHactl(t *testing.T) {
 			gotArgs = args
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	}
 	_ = callTool(t, opts, "hactl ent ls")
 	if strings.Join(gotArgs, " ") != "hactl ent ls" {
@@ -120,7 +134,7 @@ func TestToolHandlerPreservesQuotedArgs(t *testing.T) {
 			gotArgs = args
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 		AllowWrites: true,
 	}
 	_ = callTool(t, opts, `svc call light.turn_on --data '{"entity_id": "light.x"}'`)
@@ -137,7 +151,7 @@ func TestToolHandlerInjectsPinnedDir(t *testing.T) {
 		return nil
 	}
 
-	opts := Options{Runner: runner, ResolvePath: fakeResolver, Dir: "/tmp/instance"}
+	opts := Options{Runner: runner, Resolve: fakeResolver, Dir: "/tmp/instance"}
 	_ = callTool(t, opts, "ent ls")
 	if strings.Join(gotArgs, " ") != "hactl --dir /tmp/instance ent ls" {
 		t.Errorf("pinned dir not injected: %v", gotArgs)
@@ -167,7 +181,7 @@ func TestToolHandlerBlocksWritesReadOnly(t *testing.T) {
 			called = true
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	}
 	res := callTool(t, opts, "svc call light.turn_on")
 	if !res.IsError {
@@ -187,7 +201,7 @@ func TestToolHandlerSurfacesRunnerError(t *testing.T) {
 			_, _ = fmt.Fprint(w, "partial output")
 			return errors.New("no .env found")
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	}
 	res := callTool(t, opts, "ent ls")
 	if !res.IsError {
@@ -200,7 +214,7 @@ func TestToolHandlerSurfacesRunnerError(t *testing.T) {
 }
 
 func TestToolHandlerRejectsBadQuoting(t *testing.T) {
-	opts := Options{Runner: nil, ResolvePath: fakeResolver}
+	opts := Options{Runner: nil, Resolve: fakeResolver}
 	res := callTool(t, opts, `ent ls --pattern 'unterminated`)
 	if !res.IsError {
 		t.Fatal("expected IsError result for unparseable command")
@@ -260,7 +274,7 @@ func TestManualInjectedOnFirstResultOnly(t *testing.T) {
 			_, _ = fmt.Fprint(w, "id state\nlight.x on\n")
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	})
 
 	first := textOf(t, call("ent ls"))
@@ -283,7 +297,7 @@ func TestManualNotDoubledWhenRtfmIsFirst(t *testing.T) {
 			_, _ = fmt.Fprint(w, "manual body from rtfm")
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	})
 
 	first := textOf(t, call("rtfm"))
@@ -302,7 +316,7 @@ func TestManualInjectionDisabled(t *testing.T) {
 			_, _ = fmt.Fprint(w, "plain output")
 			return nil
 		},
-		ResolvePath:    fakeResolver,
+		Resolve:        fakeResolver,
 		NoManualInject: true,
 	})
 	if got := textOf(t, call("ent ls")); strings.Contains(got, injectMarker) {
@@ -315,7 +329,7 @@ func TestManualInjectedEvenOnFirstError(t *testing.T) {
 		Runner: func(_ context.Context, _ []string, w io.Writer) error {
 			return errors.New("no .env found")
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	})
 	res := call("ent ls")
 	if !res.IsError {
@@ -341,7 +355,7 @@ func TestToolDescriptionReflectsInjection(t *testing.T) {
 func TestManualResource(t *testing.T) {
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()
-	srv := NewServer(Options{ResolvePath: fakeResolver})
+	srv := NewServer(Options{Resolve: fakeResolver})
 	if _, err := srv.Connect(ctx, serverT, nil); err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
@@ -371,7 +385,7 @@ func TestManualOnFirstErrorLeadsWithTheError(t *testing.T) {
 		Runner: func(_ context.Context, _ []string, _ io.Writer) error {
 			return errors.New("unknown flag: --preview — this command previews by default\nsecond line")
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	})
 	res := call("ent ls --preview")
 	if !res.IsError {
@@ -399,7 +413,7 @@ func TestManualOnFirstSuccessIsUnchanged(t *testing.T) {
 			_, _ = fmt.Fprint(w, "ok\n")
 			return nil
 		},
-		ResolvePath: fakeResolver,
+		Resolve: fakeResolver,
 	})
 	if got := textOf(t, call("ent ls")); !strings.HasPrefix(got, injectMarker) {
 		t.Errorf("a successful first result begins with the manual, got %.200q", got)

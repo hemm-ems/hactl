@@ -826,7 +826,7 @@ func TestPinnedMCPServerRefusesAnotherInstanceDir(t *testing.T) {
 			calls.Add(1)
 			return RunWithOutputContext(ctx, args, w)
 		},
-		ResolvePath:    FindCommandPath,
+		Resolve:        ResolveMCP,
 		Dir:            pinned,
 		NoManualInject: true,
 	})

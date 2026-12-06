@@ -15,7 +15,6 @@ import (
 	"github.com/hemm-ems/hactl/internal/cache"
 	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
-	"github.com/hemm-ems/hactl/internal/policy"
 )
 
 var cacheCmd = family(&cobra.Command{
@@ -128,13 +127,10 @@ func runCacheRefresh(ctx context.Context, w io.Writer, category string) error {
 		return err
 	}
 
-	// A local write with no --confirm, checked before the cache is opened:
-	// refreshing rewrites stored data, so it is edit system:cache (D-79). Its
-	// requests to Home Assistant are reads.
-	if _, perr := checkWritePlan(w, false, newWritePlan("refresh the cache").add(policy.Edit, policy.KindSystem, "cache", "")); perr != nil {
-		return perr
-	}
-
+	// The cache is derived, rebuildable local state: refreshing it destroys no
+	// truth, so it is a read — no write verb, no --confirm, allowed on a
+	// read-only MCP server (D-360). Its requests to Home Assistant are reads
+	// and follow the read rules: what a profile hides is not cached.
 	store, err := cache.Open(ctx, cfg.Dir)
 	if err != nil {
 		return fmt.Errorf("opening cache: %w", err)
@@ -253,29 +249,20 @@ func runCacheClear(ctx context.Context, w io.Writer) error {
 		return err
 	}
 
-	// A local write with no --confirm, checked before anything is removed:
-	// delete system:cache (D-79). hactl's own bookkeeping — the audit log
-	// among it — is never checked, and survives the clear (D-71).
-	if _, perr := checkWritePlan(w, false, newWritePlan("clear the cache").add(policy.Delete, policy.KindSystem, "cache", "")); perr != nil {
-		return perr
-	}
-
-	store, err := cache.Open(ctx, cfg.Dir)
-	if err != nil {
-		return fmt.Errorf("opening cache: %w", err)
-	}
-	defer func() { _ = store.Close() }()
-
-	if err := store.Clear(ctx); err != nil {
-		return fmt.Errorf("clearing cache: %w", err)
-	}
-
-	// Must run before the success line: leaving timeseries.db populated while
-	// printing "cache cleared" is how half the cache survived unnoticed.
-	if err := withTimeseriesStore(ctx, cfg.Dir, func(ts *cache.TSStore) error {
-		return ts.Clear(ctx)
-	}); err != nil {
-		return fmt.Errorf("clearing timeseries cache: %w", err)
+	// The cache is derived, rebuildable local state: clearing it destroys no
+	// truth, so it is a read — no write verb, no --confirm, allowed on a
+	// read-only MCP server (D-360). hactl's own bookkeeping in cache/ — the
+	// audit log among it — is not the cache, and survives the clear (D-71).
+	if err := clearCacheDatabases(ctx, cfg.Dir); err != nil {
+		if !cache.IsDamaged(err) {
+			return err
+		}
+		// A database that is not one any more (a half-written file, a crash)
+		// is what a clear repairs, not a reason to refuse (D-366c).
+		slog.Warn("a cache database is damaged; removing its files", "error", err)
+		if rerr := cache.RemoveFiles(cfg.Dir); rerr != nil {
+			return fmt.Errorf("removing the damaged cache: %w", rerr)
+		}
 	}
 
 	// The stable-ID registry is local cache too, and it indexes exactly the
@@ -288,6 +275,29 @@ func runCacheClear(ctx context.Context, w io.Writer) error {
 	}
 
 	_, _ = fmt.Fprintln(w, "cache cleared")
+	return nil
+}
+
+// clearCacheDatabases empties traces.db (traces, logs, meta) and
+// timeseries.db.
+func clearCacheDatabases(ctx context.Context, instanceDir string) error {
+	store, err := cache.Open(ctx, instanceDir)
+	if err != nil {
+		return fmt.Errorf("opening cache: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	if err := store.Clear(ctx); err != nil {
+		return fmt.Errorf("clearing cache: %w", err)
+	}
+
+	// Must run before the success line: leaving timeseries.db populated while
+	// printing "cache cleared" is how half the cache survived unnoticed.
+	if err := withTimeseriesStore(ctx, instanceDir, func(ts *cache.TSStore) error {
+		return ts.Clear(ctx)
+	}); err != nil {
+		return fmt.Errorf("clearing timeseries cache: %w", err)
+	}
 	return nil
 }
 
