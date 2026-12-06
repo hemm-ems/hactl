@@ -837,6 +837,8 @@ func bulkNoProfileRun(t *testing.T, args []string, body string) string {
 // write before its first write — the golden was re-recorded for that. D-302
 // did the same for `dash save`: its preview always reads the stored config for
 // the diff and the stale-write guard, and its --confirm reads the save back.
+// D-359 added the energy configuration to `ref replace`'s `searched:` line
+// (the rig has none set up, so it reads `energy none (not set up)`).
 func TestBulkWritesWithoutAProfileAreUnchanged(t *testing.T) {
 	want, err := os.ReadFile(bulkNoProfileGolden)
 	if err != nil {

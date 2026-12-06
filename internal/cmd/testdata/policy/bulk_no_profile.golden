@@ -1,6 +1,6 @@
 $ hactl ref replace sensor.old sensor.new
 dry-run: would rename "sensor.old" → "sensor.new" (3 occurrence(s))
-searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
+searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard · energy none (not set up) (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
 source     location          path                       status 
 config     automations.yaml  [0].triggers[0].entity_id  pending
 dashboard  (default)         views[0].cards[0].entity   pending
@@ -55,7 +55,7 @@ ws lovelace/dashboards/list: 1
 ----
 $ hactl ref replace sensor.old sensor.new --confirm
 renamed "sensor.old" → "sensor.new" (3 occurrence(s))
-searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
+searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard · energy none (not set up) (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
 source     location          path                       status 
 config     automations.yaml  [0].triggers[0].entity_id  applied
 dashboard  (default)         views[0].cards[0].entity   saved  
@@ -135,7 +135,7 @@ ws lovelace/dashboards/list: 1
 $ hactl ent rename sensor.old sensor.new --confirm
 renamed registry entry sensor.old -> sensor.new
 renamed "sensor.old" → "sensor.new" (3 occurrence(s))
-searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
+searched: the config files Home Assistant loads (configuration.yaml and everything it includes) or any dashboard · energy none (not set up) (not searched: esphome/, blueprints, custom_components, config-entry options (helpers made in the UI), the registry and states; the companion does not report which sources it searched (an older version))
 source     location          path                       status 
 config     automations.yaml  [0].triggers[0].entity_id  applied
 dashboard  (default)         views[0].cards[0].entity   saved  
