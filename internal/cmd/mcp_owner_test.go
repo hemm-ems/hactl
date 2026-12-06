@@ -17,6 +17,12 @@ import (
 // runner, pinned to dir with --allow-writes — the agent's own setup.
 func mcpCall(t *testing.T, dir, command string) (string, bool) {
 	t.Helper()
+	return mcpCallWith(t, dir, command, true)
+}
+
+// mcpCallWith is mcpCall on a server started with or without --allow-writes.
+func mcpCallWith(t *testing.T, dir, command string, allowWrites bool) (string, bool) {
+	t.Helper()
 	// RunWithOutputContext leaves the tool call's (cancelled) context on
 	// rootCmd; a later Execute() in this test binary would inherit it and end
 	// at once with "context canceled". In a real process nothing runs after
@@ -25,8 +31,8 @@ func mcpCall(t *testing.T, dir, command string) (string, bool) {
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	srv := mcpserver.NewServer(mcpserver.Options{
-		Runner: RunWithOutputContext, ResolvePath: FindCommandPath,
-		AllowWrites: true, NoManualInject: true, Dir: dir, Version: "test",
+		Runner: RunWithOutputContext, Resolve: ResolveMCP,
+		AllowWrites: allowWrites, NoManualInject: true, Dir: dir, Version: "test",
 	})
 	ss, err := srv.Connect(ctx, serverT, nil)
 	if err != nil {

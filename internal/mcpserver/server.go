@@ -24,9 +24,10 @@ type Options struct {
 	// binary name (cmd.RunWithOutputContext). The context comes from the
 	// MCP request, so client cancellation reaches the command.
 	Runner func(ctx context.Context, args []string, w io.Writer) error
-	// ResolvePath maps raw args (without binary name) to a canonical
-	// command path like "hactl ent set-label" (cmd.FindCommandPath).
-	ResolvePath func(args []string) (string, error)
+	// Resolve maps raw args (without binary name) to the canonical command
+	// path, like "hactl ent set-label", and the line's MCP class, derived
+	// from the command tree (cmd.ResolveMCP, D-364).
+	Resolve func(args []string) (Command, error)
 	// AllowWrites permits mutating commands.
 	AllowWrites bool
 	// NoManualInject disables prepending the manual to the first tool
@@ -193,11 +194,12 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 			tokens = append([]string{"--dir", opts.Dir}, tokens...)
 		}
 
-		path, err := opts.ResolvePath(tokens)
+		resolved, err := opts.Resolve(tokens)
 		if err != nil {
 			return nil, nil, fmt.Errorf("unknown command %q: %w", in.Command, err)
 		}
-		if d, reason := Gate(path, opts.AllowWrites); d != Allowed {
+		path := resolved.Path
+		if d, reason := Gate(resolved, opts.AllowWrites); d != Allowed {
 			return nil, nil, fmt.Errorf("%s", reason)
 		}
 

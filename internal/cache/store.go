@@ -4,14 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // CGO-free SQLite driver
+	"modernc.org/sqlite" // CGO-free SQLite driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Store provides SQLite-backed caching for traces and a JSONL ring buffer for logs.
@@ -62,6 +65,91 @@ type Status struct {
 // maxLogLines is the maximum number of log lines to keep in the ring buffer.
 const maxLogLines = 10000
 
+// The cache's two databases, in <instance>/cache.
+const (
+	tracesDB     = "traces.db"
+	timeseriesDB = "timeseries.db"
+	logsFile     = "logs.jsonl"
+)
+
+// busyTimeoutMS is how long a cache database waits for another process's
+// write lock before giving up (D-366a). Every hactl process of an instance —
+// a terminal, an MCP server — shares the cache (H-26); without a wait, the
+// second writer failed at once with "database is locked".
+const busyTimeoutMS = 5000
+
+// dsn is the connection string for a cache database: the busy timeout is set
+// on every connection the pool opens, not only on the first. A plain path, not
+// a file: URI, so the driver takes it verbatim (no percent-decoding); the
+// driver cuts a plain path at its first '?' with or without this suffix.
+func dsn(path string) string {
+	return path + "?_pragma=busy_timeout(" + strconv.Itoa(busyTimeoutMS) + ")"
+}
+
+// writeFileAtomic replaces path with data through a temporary file in the
+// same directory and a rename (D-366b): a reader sees the old file or the new
+// one, never half of either, and a crash leaves one of them whole.
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// RemoveFiles deletes the files the cache package keeps — traces.db and
+// timeseries.db with their -wal and -shm files, and logs.jsonl — and nothing
+// else in the cache directory: hactl's own bookkeeping there (the audit log,
+// the confirm witness, the id registry) is not the cache package's. It is how
+// `cache clear` repairs a database it cannot open (D-366c): the cache is
+// derived state (D-360), so a damaged one is removed rather than refused.
+func RemoveFiles(instanceDir string) error {
+	cacheDir := filepath.Join(instanceDir, "cache")
+	names := []string{
+		logsFile,
+		tracesDB, tracesDB + "-wal", tracesDB + "-shm",
+		timeseriesDB, timeseriesDB + "-wal", timeseriesDB + "-shm",
+	}
+	for _, name := range names {
+		p := filepath.Clean(filepath.Join(cacheDir, name))
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("removing %s: %w", p, err)
+		}
+	}
+	return nil
+}
+
+// IsDamaged reports whether err says a cache database file is not a database
+// or is corrupt — the two answers a half-written or overwritten file gets,
+// and the only ones `cache clear` repairs by removing the file (D-366c). A
+// lock held by another process is not damage: it is waited for (busy_timeout)
+// and then reported.
+func IsDamaged(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Code() & 0xff {
+	case sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT:
+		return true
+	}
+	return false
+}
+
 // Open opens or creates the cache in the given instance directory.
 // Creates the cache/ subdirectory and traces.db if needed.
 func Open(ctx context.Context, instanceDir string) (*Store, error) {
@@ -70,8 +158,8 @@ func Open(ctx context.Context, instanceDir string) (*Store, error) {
 		return nil, fmt.Errorf("creating cache directory: %w", err)
 	}
 
-	dbPath := filepath.Join(cacheDir, "traces.db")
-	db, err := sql.Open("sqlite", dbPath)
+	dbPath := filepath.Join(cacheDir, tracesDB)
+	db, err := sql.Open("sqlite", dsn(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("opening cache database: %w", err)
 	}
@@ -84,7 +172,7 @@ func Open(ctx context.Context, instanceDir string) (*Store, error) {
 	s := &Store{
 		db:      db,
 		dir:     cacheDir,
-		logPath: filepath.Join(cacheDir, "logs.jsonl"),
+		logPath: filepath.Join(cacheDir, logsFile),
 	}
 
 	if err := s.migrate(ctx); err != nil {
@@ -246,7 +334,7 @@ func (s *Store) TrimLogs() error {
 		return nil
 	}
 	trimmed := lines[len(lines)-maxLogLines:]
-	return os.WriteFile(s.logPath, []byte(strings.Join(trimmed, "\n")+"\n"), 0o600) //nolint:gosec // logPath is constructed from user-provided instanceDir by design
+	return writeFileAtomic(filepath.Clean(s.logPath), []byte(strings.Join(trimmed, "\n")+"\n"))
 }
 
 // SetMeta sets a metadata key-value pair.
@@ -280,7 +368,7 @@ func (s *Store) GetStatus(ctx context.Context) (*Status, error) {
 	tracesSync, _ := s.GetMeta(ctx, "traces_sync")
 	logsSync, _ := s.GetMeta(ctx, "logs_sync")
 
-	dbPath := filepath.Join(s.dir, "traces.db")
+	dbPath := filepath.Join(s.dir, tracesDB)
 	dbSize := int64(0)
 	if fi, statErr := os.Stat(dbPath); statErr == nil {
 		dbSize = fi.Size()
@@ -325,7 +413,7 @@ func (s *Store) RefreshTraces(ctx context.Context, traces []TraceRecord) error {
 
 // RefreshLogs replaces the log ring buffer with new data.
 func (s *Store) RefreshLogs(ctx context.Context, logText string) error {
-	if err := os.WriteFile(filepath.Clean(s.logPath), []byte(logText), 0o600); err != nil {
+	if err := writeFileAtomic(filepath.Clean(s.logPath), []byte(logText)); err != nil {
 		return fmt.Errorf("writing logs: %w", err)
 	}
 	return s.SetMeta(ctx, "logs_sync", time.Now().UTC().Format(time.RFC3339))

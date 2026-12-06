@@ -12,65 +12,130 @@ import (
 	"github.com/hemm-ems/hactl/internal/mcpserver"
 )
 
-// TestMCPGateExhaustive keeps the MCP gate and the command tree in lockstep:
-// every runnable command must be classified (a new command added without a
-// gate entry fails here, not at runtime), and every gate entry must still
-// exist (catches renames and removals).
-func TestMCPGateExhaustive(t *testing.T) {
-	leaves := map[string]bool{}
-	for _, p := range LeafCommandPaths() {
-		leaves[p] = true
+// mcpResolve resolves a command line as the MCP server does.
+func mcpResolve(t *testing.T, line string) mcpserver.Command {
+	t.Helper()
+	r, err := ResolveMCP(strings.Fields(line))
+	if err != nil {
+		t.Fatalf("ResolveMCP(%q): %v", line, err)
 	}
+	return r
+}
 
-	classified := map[string]string{}
-	for set, paths := range mcpserver.ClassifiedPaths() {
-		for _, p := range paths {
-			classified[p] = set
+// TestMCPClassCoversTheTree: every command of the tree has an MCP class
+// (D-364) — a runnable command is never a group and never unclassified, and a
+// family that only holds commands is a group, which prints its help. A new
+// command needs no gate entry: its class follows from what it is.
+func TestMCPClassCoversTheTree(t *testing.T) {
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, child := range c.Commands() {
+			walk(child)
+		}
+		if c == rootCmd {
+			return
+		}
+		got := mcpResolve(t, strings.TrimPrefix(c.CommandPath(), "hactl "))
+		if got.Path != c.CommandPath() {
+			t.Errorf("%q resolves to %q", c.CommandPath(), got.Path)
+		}
+		switch leaf := slices.Contains(LeafCommandPaths(), c.CommandPath()); {
+		case got.Class == mcpserver.ClassUnknown:
+			t.Errorf("%q has no MCP class", c.CommandPath())
+		case leaf && got.Class == mcpserver.ClassGroup:
+			t.Errorf("runnable command %q is classified as a group", c.CommandPath())
+		case !leaf && got.Class != mcpserver.ClassGroup && got.Class != mcpserver.ClassNever:
+			t.Errorf("family %q is %v, want a group", c.CommandPath(), got.Class)
 		}
 	}
+	walk(rootCmd)
+}
 
-	for p := range leaves {
-		// Cobra adds completion subcommands lazily on Execute; the gate
-		// blocks the whole subtree by prefix.
-		if strings.HasPrefix(p, "hactl completion ") {
+// TestMCPClassIsThePolicyCommandCensus (D-364) holds the MCP gate's write
+// class to the permission policy's derived write census (D-80), in both
+// directions: a command the policy checks as a write is a write over MCP —
+// by itself, or with its write flag set — or is never run there; and no
+// command is a write over MCP that the policy does not check as one. A write
+// flag on a command outside the census is an error too. There is no exception
+// list: what differs between the two would be a hole in one of them.
+func TestMCPClassIsThePolicyCommandCensus(t *testing.T) {
+	census := map[string]bool{}
+	for _, s := range policyCommandCensus(t) {
+		census[s.Key] = true
+	}
+	for path := range census {
+		if _, _, err := rootCmd.Find(strings.Fields(path)[1:]); err != nil {
+			t.Errorf("census member %q is no command of the tree: %v", path, err)
+		}
+	}
+	for _, path := range LeafCommandPaths() {
+		if strings.HasPrefix(path, "hactl completion ") {
 			continue
 		}
-		set, ok := classified[p]
-		if !ok {
-			t.Errorf("command %q is not classified in internal/mcpserver/gate.go; add it to readCommands, writeCommands, or alwaysBlocked", p)
-			continue
+		c, _, err := rootCmd.Find(strings.Fields(path)[1:])
+		if err != nil {
+			t.Fatalf("%q: %v", path, err)
 		}
-		if set == "group" {
-			t.Errorf("runnable command %q is classified as a group; move it to readCommands, writeCommands, or alwaysBlocked", p)
+		base, _ := mcpClass(c, nil)
+		var line []string
+		for _, f := range writeFlags(c) {
+			line = append(line, "--"+f)
 		}
-	}
-
-	for p, set := range classified {
-		if leaves[p] {
-			continue
-		}
-		// Groups and cobra's lazily-added builtins (help, completion)
-		// are not leaves; verify they at least resolve to a command.
-		if set == "group" || p == "hactl help" || p == "hactl completion" {
-			args := strings.Fields(p)[1:] // drop "hactl"
-			if _, err := FindCommandPath(args); err != nil && set == "group" {
-				t.Errorf("gate classifies %q (%s) but no such command exists", p, set)
+		flagged, _ := mcpClass(c, line)
+		switch {
+		case census[path]:
+			if base != mcpserver.ClassWrite && base != mcpserver.ClassNever && base != mcpserver.ClassOwner &&
+				flagged != mcpserver.ClassWrite {
+				t.Errorf("%q is a write in the policy's census but runs on a read-only MCP server "+
+					"(mark it writesWithoutConfirm, or the flag that writes with writeFlag)", path)
 			}
-			continue
+		case base == mcpserver.ClassWrite || flagged == mcpserver.ClassWrite:
+			t.Errorf("%q is a write over MCP but no write in the policy's census: one of them is wrong", path)
 		}
-		t.Errorf("gate classifies %q (%s) but no such command exists; remove the stale entry", p, set)
+		if len(line) > 0 && !census[path] {
+			t.Errorf("%q has write flags %v but is not in the policy's census", path, line)
+		}
 	}
 }
 
-// TestMCPFindCommandPathSkipsFlags ensures flags interleaved before the
-// subcommand do not break resolution (models often put --dir first).
-func TestMCPFindCommandPathSkipsFlags(t *testing.T) {
-	path, err := FindCommandPath([]string{"--dir", "/tmp/x", "ent", "ls", "--domain", "light"})
-	if err != nil {
-		t.Fatalf("FindCommandPath: %v", err)
+// TestMCPGateRefusesTheFlowWritesReadOnly (D-365, D-360): a read-only server
+// refuses `config flow-inspect` and `config show --probe-options-flow`, each a
+// request that runs a flow step; it runs a plain `config show`, the cache's
+// commands, and a bare family, which prints its help.
+func TestMCPGateRefusesTheFlowWritesReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		line      string
+		class     mcpserver.Class
+		writeFlag string
+		decision  mcpserver.Decision
+	}{
+		{"config flow-inspect cf1", mcpserver.ClassWrite, "", mcpserver.BlockedReadOnly},
+		{"config flow-inspect cf1 --options", mcpserver.ClassWrite, "", mcpserver.BlockedReadOnly},
+		{"config show e1 --probe-options-flow", mcpserver.ClassWrite, "--probe-options-flow", mcpserver.BlockedReadOnly},
+		{"config show --probe-options-flow=true e1", mcpserver.ClassWrite, "--probe-options-flow", mcpserver.BlockedReadOnly},
+		{"config show e1 --probe-options-flow=false", mcpserver.ClassRead, "", mcpserver.Allowed},
+		{"config show e1", mcpserver.ClassRead, "", mcpserver.Allowed},
+		{"cache clear", mcpserver.ClassRead, "", mcpserver.Allowed},
+		{"cache refresh traces", mcpserver.ClassRead, "", mcpserver.Allowed},
+		{"stats", mcpserver.ClassGroup, "", mcpserver.Allowed},
+		{"config trash", mcpserver.ClassGroup, "", mcpserver.Allowed},
+	} {
+		got := mcpResolve(t, tc.line)
+		if got.Class != tc.class || got.WriteFlag != tc.writeFlag {
+			t.Errorf("%q: class %v, write flag %q; want %v, %q", tc.line, got.Class, got.WriteFlag, tc.class, tc.writeFlag)
+		}
+		if d, reason := mcpserver.Gate(got, false); d != tc.decision {
+			t.Errorf("%q read-only: %v (%s), want %v", tc.line, d, reason, tc.decision)
+		}
 	}
-	if path != "hactl ent ls" {
-		t.Errorf("path = %q, want %q", path, "hactl ent ls")
+}
+
+// TestMCPResolveSkipsFlags ensures flags interleaved before the subcommand do
+// not break resolution (models often put --dir first).
+func TestMCPResolveSkipsFlags(t *testing.T) {
+	got := mcpResolve(t, "--dir /tmp/x ent ls --domain light")
+	if got.Path != "hactl ent ls" || got.Class != mcpserver.ClassRead {
+		t.Errorf("resolved %+v, want hactl ent ls, read", got)
 	}
 }
 

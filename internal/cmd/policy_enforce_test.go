@@ -407,7 +407,7 @@ func TestMCPDecidesEachCallUnderTheFileAsItIsThen(t *testing.T) {
 func mcpCaller(t *testing.T, dir string, allowWrites bool) func(string) (string, bool) {
 	t.Helper()
 	srv := mcpserver.NewServer(mcpserver.Options{
-		Runner: RunWithOutputContext, ResolvePath: FindCommandPath, Dir: dir, NoManualInject: true, AllowWrites: allowWrites,
+		Runner: RunWithOutputContext, Resolve: ResolveMCP, Dir: dir, NoManualInject: true, AllowWrites: allowWrites,
 	})
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()

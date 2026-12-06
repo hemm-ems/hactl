@@ -216,7 +216,7 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 		{"sharedstate", surfaceaudit.SharedStateSurface, []string{
 			"internal/backupfile/backupfile.go:Write",
 			"internal/manual/state.go:saveState",
-			"pkg/ids/ids.go:(*Registry).Save",
+			"pkg/ids/ids.go:writeFileAtomic",
 		}},
 		// One key per transport kind, because the two legs are derived
 		// independently and the defect was in exactly one of them: the shared

@@ -198,7 +198,7 @@ func rigOptions() Options {
 			_, _ = io.WriteString(w, "id state\nlight.x on\n")
 			return nil
 		},
-		ResolvePath:    fakeResolver,
+		Resolve:        fakeResolver,
 		NoManualInject: true,
 	}
 }

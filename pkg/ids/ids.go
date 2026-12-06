@@ -69,7 +69,32 @@ func (r *Registry) Save() error {
 	if err != nil {
 		return fmt.Errorf("encoding ids: %w", err)
 	}
-	return os.WriteFile(filepath.Clean(r.path), data, 0o600)
+	return writeFileAtomic(filepath.Clean(r.path), data)
+}
+
+// writeFileAtomic replaces path with data through a temporary file in the same
+// directory and a rename: every hactl process of an instance shares ids.json
+// (H-26), and a rewrite in place let a concurrent reader parse half of it
+// (D-366b). The temporary file is created 0600, the mode ids.json always had.
+func writeFileAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return fmt.Errorf("writing ids: %w", err)
+	}
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Rename(tmp, path)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("writing ids: %w", werr)
+	}
+	return nil
 }
 
 // GetOrCreate returns the stable short ID for the given prefix+key.

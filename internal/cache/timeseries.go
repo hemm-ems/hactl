@@ -32,8 +32,8 @@ func OpenTS(ctx context.Context, instanceDir string) (*TSStore, error) {
 		return nil, fmt.Errorf("creating cache directory: %w", err)
 	}
 
-	dbPath := filepath.Join(cacheDir, "timeseries.db")
-	db, err := sql.Open("sqlite", dbPath)
+	dbPath := filepath.Join(cacheDir, timeseriesDB)
+	db, err := sql.Open("sqlite", dsn(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("opening timeseries database: %w", err)
 	}
@@ -111,7 +111,7 @@ func (s *TSStore) GetStatus(ctx context.Context) (*TSStatus, error) {
 		return nil, err
 	}
 
-	dbPath := filepath.Join(s.dir, "timeseries.db")
+	dbPath := filepath.Join(s.dir, timeseriesDB)
 	dbSize := int64(0)
 	if fi, statErr := os.Stat(dbPath); statErr == nil {
 		dbSize = fi.Size()

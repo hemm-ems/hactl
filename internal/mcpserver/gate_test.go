@@ -5,57 +5,67 @@ import (
 	"testing"
 )
 
+// TestGate is the gate's answer per class. Which class a command has is
+// derived from the command tree in internal/cmd (D-364) and held to the
+// policy's write census there (TestMCPClassIsThePolicyCommandCensus).
 func TestGate(t *testing.T) {
+	read := Command{Path: "hactl ent ls", Class: ClassRead}
+	write := Command{Path: "hactl svc call", Class: ClassWrite}
+	flagged := Command{Path: "hactl config show", Class: ClassWrite, WriteFlag: "--probe-options-flow"}
+	never := Command{Path: "hactl setup", Class: ClassNever}
+	owner := Command{Path: "hactl policy activate", Class: ClassOwner}
+	group := Command{Path: "hactl stats", Class: ClassGroup}
+	unknown := Command{Path: "hactl frobnicate"}
 	tests := []struct {
 		name        string
-		path        string
+		cmd         Command
 		allowWrites bool
 		want        Decision
 	}{
-		{"read allowed read-only", "hactl ent ls", false, Allowed},
-		{"read allowed with writes", "hactl ent ls", true, Allowed},
-		{"rtfm allowed", "hactl rtfm", false, Allowed},
-		{"write blocked read-only", "hactl svc call", false, BlockedReadOnly},
-		{"write allowed with flag", "hactl svc call", true, Allowed},
-		{"auto apply blocked read-only", "hactl auto apply", false, BlockedReadOnly},
-		{"auto apply allowed with flag", "hactl auto apply", true, Allowed},
-		{"setup blocked always", "hactl setup", false, BlockedAlways},
-		{"setup blocked despite writes", "hactl setup", true, BlockedAlways},
-		{"mcp blocked always", "hactl mcp", true, BlockedAlways},
-		{"group allowed", "hactl ent", false, Allowed},
-		{"root allowed", "hactl", false, Allowed},
-		{"unknown blocked", "hactl frobnicate", true, BlockedUnknown},
+		{"read allowed read-only", read, false, Allowed},
+		{"read allowed with writes", read, true, Allowed},
+		{"write blocked read-only", write, false, BlockedReadOnly},
+		{"write allowed with flag", write, true, Allowed},
+		{"flag-dependent write blocked read-only", flagged, false, BlockedReadOnly},
+		{"flag-dependent write allowed with writes", flagged, true, Allowed},
+		{"never blocked", never, false, BlockedAlways},
+		{"never blocked despite writes", never, true, BlockedAlways},
+		{"owner blocked despite writes", owner, true, BlockedAlways},
+		{"group allowed", group, false, Allowed},
+		{"unclassified blocked", unknown, true, BlockedUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, reason := Gate(tt.path, tt.allowWrites)
+			got, reason := Gate(tt.cmd, tt.allowWrites)
 			if got != tt.want {
-				t.Errorf("Gate(%q, %v) = %v, want %v", tt.path, tt.allowWrites, got, tt.want)
+				t.Errorf("Gate(%+v, %v) = %v, want %v", tt.cmd, tt.allowWrites, got, tt.want)
 			}
 			if got != Allowed && reason == "" {
-				t.Errorf("Gate(%q, %v) blocked without a reason", tt.path, tt.allowWrites)
+				t.Errorf("Gate(%+v, %v) blocked without a reason", tt.cmd, tt.allowWrites)
 			}
 		})
 	}
 }
 
 func TestGateReadOnlyReasonNamesFlag(t *testing.T) {
-	_, reason := Gate("hactl svc call", false)
+	_, reason := Gate(Command{Path: "hactl svc call", Class: ClassWrite}, false)
 	if !strings.Contains(reason, "--allow-writes") {
 		t.Errorf("read-only block reason should mention --allow-writes, got %q", reason)
 	}
 }
 
-// TestGateSetsDisjoint ensures no command path is classified twice; the
-// Gate switch would silently shadow the later set.
-func TestGateSetsDisjoint(t *testing.T) {
-	seen := map[string]string{}
-	for set, paths := range ClassifiedPaths() {
-		for _, p := range paths {
-			if prev, dup := seen[p]; dup {
-				t.Errorf("path %q classified in both %q and %q", p, prev, set)
-			}
-			seen[p] = set
-		}
+// A line that is a write only because of a flag says which flag, so the caller
+// can drop it and run the read (D-364, D-365).
+func TestGateReadOnlyReasonNamesTheWriteFlag(t *testing.T) {
+	_, reason := Gate(Command{Path: "hactl config show", Class: ClassWrite, WriteFlag: "--probe-options-flow"}, false)
+	if !strings.Contains(reason, "--probe-options-flow") || !strings.Contains(reason, "--allow-writes") {
+		t.Errorf("the refusal should name the write flag and --allow-writes, got %q", reason)
+	}
+}
+
+func TestGateOwnerReasonEndsWithTheOwnerHint(t *testing.T) {
+	_, reason := Gate(Command{Path: "hactl agent add", Class: ClassOwner}, true)
+	if !strings.HasSuffix(reason, ownerHint) {
+		t.Errorf("owner refusal should end with the owner hint, got %q", reason)
 	}
 }

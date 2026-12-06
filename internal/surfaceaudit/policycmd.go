@@ -41,18 +41,16 @@ type FuncLoc struct {
 }
 
 // declaredSinks are the writes a command can reach that are not a mapped
-// request: the system:cache writes (D-79), the dispatcher that runs other
-// commands (`mcp`) and the instance's bootstrap write (`setup`). They are named
-// here as APIs — never as commands — so a command that starts reaching one is a
-// site the day it does. Keys are `<file>|<function>`, as the source spells
-// them; a sink that no longer exists is an error, so the list cannot rot.
+// request: the dispatcher that runs other commands (`mcp`) and the instance's
+// bootstrap write (`setup`). They are named here as APIs — never as commands —
+// so a command that starts reaching one is a site the day it does. Keys are
+// `<file>|<function>`, as the source spells them; a sink that no longer exists
+// is an error, so the list cannot rot. The local cache is no sink: it is
+// derived, rebuildable state, and clearing or refreshing it is a read (D-360,
+// withdrawing D-79's system:cache writes).
 var declaredSinks = map[string]string{
-	"internal/cache/store.go|(*Store).Clear":         "a system:cache write (D-79)",
-	"internal/cache/timeseries.go|(*TSStore).Clear":  "a system:cache write (D-79)",
-	"internal/cache/store.go|(*Store).RefreshTraces": "a system:cache write (D-79)",
-	"internal/cache/store.go|(*Store).RefreshLogs":   "a system:cache write (D-79)",
-	"internal/cmd/setup.go|writeInstanceEnv":         "writes the instance's .env (bootstrap)",
-	"internal/cmd/root.go|RunWithOutputContext":      "runs a command of the tree in-process (dispatch)",
+	"internal/cmd/setup.go|writeInstanceEnv":    "writes the instance's .env (bootstrap)",
+	"internal/cmd/root.go|RunWithOutputContext": "runs a command of the tree in-process (dispatch)",
 }
 
 // PolicyCommandSites is the command half of the policy surface: every

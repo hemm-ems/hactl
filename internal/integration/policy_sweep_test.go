@@ -108,11 +108,11 @@ func sweepManifestWriteCommands(t *testing.T) (checked map[string]bool, exempt m
 // sweepCommandPath is the canonical command path args resolve to.
 func sweepCommandPath(t *testing.T, args []string) string {
 	t.Helper()
-	p, err := cmd.FindCommandPath(args)
+	r, err := cmd.ResolveMCP(args)
 	if err != nil {
 		t.Fatalf("%v resolves to no command: %v", args, err)
 	}
-	return p
+	return r.Path
 }
 
 // ---------------------------------------------------------------------------
@@ -420,10 +420,11 @@ type sweepCase struct {
 }
 
 // sweepNoConfirm are the write commands without --confirm: each checks its
-// plan as it runs (policy_enforce.go writesWithoutConfirm). A wrong entry
-// here fails loudly: --confirm would be an unknown flag.
+// plan as it runs (the writesWithoutConfirm annotation, mcpclass.go). A wrong
+// entry here fails loudly: --confirm would be an unknown flag. The cache's
+// commands are reads (D-360) and run in the read sweep.
 var sweepNoConfirm = map[string]bool{
-	"hactl cache clear": true, "hactl cache refresh": true, "hactl config flow-inspect": true,
+	"hactl config flow-inspect": true,
 }
 
 // sweepNotDriven are the manifest's exempt write rows: no session covers
@@ -644,8 +645,6 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		{args: []string{"auto", "delete", "pg_policy_prod_heating"}, outcome: needsCompanionFirst},
 		{args: []string{"auto", "rollback", "pg_policy_prod_heating"}},
 		{args: []string{"rollback", "pg_policy_prod_heating"}},
-		{args: []string{"cache", "clear"}},
-		{args: []string{"cache", "refresh"}},
 		{args: []string{"companion", "wireguard", "config", "-f", f("wg0.conf", "[Interface]\nPrivateKey = x\n")}},
 		{args: []string{"companion", "wireguard", "up"}},
 		{args: []string{"companion", "wireguard", "down"}},
@@ -931,6 +930,10 @@ func sweepReadCases(t *testing.T, tmp, entry string) [][]string {
 		{"auto", "diff", "pg_policy_prod_heating", "-f", diff},
 		{"auto", "ls"},
 		{"auto", "show", "pg_policy_prod_heating"},
+		// The cache is derived local state: clearing and refreshing it are
+		// reads (D-360), and a refresh caches only what the profile shows.
+		{"cache", "clear"},
+		{"cache", "refresh"},
 		{"cache", "status"},
 		{"cc", "logs", "demo"},
 		{"cc", "ls"},
@@ -1020,7 +1023,7 @@ func sweepMCPCall(t *testing.T, dir string, args []string) (string, bool) {
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	srv := mcpserver.NewServer(mcpserver.Options{
-		Runner: cmd.RunWithOutputContext, ResolvePath: cmd.FindCommandPath,
+		Runner: cmd.RunWithOutputContext, Resolve: cmd.ResolveMCP,
 		NoManualInject: true, Dir: dir, Version: "test",
 	})
 	ss, err := srv.Connect(ctx, serverT, nil)

@@ -36,9 +36,9 @@ func TestApplicableUnderPatterns(t *testing.T) {
 		"file:**":                           {Edit, Create, Delete},
 		"file:x.yaml/block/*":               {},
 		"service:light.*":                   {Control},
-		"system:*":                          {Control, Edit, Delete},
+		"system:*":                          {Control, Edit},
 		"system:w*":                         {Control, Edit},
-		"system:cache":                      {Edit, Delete},
+		"system:cache":                      {}, // a read since D-360
 		"system:logs":                       {},
 		"system:reload/*":                   {},
 		"area:*":                            {Edit, Create, Delete},
@@ -144,7 +144,7 @@ func TestDeniedUnderPatterns(t *testing.T) {
 		"file:x.yaml/block/b":            {Edit, Create, Delete},
 		"file:**":                        {Edit, Create, Delete},
 		"system:reload/*":                {},
-		"system:cache":                   {Edit, Delete},
+		"system:cache":                   {}, // a read since D-360
 		"area:*":                         {Edit, Create, Delete},
 		"template:*/config":              {Edit, Create, Delete},
 		"entity:device_tracker.*/attr/x": {Control, Create, Delete},
@@ -380,5 +380,23 @@ func TestLintControlWithoutService(t *testing.T) {
 	rep := Lint(mustLoad(t, cases[0].body), nil)
 	if !slices.ContainsFunc(rep.Findings, func(f Finding) bool { return f.Code == CodeControlWithoutService }) {
 		t.Errorf("Lint findings %+v, want %s", rep.Findings, CodeControlWithoutService)
+	}
+}
+
+// TestSystemCacheTakesNoWriteVerb (D-360): the local cache is no write target,
+// so a rule naming a write verb on system:cache loads — the address is still
+// valid — and lint says the verb decides nothing there.
+func TestSystemCacheTakesNoWriteVerb(t *testing.T) {
+	p := mustLoad(t, profileHead+
+		"    deny:\n"+
+		"      \"system:cache\": [delete, edit]\n")
+	got := verbNotApplicable(p)
+	if len(got) != 2 {
+		t.Fatalf("findings = %+v, want delete and edit on system:cache not applicable", got)
+	}
+	for _, f := range got {
+		if f.Code != CodeVerbNotApplicable || !strings.Contains(f.Message, "system:cache") {
+			t.Errorf("finding %+v, want verb-not-applicable on system:cache", f)
+		}
 	}
 }

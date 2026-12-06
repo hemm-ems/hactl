@@ -42,7 +42,7 @@ var agentCmd = family(&cobra.Command{
 	Short: "Give each agent an instance directory of its own — own token, own policy, own audit log",
 })
 
-var agentAddCmd = &cobra.Command{
+var agentAddCmd = ownerOnly(&cobra.Command{
 	Use:   "add <name>",
 	Short: "Create an agent's instance directory: its own token, HACTL_POLICY=required, a read-only starter policy",
 	Long: "The owner's command; it needs a terminal. Copies HA_URL, COMPANION_URL, COMPANION_TOKEN and TZ from the source " +
@@ -54,7 +54,7 @@ var agentAddCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runAgentAdd(cmd.Context(), os.Stdin, os.Stdout, args[0])
 	},
-}
+})
 
 var agentLsCmd = &cobra.Command{
 	Use:   "ls",

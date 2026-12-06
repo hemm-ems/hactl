@@ -13,8 +13,8 @@
 //
 // compiles and fails. The integrator deletes both stubs and this build line;
 // policyCommandCensus must then be DERIVED — every --confirm command of the
-// live tree plus every entrypoint that reaches a mapped write request or a
-// system:cache write without one, plus mcp and setup — never a list (D-80).
+// live tree plus every entrypoint that reaches a mapped write request without
+// one, plus mcp and setup — never a list (D-80).
 package cmd
 
 import (
@@ -72,12 +72,12 @@ func TestPolicySurfaceIsClosed(t *testing.T) {
 // derived, and the derivation reaches what a --confirm walk alone cannot.
 //
 // Every --confirm command is in it; so are the writers without --confirm the
-// manifest names (config show's probe, config flow-inspect, cache clear and
-// refresh — D-79, D-80) and the two that dispatch or bootstrap (mcp, setup).
-// The read commands whose requests are POSTs that read — tpl eval's
-// /api/template, health's check-config — are not: a census that took every
-// POST for a write would put them here, and a census that took only --confirm
-// would miss the four above.
+// manifest names (config show's probe, config flow-inspect — D-79, D-80) and
+// the two that dispatch or bootstrap (mcp, setup). The read commands whose
+// requests are POSTs that read — tpl eval's /api/template, health's
+// check-config — are not: a census that took every POST for a write would put
+// them here, and a census that took only --confirm would miss the four above.
+// Nor are cache clear and refresh: the cache is derived local state (D-360).
 func TestPolicyCommandCensusFindsEveryWriter(t *testing.T) {
 	census := policyCommandCensus(t)
 	keys := make([]string, 0, len(census))
@@ -94,8 +94,7 @@ func TestPolicyCommandCensusFindsEveryWriter(t *testing.T) {
 		}
 	}
 	for _, k := range []string{
-		"hactl config show", "hactl config flow-inspect", "hactl cache clear", "hactl cache refresh",
-		"hactl mcp", "hactl setup",
+		"hactl config show", "hactl config flow-inspect", "hactl mcp", "hactl setup",
 	} {
 		if !slices.Contains(keys, k) {
 			t.Errorf("%q writes (or dispatches/bootstraps) without --confirm and is missing from the census", k)
@@ -103,6 +102,7 @@ func TestPolicyCommandCensusFindsEveryWriter(t *testing.T) {
 	}
 	for _, k := range []string{
 		"hactl tpl eval", "hactl health", "hactl ent ls", "hactl policy show", "hactl policy check", "hactl auto ls",
+		"hactl cache clear", "hactl cache refresh",
 	} {
 		if slices.Contains(keys, k) {
 			t.Errorf("%q sends no write request and is no write site", k)

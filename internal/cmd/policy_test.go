@@ -312,7 +312,7 @@ func pinnedMCP(t *testing.T, dir string) func(command string) (*mcp.CallToolResu
 	ctx := context.Background()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	srv := mcpserver.NewServer(mcpserver.Options{
-		Runner: RunWithOutputContext, ResolvePath: FindCommandPath, NoManualInject: true, Dir: dir,
+		Runner: RunWithOutputContext, Resolve: ResolveMCP, NoManualInject: true, Dir: dir,
 	})
 	srvSession, err := srv.Connect(ctx, serverT, nil)
 	if err != nil {

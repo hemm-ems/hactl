@@ -18,9 +18,9 @@ import (
 // The registry family's plans (manual "What each write command checks"):
 // entity and device registry fields at the finest address, area/floor/label
 // creates kind-wide (D-75), deletes with their cascades (D-76), config entries
-// and their flows (D-74, D-75, D-83, A-5), config show's probe (D-79) and the
-// local cache (D-79). Every expected plan below is written from that table,
-// not read off the code.
+// and their flows (D-74, D-75, D-83, A-5) and config show's probe (D-79). The
+// local cache is no write (D-360): its commands have no plan. Every expected
+// plan below is written from that table, not read off the code.
 
 // registryRig is a small instance: two labels, two areas on two floors, three
 // entities and two devices, two config entries — enough that every cascade has
@@ -327,21 +327,6 @@ func registryCases() []registryCase {
 			write:    "GET /api/config/config_entries/options/flow/of1",
 			allowedB: `"config_entry:*/flow": [edit]`,
 		},
-		{
-			name: "cache refresh", args: []string{"cache", "refresh"},
-			plan:     []string{"edit system:cache"},
-			deny:     `"system:cache": [edit]`,
-			denied:   `edit system:cache — deny "system:cache" [edit] (line 6)`,
-			write:    "trace/list", // its first request: refused before the refresh starts
-			allowedB: `"system:cache": [delete]`,
-		},
-		{
-			name: "cache clear", args: []string{"cache", "clear"},
-			plan:     []string{"delete system:cache"},
-			deny:     `"system:*": [delete]`,
-			denied:   `delete system:cache — deny "system:*" [delete] (line 6)`,
-			allowedB: `"system:cache": [edit]`,
-		},
 	}
 }
 
@@ -525,36 +510,51 @@ func TestConfigShowProbeSkippedWhenDenied(t *testing.T) {
 	}
 }
 
-// TestCacheClearRefusedKeepsTheCache (D-79): a refused cache clear removes
-// nothing — the check comes before the first file is touched.
-func TestCacheClearRefusedKeepsTheCache(t *testing.T) {
+// TestCacheIsReadClassEverywhere (D-360): the cache is derived, rebuildable
+// local state, so clearing or refreshing it is a read — a profile that denies
+// every write, and one that names system:cache, refuses neither, neither takes
+// --confirm, and a read-only MCP server runs both.
+func TestCacheIsReadClassEverywhere(t *testing.T) {
 	rig := startRegistryRig(t)
 	ids := filepath.Join(rig.dir, "cache", "ids.json")
-	if err := os.MkdirAll(filepath.Dir(ids), 0o750); err != nil {
-		t.Fatal(err)
+	writeIDs := func() {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(ids), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(ids, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(ids, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, c := range []string{"clear", "refresh"} {
+		cmd, _, err := rootCmd.Find([]string{"cache", c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cmd.Flags().Lookup("confirm") != nil || isWriteCommand(cmd) {
+			t.Errorf("cache %s is a write command; the cache is derived state (D-360)", c)
+		}
 	}
-	writePolicyFile(t, rig.dir, denyPolicy(`"system:cache": [delete]`))
-	if _, err := runPolicyCLI(t, rig.dir, "cache", "clear"); policyErrorClass(err) != enforce.ClassDenied {
-		t.Fatalf("cache clear under a delete deny: %v", err)
-	}
-	if _, err := os.Stat(ids); err != nil {
-		t.Errorf("a refused cache clear removed ids.json: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(rig.dir, "cache", "traces.db")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a refused cache clear opened the cache (%v)", err)
+	for _, body := range []string{
+		"version: 1\nactive: agent\nprofiles:\n  agent:\n    default: deny\n    allow:\n      \"*\": [read]\n",
+		denyPolicy(`"system:*": [write]`),
+		denyPolicy(`"system:cache": [write]`),
+	} {
+		writePolicyFile(t, rig.dir, body)
+		writeIDs()
+		if out, err := runPolicyCLI(t, rig.dir, "cache", "clear"); err != nil || out != "cache cleared\n" {
+			t.Errorf("cache clear under\n%s: %q, %v", body, out, err)
+		}
+		if _, err := os.Stat(ids); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("cache clear under\n%s left ids.json (%v)", body, err)
+		}
 	}
 
-	// Allowed, a write without --confirm prints what it printed before: the
-	// `policy:` line is a preview's (D-95).
-	writePolicyFile(t, rig.dir, denyPolicy(`"system:cache": [edit]`))
-	if out, err := runPolicyCLI(t, rig.dir, "cache", "clear"); err != nil || out != "cache cleared\n" {
-		t.Errorf("an allowed cache clear: %q, %v", out, err)
-	}
-	if _, err := os.Stat(ids); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("an allowed cache clear left ids.json (%v)", err)
+	writePolicyFile(t, rig.dir, denyPolicy(`"system:cache": [write]`))
+	for _, command := range []string{"cache clear", "cache refresh"} {
+		if text, isErr := mcpCallWith(t, rig.dir, command, false); isErr {
+			t.Errorf("a read-only MCP server refused %q (D-360):\n%s", command, text)
+		}
 	}
 }
 

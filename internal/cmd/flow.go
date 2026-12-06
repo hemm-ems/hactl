@@ -54,7 +54,9 @@ var configShowCmd = &cobra.Command{
 		"dump (secrets redacted by the integration). When the integration ships no " +
 		"diagnostics platform, pass --probe-options-flow to read current values " +
 		"from a transient options flow (started and immediately aborted); without " +
-		"the flag no options flow is started. Read-only; requires an admin token.",
+		"the flag no options flow is started. Starting the flow runs its first " +
+		"step, so the probe is a write (a read-only MCP server refuses it); without " +
+		"it the command is a read. Requires an admin token.",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigShow(cmd.Context(), cmd.OutOrStdout(), args[0])
@@ -120,10 +122,17 @@ the flow and create a config entry); use --confirm to submit.`,
 	},
 }
 
-var configFlowInspectCmd = &cobra.Command{
+// configFlowInspectCmd writes as it runs: Home Assistant answers a flow's GET
+// by running its current step again (D-365), so the policy checks the step's
+// write before sending (D-74) and a read-only MCP server refuses it (D-364).
+var configFlowInspectCmd = writesWithoutConfirm(&cobra.Command{
 	Use:   "flow-inspect <flow_id>",
 	Short: "Inspect current flow state",
 	Long: `Show the current step, expected schema fields, and any errors for a flow.
+
+This is no read: Home Assistant answers by running the flow's current step
+again, with no input, which can advance or finish the flow. The policy checks it
+like a step, and a read-only MCP server refuses it.
 
 Use --options when inspecting an options flow (started via 'config options <entry_id>').
 Without --options, the inspect reads from the config flow endpoint instead of the options flow endpoint.`,
@@ -131,7 +140,7 @@ Without --options, the inspect reads from the config flow endpoint instead of th
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigFlowInspect(cmd.Context(), cmd.OutOrStdout(), args[0])
 	},
-}
+})
 
 var flagConfigFileRaw bool
 
@@ -188,6 +197,9 @@ func init() {
 	configFlowStepCmd.Flags().BoolVar(&flagFlowOptions, "options", false, "use options flow endpoint (for existing config entries)")
 	configFlowStepCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually submit the step (default is dry-run)")
 	configFlowInspectCmd.Flags().BoolVar(&flagFlowOptions, "options", false, "use options flow endpoint (for existing config entries)")
+	// The probe starts an options flow, which runs its init step (D-79): a
+	// read-only MCP server refuses a line that sets it (D-365).
+	writeFlag(configShowCmd, "probe-options-flow")
 	configFileCmd.Flags().BoolVar(&flagConfigFileRaw, "raw", false, "leave !include directives unresolved")
 	configCmd.AddCommand(configEntriesCmd, configShowCmd, configDeleteCmd, configOptionsCmd, configFlowStartCmd, configFlowStepCmd, configFlowInspectCmd, configFilesCmd, configFileCmd, configBlockCmd)
 	rootCmd.AddCommand(configCmd)

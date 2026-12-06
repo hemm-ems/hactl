@@ -30,11 +30,11 @@ func (r *recordingRunner) run(_ context.Context, args []string, _ io.Writer) err
 	return nil
 }
 
-func resolveEntLs(args []string) (string, error) {
+func resolveEntLs(args []string) (mcpserver.Command, error) {
 	if slices.Contains(args, "ls") {
-		return "hactl ent ls", nil
+		return mcpserver.Command{Path: "hactl ent ls", Class: mcpserver.ClassRead}, nil
 	}
-	return "hactl ent", nil
+	return mcpserver.Command{Path: "hactl ent", Class: mcpserver.ClassGroup}, nil
 }
 
 func callPinned(t *testing.T, opts mcpserver.Options, command string) *mcp.CallToolResult {
@@ -84,7 +84,7 @@ func TestPinnedServerRefusesACallTimeDir(t *testing.T) {
 		"ent ls -- --dir=" + other,
 	} {
 		rr := &recordingRunner{}
-		res := callPinned(t, mcpserver.Options{Runner: rr.run, ResolvePath: resolveEntLs, Dir: pinned, NoManualInject: true}, command)
+		res := callPinned(t, mcpserver.Options{Runner: rr.run, Resolve: resolveEntLs, Dir: pinned, NoManualInject: true}, command)
 		if !res.IsError {
 			t.Errorf("%q on a server pinned to %s: not an error result, want a refusal (D-64)", command, pinned)
 		}
@@ -100,7 +100,7 @@ func TestPinnedServerRefusesACallTimeDir(t *testing.T) {
 		"ent ls --dir " + pinned + string(filepath.Separator),
 	} {
 		rr := &recordingRunner{}
-		res := callPinned(t, mcpserver.Options{Runner: rr.run, ResolvePath: resolveEntLs, Dir: pinned, NoManualInject: true}, command)
+		res := callPinned(t, mcpserver.Options{Runner: rr.run, Resolve: resolveEntLs, Dir: pinned, NoManualInject: true}, command)
 		if res.IsError || len(rr.calls) != 1 {
 			t.Errorf("%q: IsError=%v calls=%v, want it to run once", command, res.IsError, rr.calls)
 			continue
@@ -116,7 +116,7 @@ func TestPinnedServerRefusesACallTimeDir(t *testing.T) {
 	// seems to lack one.
 	{
 		rr := &recordingRunner{}
-		res := callPinned(t, mcpserver.Options{Runner: rr.run, ResolvePath: resolveEntLs, Dir: pinned, NoManualInject: true}, "ent ls --pattern --dir "+pinned)
+		res := callPinned(t, mcpserver.Options{Runner: rr.run, Resolve: resolveEntLs, Dir: pinned, NoManualInject: true}, "ent ls --pattern --dir "+pinned)
 		if res.IsError || len(rr.calls) != 1 {
 			t.Fatalf("swallowed --dir: IsError=%v calls=%v, want one run", res.IsError, rr.calls)
 		}
@@ -129,7 +129,7 @@ func TestPinnedServerRefusesACallTimeDir(t *testing.T) {
 	// the pinned --dir is what the command receives.
 	t.Setenv("HACTL_DIR", other)
 	rr := &recordingRunner{}
-	res := callPinned(t, mcpserver.Options{Runner: rr.run, ResolvePath: resolveEntLs, Dir: pinned, NoManualInject: true}, "ent ls")
+	res := callPinned(t, mcpserver.Options{Runner: rr.run, Resolve: resolveEntLs, Dir: pinned, NoManualInject: true}, "ent ls")
 	if res.IsError || len(rr.calls) != 1 {
 		t.Fatalf("plain call: IsError=%v calls=%v, want one run", res.IsError, rr.calls)
 	}
@@ -141,7 +141,7 @@ func TestPinnedServerRefusesACallTimeDir(t *testing.T) {
 
 	// A server started without --dir is not pinned: the caller's --dir runs.
 	rr = &recordingRunner{}
-	res = callPinned(t, mcpserver.Options{Runner: rr.run, ResolvePath: resolveEntLs, NoManualInject: true}, "ent ls --dir "+other)
+	res = callPinned(t, mcpserver.Options{Runner: rr.run, Resolve: resolveEntLs, NoManualInject: true}, "ent ls --dir "+other)
 	if res.IsError || len(rr.calls) != 1 {
 		t.Errorf("unpinned server: IsError=%v calls=%v, want the call to run", res.IsError, rr.calls)
 	}

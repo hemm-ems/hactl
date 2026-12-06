@@ -68,7 +68,6 @@ var applicability = []applicableRow{
 	{kind: KindFile, verbs: []Verb{Edit, Create, Delete}, show: "file:<path>"},
 	{kind: KindService, verbs: []Verb{Control}, show: "service:<domain>.<service>"},
 	{kind: KindSystem, id: "wireguard", verbs: []Verb{Control, Edit}, show: "system:wireguard"},
-	{kind: KindSystem, id: "cache", verbs: []Verb{Edit, Delete}, show: "system:cache"},
 }
 
 // changesBelow lists what a verb asked at an address changes below it, besides

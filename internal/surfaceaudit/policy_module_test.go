@@ -260,7 +260,8 @@ var _ http.RoundTripper = (*hook)(nil)
 // ---------------------------------------------------------------------------
 
 // censusStubs are the declared sinks, stubbed: the census refuses to run when
-// one is missing, so every fixture needs them.
+// one is missing, so every fixture needs them. The cache is stubbed too, as no
+// sink: clearing it is a read (D-360).
 var censusStubs = map[string]string{
 	"internal/cache/store.go": `package cache
 
@@ -316,9 +317,11 @@ func preHook(ctx context.Context) error { return connect().AreaRegistryDelete(ct
 
 func runCache() error { return (&cache.Store{}).Clear() }
 
+func runBootstrap() error { return writeInstanceEnv() }
+
 func runPkgVar(ctx context.Context) error { return haapi.PkgSend(ctx, connect()) }
 
-var _ = []any{runConfirmNoSink, runFire, runIface, runSeam, runRead, runPlain, preHook, runCache, runPkgVar}
+var _ = []any{runConfirmNoSink, runFire, runIface, runSeam, runRead, runPlain, preHook, runCache, runBootstrap, runPkgVar}
 `
 
 func censusModule(t *testing.T, extra map[string]string) string {
@@ -385,6 +388,7 @@ func censusFixtureCommands(t *testing.T, root string) []surfaceaudit.PolicyComma
 		fixtureCommand(t, root, "hactl hooked", "runPlain", false, "preHook"),
 		fixtureCommand(t, root, "hactl plain", "runPlain", false),
 		fixtureCommand(t, root, "hactl cache", "runCache", false),
+		fixtureCommand(t, root, "hactl bootstrap", "runBootstrap", false),
 		fixtureCommand(t, root, "hactl pkgvar", "runPkgVar", false),
 	}
 }
@@ -394,8 +398,8 @@ func censusFixtureCommands(t *testing.T, root string) []surfaceaudit.PolicyComma
 // (D-80); a Run reaching an unmapped POST, a write reached only through an
 // interface, through a package-level func variable, from a send inside a
 // package-level func literal, or only from a PreRun hook, and a declared
-// sink, all make a site; a read command and a command
-// whose Run reaches nothing do not.
+// sink, all make a site; a read command, a command whose Run reaches nothing,
+// and one that only clears the local cache (a read, D-360) do not.
 func TestPolicyCommandSitesOnAModule(t *testing.T) {
 	root := censusModule(t, nil)
 	sites, err := surfaceaudit.PolicyCommandSites(root, censusFixtureCommands(t, root))
@@ -406,7 +410,7 @@ func TestPolicyCommandSitesOnAModule(t *testing.T) {
 	for _, s := range sites {
 		got = append(got, s.Key)
 	}
-	want := []string{"cmd hactl cache", "cmd hactl confirm", "cmd hactl fire", "cmd hactl hooked", "cmd hactl iface", "cmd hactl pkgvar", "cmd hactl seam"}
+	want := []string{"cmd hactl bootstrap", "cmd hactl confirm", "cmd hactl fire", "cmd hactl hooked", "cmd hactl iface", "cmd hactl pkgvar", "cmd hactl seam"}
 	if !slices.Equal(got, want) {
 		t.Errorf("census\n  got  %q\n  want %q", got, want)
 	}
@@ -417,15 +421,9 @@ func TestPolicyCommandSitesOnAModule(t *testing.T) {
 // are errors: a census built past either would prove nothing.
 func TestPolicyCommandSitesRefusesWhatItCannotLocate(t *testing.T) {
 	t.Run("a declared sink is gone", func(t *testing.T) {
-		root := censusModule(t, map[string]string{"internal/cache/store.go": `package cache
-
-type Store struct{}
-
-func (s *Store) Clear() error         { return nil }
-func (s *Store) RefreshTraces() error { return nil }
-`})
+		root := censusModule(t, map[string]string{"internal/cmd/root.go": "package cmd\n\nfunc Main() {}\n"})
 		_, err := surfaceaudit.PolicyCommandSites(root, censusFixtureCommands(t, root))
-		if err == nil || !strings.Contains(err.Error(), "RefreshLogs") {
+		if err == nil || !strings.Contains(err.Error(), "RunWithOutputContext") {
 			t.Errorf("a missing declared sink was not refused by name: %v", err)
 		}
 	})

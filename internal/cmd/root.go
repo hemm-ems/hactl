@@ -103,7 +103,8 @@ func rootPreRun(cmd *cobra.Command, args []string) error {
 //
 // confirmGuard is scoped to it because the guard's subject is an agent driving
 // hactl through a shell: the MCP server delivers the manual itself and gates
-// writes through its own classification (internal/mcpserver/gate.go), and
+// writes through its own gate (internal/mcpserver/gate.go, the class derived in
+// mcpclass.go), and
 // RunWithOutputContext is also how the integration tier drives the binary. The
 // write LOCK is deliberately NOT scoped to it — two MCP servers on one
 // instance directory are exactly the concurrency it exists for.
