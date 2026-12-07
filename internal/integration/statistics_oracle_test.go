@@ -2,7 +2,7 @@
 
 package integration
 
-// Long-term statistics oracles for `ent hist --stats` (D-47, SPEC-ent-stats.md).
+// Long-term statistics oracles for `ent hist --long-term` (D-47, SPEC-ent-stats.md).
 //
 // A freshly booted rig has no long-term statistics: HA compiles them hourly,
 // and only for entities with a state_class. recorder/import_statistics writes
@@ -164,7 +164,7 @@ func TestOracleStatisticsPeriodsAccepted(t *testing.T) {
 	}
 }
 
-// TestOracleStatisticsRowsMatchHA — leg 2: hactl's `ent hist --stats --json`
+// TestOracleStatisticsRowsMatchHA — leg 2: hactl's `ent hist --long-term --json`
 // carries exactly the rows HA answers, for a mean, a sum and an external
 // statistic.
 func TestOracleStatisticsRowsMatchHA(t *testing.T) {
@@ -183,7 +183,7 @@ func TestOracleStatisticsRowsMatchHA(t *testing.T) {
 		{statsExternalID, "5d", 120 * time.Hour, "day", []string{"state", "sum", "change"}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			rows := runHactlJSON[[]map[string]any](t, "ent", "hist", tc.id, "--stats", "--since", tc.since, "--period", tc.period)
+			rows := runHactlJSON[[]map[string]any](t, "ent", "hist", tc.id, "--long-term", "--since", tc.since, "--period", tc.period)
 			// Ask HA for the same window hactl asked for. hactl's window ends at
 			// its own "now"; the rows are hour-aligned and the newest imported
 			// row ends at the rig's truncated hour, so ending at time.Now()
@@ -217,7 +217,7 @@ func TestOracleStatisticsRowsMatchHA(t *testing.T) {
 func TestStatisticsTextAndErrors(t *testing.T) {
 	importStatisticsRig(t)
 
-	out := runHactl(t, "ent", "hist", statsSumID, "--stats", "--since", "5d")
+	out := runHactl(t, "ent", "hist", statsSumID, "--long-term", "--since", "5d")
 	for _, want := range []string{"long-term statistics (sum), period day", "(kWh)", "change", "state"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("text output missing %q:\n%s", want, out)
@@ -225,17 +225,17 @@ func TestStatisticsTextAndErrors(t *testing.T) {
 	}
 
 	// sun.sun is real and has no state_class, so HA keeps no statistics.
-	_, err := runHactlErr(t, "ent", "hist", "sun.sun", "--stats")
+	_, err := runHactlErr(t, "ent", "hist", "sun.sun", "--long-term")
 	if err == nil || !strings.Contains(err.Error(), "has no long-term statistics") {
-		t.Errorf("sun.sun --stats: err = %v", err)
+		t.Errorf("sun.sun --long-term: err = %v", err)
 	}
-	_, err = runHactlErr(t, "ent", "hist", "sensor.oracle_stats_nope", "--stats")
+	_, err = runHactlErr(t, "ent", "hist", "sensor.oracle_stats_nope", "--long-term")
 	if err == nil || !strings.Contains(err.Error(), "no live state and no long-term statistics") {
-		t.Errorf("unknown entity --stats: err = %v", err)
+		t.Errorf("unknown entity --long-term: err = %v", err)
 	}
 	_, err = runHactlErr(t, "ent", "hist", statsExternalID)
-	if err == nil || !strings.Contains(err.Error(), "--stats") {
-		t.Errorf("external id without --stats: err = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "--long-term") {
+		t.Errorf("external id without --long-term: err = %v", err)
 	}
 }
 
@@ -311,7 +311,7 @@ func TestOracleHistoryFirstRowMarksCoverage(t *testing.T) {
 
 // TestStatisticsCoverageNoteEndToEnd — an entity whose history starts at
 // rig boot while its long-term statistics reach three days back: `ent hist`
-// without --stats says so and names the command; `ent show` names the
+// without --long-term says so and names the command; `ent show` names the
 // statistic; a window the history covers says nothing.
 func TestStatisticsCoverageNoteEndToEnd(t *testing.T) {
 	const id = "sensor.oracle_stats_live"
@@ -344,7 +344,7 @@ func TestStatisticsCoverageNoteEndToEnd(t *testing.T) {
 
 	out := runHactl(t, "ent", "hist", id, "--since", "5d")
 	for _, want := range []string{"note: recorder history starts", "long-term statistics start ",
-		"hactl ent hist " + id + " --since 5d --stats"} {
+		"hactl ent hist " + id + " --since 5d --long-term"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ent hist --since 5d missing %q:\n%s", want, out)
 		}
@@ -366,9 +366,9 @@ func TestStatisticsCoverageNoteEndToEnd(t *testing.T) {
 }
 
 // TestOracleStatisticIDsAreCaseSensitiveWhereStatesAreNot — the premise of
-// `ent hist --stats` lowercasing its id: HA's state API answers an uppercase
+// `ent hist --long-term` lowercasing its id: HA's state API answers an uppercase
 // entity id with the lowercase entity, while the statistics API treats the
-// uppercase id as unknown. Live, `SENSOR.X --stats` found the entity and then
+// uppercase id as unknown. Live, `SENSOR.X --long-term` found the entity and then
 // denied it had statistics.
 func TestOracleStatisticIDsAreCaseSensitiveWhereStatesAreNot(t *testing.T) {
 	importStatisticsRig(t)
@@ -385,7 +385,7 @@ func TestOracleStatisticIDsAreCaseSensitiveWhereStatesAreNot(t *testing.T) {
 			"the lowercasing in runEntHistStats is harmless but no longer needed", env.Result)
 	}
 
-	out := runHactl(t, "ent", "hist", strings.ToUpper(statsMeanID), "--stats", "--since", "80h")
+	out := runHactl(t, "ent", "hist", strings.ToUpper(statsMeanID), "--long-term", "--since", "80h")
 	if !strings.Contains(out, statsMeanID+": long-term statistics") {
 		t.Errorf("uppercase id through hactl:\n%s", out)
 	}
@@ -398,9 +398,9 @@ func TestOracleStatisticIDsAreCaseSensitiveWhereStatesAreNot(t *testing.T) {
 // newestStatistic sends.
 func TestStatisticsEmptyWindowNamesTheNewestRow(t *testing.T) {
 	importStatisticsRig(t)
-	out := runHactl(t, "ent", "hist", statsMeanID, "--stats", "--since", "1m")
+	out := runHactl(t, "ent", "hist", statsMeanID, "--long-term", "--since", "1m")
 	for _, want := range []string{"no long-term statistics in the last 1m", "note: the newest row ends",
-		"hactl ent hist " + statsMeanID + " --stats --since 1d"} {
+		"hactl ent hist " + statsMeanID + " --long-term --since 1d"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q:\n%s", want, out)
 		}

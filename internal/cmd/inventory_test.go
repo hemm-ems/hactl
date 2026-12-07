@@ -169,7 +169,7 @@ func TestEntLsRegistryFiltersFailWithoutRegistry(t *testing.T) {
 	}{
 		{"area", noRegistry, &flagEntArea, "--area needs the entity registry"},
 		{"label", noRegistry, &flagEntLabel, "--label needs the entity registry"},
-		{"platform", noRegistry, &flagEntPlatform, "--platform needs the entity registry"},
+		{"platform", noRegistry, &flagEntPlatform, "--integration needs the entity registry"},
 		{"device", inventoryWS(false), &flagEntDevice, "--device needs the device registry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

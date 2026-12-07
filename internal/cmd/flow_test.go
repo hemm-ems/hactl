@@ -14,7 +14,7 @@ func TestConfigCommand_NoEnv(t *testing.T) {
 	dir := t.TempDir()
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
-	rootCmd.SetArgs([]string{"config", "options", "some-entry-id", "--dir", dir})
+	rootCmd.SetArgs([]string{"config", "flow-start", "--options", "some-entry-id", "--dir", dir})
 	err := rootCmd.Execute()
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -136,12 +136,12 @@ func TestConfigEntries_NoEnv(t *testing.T) {
 	}
 }
 
-func TestConfigEntries_DomainFilter(t *testing.T) {
-	// Test that --domain flag is registered and accepted
+func TestConfigEntries_IntegrationFilter(t *testing.T) {
+	// Test that --integration flag is registered and accepted
 	dir := t.TempDir()
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
-	rootCmd.SetArgs([]string{"config", "entries", "--domain", "mqtt", "--dir", dir})
+	rootCmd.SetArgs([]string{"config", "entries", "--integration", "mqtt", "--dir", dir})
 	err := rootCmd.Execute()
 	if err == nil {
 		t.Fatal("expected error (no .env), got nil")

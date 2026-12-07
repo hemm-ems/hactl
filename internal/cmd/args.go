@@ -177,7 +177,14 @@ func unknownSubcommand(cmd *cobra.Command, name string) error {
 		if cmd.SuggestionsMinimumDistance <= 0 {
 			cmd.SuggestionsMinimumDistance = 2
 		}
-		if s := cmd.SuggestionsFor(name); len(s) > 0 {
+		// A synonym says which verb the caller meant (D-361), so it is
+		// answered with that verb alone: `auto rm` is delete, and the
+		// edit-distance neighbour `ls` would be a guess beside it.
+		s := synonymLeaves(cmd, name)
+		if len(s) == 0 {
+			s = cmd.SuggestionsFor(name)
+		}
+		if len(s) > 0 {
 			msg += "\n\nDid you mean this?\n\t" + strings.Join(s, "\n\t")
 		}
 	}

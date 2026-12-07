@@ -44,7 +44,7 @@ var wireguardStatusCmd = &cobra.Command{
 var wireguardConfigCmd = &cobra.Command{
 	Use:   "config",
 	Args:  takesNone(),
-	Short: "Push a WireGuard .conf to the companion (persisted on /data)",
+	Short: "Push a WireGuard .conf to the companion, persisted on /data (dry-run by default)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runWireguardConfig(cmd.Context(), cmd.OutOrStdout())
 	},
@@ -53,7 +53,7 @@ var wireguardConfigCmd = &cobra.Command{
 var wireguardUpCmd = &cobra.Command{
 	Use:   "up",
 	Args:  takesNone(),
-	Short: "Bring the tunnel up",
+	Short: "Bring the tunnel up (dry-run by default)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runWireguardUp(cmd.Context(), cmd.OutOrStdout())
 	},
@@ -62,7 +62,7 @@ var wireguardUpCmd = &cobra.Command{
 var wireguardDownCmd = &cobra.Command{
 	Use:   "down",
 	Args:  takesNone(),
-	Short: "Bring the tunnel down",
+	Short: "Bring the tunnel down (dry-run by default)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runWireguardDown(cmd.Context(), cmd.OutOrStdout())
 	},

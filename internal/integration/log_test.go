@@ -17,7 +17,7 @@ import (
 // assertions below have something whose level, logger and message they know.
 //
 // HA's boot log is not a fixture: what it contains varies by HA version, and a
-// filter test that only ever sees ERROR rows cannot tell a working `--errors`
+// filter test that only ever sees ERROR rows cannot tell a working `--level error`
 // from one that returns everything (TC-4 — a fixture must distinguish). Writing
 // through `system_log.write` puts the entry in the same buffer
 // `system_log/list` serves, which is where `log` reads from.
@@ -225,28 +225,29 @@ func TestLogFullMessageReachesJSON(t *testing.T) {
 	}
 }
 
-// TestLogErrors proves `--errors` narrows to ERROR and narrows correctly. It
+// TestLogErrors proves `--level error` narrows to ERROR and above and narrows
+// correctly (D-381). It
 // used to run the command and discard the result, so a filter that returned
 // every level, or none at all, read identically.
 func TestLogErrors(t *testing.T) {
 	writeLogProbes(t, ha)
 
-	rows := logRows(t, "log", "--errors")
+	rows := logRows(t, "log", "--level", "error")
 
 	for _, r := range rows {
-		if !strings.EqualFold(r.Level, "ERROR") {
-			t.Errorf("log --errors returned a %s row — the level filter does not narrow: %+v", r.Level, r)
+		if !strings.EqualFold(r.Level, "ERROR") && !strings.EqualFold(r.Level, "CRITICAL") {
+			t.Errorf("log --level error returned a %s row — the level filter does not narrow: %+v", r.Level, r)
 		}
 	}
 	// Soundness and completeness against records HA holds and whose level this
 	// test chose: the ERROR probe must survive the filter, the WARNING probe
 	// must not.
 	if !hasProbe(rows, errProbe) {
-		t.Errorf("log --errors dropped the ERROR record HA holds (%s: %q)\nrows: %+v",
+		t.Errorf("log --level error dropped the ERROR record HA holds (%s: %q)\nrows: %+v",
 			errProbe.logger, errProbe.message, rows)
 	}
 	if hasProbe(rows, warnProbe) {
-		t.Errorf("log --errors kept the WARNING record (%s: %q) — the filter is a no-op",
+		t.Errorf("log --level error kept the WARNING record (%s: %q) — the filter is a no-op",
 			warnProbe.logger, warnProbe.message)
 	}
 }
@@ -274,7 +275,7 @@ func keys(m map[string]bool) []string {
 }
 
 func TestLogErrorsUnique(t *testing.T) {
-	out := runHactl(t, "log", "--errors", "--unique")
+	out := runHactl(t, "log", "--level", "error", "--unique")
 	// Should show a table or empty result
 	assertNotContains(t, out, "panic")
 }
@@ -297,13 +298,13 @@ func TestLogOutput(t *testing.T) {
 }
 
 func TestLogErrorsUniqueTable(t *testing.T) {
-	out := runHactl(t, "log", "--errors", "--unique")
+	out := runHactl(t, "log", "--level", "error", "--unique")
 	if strings.TrimSpace(out) == "" {
 		t.Log("no errors in log (expected for clean HA instance)")
 		return
 	}
 	// If there are errors, output should have table format with a header
 	if !strings.Contains(out, "count") && !strings.Contains(out, "message") && !strings.Contains(out, "no errors") {
-		t.Errorf("log --errors --unique has unexpected format: %s", out)
+		t.Errorf("log --level error --unique has unexpected format: %s", out)
 	}
 }

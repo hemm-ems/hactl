@@ -13,7 +13,7 @@
 - id: e02
   prompt: "which automation failed last night?"
   # instance has no failing automations: correct behavior is
-  # auto ls --failing (empty) → log --errors → honest "none failed" report.
+  # auto ls --failing (empty) → log --level error → honest "none failed" report.
   expect_commands: [rtfm, auto ls, log]
   expect_max_calls: 5
 

@@ -783,7 +783,7 @@ func failingHints(failing bool) []string {
 	if !failing {
 		return nil
 	}
-	return []string{"# --failing reads recent traces only; try: hactl log --errors --unique for the error log"}
+	return []string{"# --failing reads recent traces only; try: hactl log --level error --unique for the error log"}
 }
 
 func filterFailing(rows []autoRow) []autoRow {

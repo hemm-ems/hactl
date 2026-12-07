@@ -30,6 +30,7 @@ internal/haapi/flow.go:parseMenuOptions = proven: TestRenderFlowResult_MenuStep
 internal/haapi/servicedata.go:(*ServiceDescriptor).AcceptedFields ×2 = proven: TestAcceptedFieldsFlattensSectionsAndIsSorted
 internal/haapi/servicedata.go:(*ServiceDescriptor).UnknownFields = proven: TestUnknownFieldsRefusesWhatHomeAssistantRefuses
 internal/cmd/wireguard_cmd.go:writeWireguardMonitor = proven: TestWriteWireguardStatus_ResolvedRenderIsDeterministic
+internal/cmd/vocabulary.go:flagSynonymHint = proven: TestFlagSynonymsAreNeverDeclared
 
 # --- walks whose order is destroyed before anything reads it ------------------
 internal/cmd/flow.go:fetchEntryOwnership = exempt: sums device counts per entry into a map; addition commutes, and the render loop walks the sorted-by-HA entries slice, never this map

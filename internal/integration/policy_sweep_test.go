@@ -650,6 +650,7 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		{args: []string{"companion", "wireguard", "down"}},
 		{args: []string{"config", "delete", s.entry}},
 		{args: []string{"config", "options", s.entry}},
+		{args: []string{"config", "flow-start", "--options", s.entry}},
 		{args: []string{"config", "rm", "pg_sweep_orphan"}, outcome: needsCompanionFirst},
 		{args: []string{"config", "trash", "restore", "20261129T143005Z"}, outcome: needsCompanionFirst},
 		// Its plan is known from the arguments (D-321): refused before the

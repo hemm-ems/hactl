@@ -22,7 +22,7 @@ import (
 // (#201, D-280..D-283).
 var configTrashCmd = family(&cobra.Command{
 	Use:   "trash",
-	Short: "List and restore what config rm moved into the trash",
+	Short: "List, restore and empty what config rm moved into the trash",
 	Long: "List the batches config rm moved into the companion's trash, .hactl_backups/trash/, and move one " +
 		"back to where it was.",
 })

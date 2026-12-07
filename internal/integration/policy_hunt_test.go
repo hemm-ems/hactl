@@ -334,7 +334,7 @@ func TestPolicyHuntReadSweep(t *testing.T) {
 		{"device", "ls"}, {"device", "ls", "--json"}, {"device", "show", ceilDev}, {"device", "show", bedDev}, {"device", "show", bedDev, "--json"},
 		{"area", "ls"}, {"area", "ls", "--json"}, {"label", "ls"}, {"floor", "ls"},
 		{"auto", "ls"}, {"auto", "show", "pg_policy_prod_heating"}, {"script", "ls"}, {"helper", "ls"},
-		{"dash", "ls"}, {"log", "--errors", "--warnings", "--unique"}, {"energy", "show"},
+		{"dash", "ls"}, {"log", "--level", "warning", "--unique"}, {"energy", "show"},
 		{"config", "entries"}, {"config", "entries", "--json"},
 		{"svc", "call", "light.turn_on", "--data", `{"area_id":"` + area + `"}`},
 		{"svc", "call", "light.turn_on", "--data", `{"area_id":"` + area + `"}`, "--json"},

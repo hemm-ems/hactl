@@ -36,7 +36,7 @@ var flagAreaConfirm bool
 
 var areaCreateCmd = &cobra.Command{
 	Use:   "create <name>",
-	Short: "Create a new area",
+	Short: "Create a new area (dry-run by default)",
 	Long:  "Create an area (room) in the Home Assistant area registry.",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

@@ -8,9 +8,9 @@ Match the user's question here first and run exactly the listed sequence — com
 
 | User asks | Run, in order | Notes |
 |---|---|---|
-| "What went wrong?" / "What broke?" | `health`, `log --errors --warnings --unique`, `changes --since 24h` | All three first; `log show <id>` only afterwards. Many operational signals ("skipping X", "no fallback") are WARNINGs, not errors |
-| "Daily report" / "Morning check" / "Status" | `health`, `issues`, `log --errors --warnings --unique`, `changes --since 24h` | Summarize per section |
-| "Which automation failed?" | `auto ls --failing`; if empty `log --errors --warnings --unique` | `trace show` only when a failure appears |
+| "What went wrong?" / "What broke?" | `health`, `log --level warning --unique`, `changes --since 24h` | All three first; `log show <id>` only afterwards. Many operational signals ("skipping X", "no fallback") are WARNINGs, not errors |
+| "Daily report" / "Morning check" / "Status" | `health`, `issues`, `log --level warning --unique`, `changes --since 24h` | Summarize per section |
+| "Which automation failed?" | `auto ls --failing`; if empty `log --level warning --unique` | `trace show` only when a failure appears |
 | "Is <sensor> behaving normally?" | `ent anomalies <id>` | `ent hist <id>` if anomalies found |
 | "Why did X turn on?" / "What controls <entity>?" | `ent who <id>`, `ref scan <id>` | `who` = actor history; `scan` = config/dashboard references — inspect hits with `auto show` |
 | "Where is <word> used?" | `grep <term>` | substring, config + dashboards |
@@ -30,7 +30,7 @@ Full command set (family → subcommands; generated from the command tree):
 - `cache clear|refresh|status`
 - `cc logs|ls|show`
 - `companion logs|status` · `companion wireguard config|down|status|up`
-- `config block|block-rm|delete|entries|file|files|flow-inspect|flow-start|flow-step|options|rm|show` · `config trash empty|ls|restore`
+- `config block|block-rm|delete|entries|file|files|flow-inspect|flow-start|flow-step|rm|show` · `config trash empty|ls|restore`
 - `dash create|delete|grep|ls|replace|resources|save|show`
 - `device delete|ls|set-area|set-label|show`
 - `energy show`
@@ -64,7 +64,7 @@ hactl is a read-heavy CLI. Most commands query HA via REST/WebSocket, condense t
 ```
 hactl auto ls --failing
 # if --failing is empty: check the error log for automation names
-hactl log --errors --warnings --unique
+hactl log --level warning --unique
 hactl auto show <id>
 hactl trace show <trc:XX>
 ```
@@ -151,7 +151,7 @@ hactl auto ls --label victron
 ### "What went wrong recently?" / "What broke?"
 ```
 hactl health
-hactl log --errors --warnings --unique
+hactl log --level warning --unique
 hactl changes --since 24h
 ```
 Complete all three before drilling into a single entry with `log show` — breadth first, depth only where the sweep flagged something.
@@ -160,7 +160,7 @@ Complete all three before drilling into a single entry with `log show` — bread
 ```
 hactl health
 hactl issues
-hactl log --errors --warnings --unique
+hactl log --level warning --unique
 hactl changes --since 24h
 ```
 Run all four, then summarize per section: system health, open issues, errors, notable changes.
@@ -371,7 +371,7 @@ the script did run. If the log cannot be read, the run says `warning: could not
 read Home Assistant's log to check for missing targets: <reason>`; the absence
 of a warning is never taken as proof that nothing was missing. The check has
 limits: it sees only steps that ran before the call returned (anything after a
-`delay` or `wait` runs later — `hactl log --warnings` and the traces in `script
+`delay` or `wait` runs later — `hactl log --level warning` and the traces in `script
 show` cover those); a matching line another caller caused in the same moment is
 reported too, which is why it says "logged during this run"; and an instance
 whose `logger:` is set above `warning` logs nothing, so there is nothing to
@@ -415,7 +415,7 @@ hactl ent ls --domain sensor              # filter by domain
 hactl ent ls --area living                # filter by area name (substring)
 hactl ent ls --label energy               # filter by label name (substring)
 hactl ent ls --restored                   # only "ghost" entities (restored from registry, no live entity)
-hactl ent ls --platform hue               # filter by integration (registry platform, exact)
+hactl ent ls --integration hue            # filter by integration (registry platform, exact)
 hactl ent ls --device "Wozi TV"           # filter by device (id, or name substring)
 hactl ent ls --dead 7d                    # only entities with no valid state for 7 days (+ undecided ones)
 hactl ent show sensor.wp_vl               # state + key attributes + area + labels + ownership (platform, unique_id, config_entry_id) + attribute count
@@ -423,9 +423,9 @@ hactl ent show sensor.wp_vl --full        # + all attributes
 hactl ent hist sensor.wp_vl --since 7d    # ~50 resampled datapoints (time/value)
 hactl ent hist sensor.wp_vl --resample 5m # override bucket size
 hactl ent hist sensor.wp_vl --attr brightness  # track attribute instead of state
-hactl ent hist sensor.wp_vl --since 90d --stats                 # long-term statistics (kept forever): mean/min/max per period
-hactl ent hist sensor.meter --since 365d --stats --period month  # sum statistics: consumption (change) + meter reading per period
-hactl ent hist tibber:energy_consumption_x --since 30d --stats   # external statistic ids (as printed by `energy show`)
+hactl ent hist sensor.wp_vl --since 90d --long-term             # long-term statistics (kept forever): mean/min/max per period
+hactl ent hist sensor.meter --since 365d --long-term --period month  # sum statistics: consumption (change) + meter reading per period
+hactl ent hist tibber:energy_consumption_x --since 30d --long-term   # external statistic ids (as printed by `energy show`)
 hactl ent anomalies sensor.wp_vl          # gaps (>1h), stuck (>2h/24h), spikes (z>3)
 hactl ent related sensor.wp_vl            # related automations, device siblings, every entity in the same area
 hactl ent related sensor.gone_x --stale   # an entity that is gone: where config still names it (location, path, matched_value; needs companion)
@@ -443,11 +443,11 @@ reads (no extra request): `platform` (the integration, e.g. `hue`, `mqtt`,
 `template`) and `device` (the device's user-facing name: the name you gave it,
 else its own). `--json` adds `device_id` and `config_entry_id`; the text table
 keeps the two readable columns. An entity with no registry entry (state only)
-has no platform and no device, so `--platform` and `--device` never match it;
+has no platform and no device, so `--integration` and `--device` never match it;
 a device the active policy profile may not read leaves `device` and
-`device_id` empty. `--platform` matches the platform exactly, ignoring case;
+`device_id` empty. `--integration` matches the platform exactly, ignoring case;
 `--device` matches the device id exactly, or a substring of either device
-name. `--area`, `--label`, `--platform` and `--device` need the entity
+name. `--area`, `--label`, `--integration` and `--device` need the entity
 registry: when it cannot be read, `ent ls` fails rather than answer as if
 the filter were not there.
 
@@ -609,12 +609,12 @@ gives them first.
 purges after `purge_keep_days` (default 10 days). When the history does not
 reach back to the start of `--since` and long-term statistics do, the output
 ends with a `note:` naming where the history starts, whether the statistics
-cover the whole window or where inside it they start, and the `--stats` command
+cover the whole window or where inside it they start, and the `--long-term` command
 to run (under `--json` the note goes to
 stderr; the JSON document is unchanged). No note means the history covers the
 window, or no statistics reach further.
 
-`--stats` reads Home Assistant's **long-term statistics** instead: hourly
+`--long-term` reads Home Assistant's **long-term statistics** instead: hourly
 aggregates kept forever, for entities with a `state_class` (and for external
 statistics such as `tibber:…`, which are not entities). Without `--period` the
 finest of `hour`/`day`/`week`/`month` giving at most ~50 rows over `--since` is
@@ -628,11 +628,11 @@ zone), and `--since` cuts the first one: a `week` row starting before the
 window aggregates only the part of that week inside it, so its `change` is not
 a whole week's consumption. Under
 `--json` each row carries `start`, `end` and every field Home Assistant
-returned (`null` where it has none). `--stats` cannot be combined with `--attr`
-or `--resample`; `--period` requires `--stats`. Ids are matched lowercase, as
+returned (`null` where it has none). `--long-term` cannot be combined with `--attr`
+or `--resample`; `--period` requires `--long-term`. Ids are matched lowercase, as
 Home Assistant writes them. A missing statistic is an error that says which
 case it is — no such entity; an entity without a `state_class` (HA compiles
-statistics only for those — run `ent hist` without `--stats`); or an entity
+statistics only for those — run `ent hist` without `--long-term`); or an entity
 WITH one that still has none (the recorder holds no rows for it, or it is
 under an hour old) — and names statistics under a neighbouring id
 (`sensor.x` ↔ `sensor.x_2`), where a renamed entity's old rows live. An empty
@@ -640,7 +640,7 @@ window on a statistic that exists is an empty list followed by a `note:` with
 the newest row's time and a `--since` that reaches it (stderr under `--json`).
 Statistics outlive their entity: `ent hist` on a deleted entity, and an
 `ent hist` whose history request fails (a long window over a busy sensor can
-exceed `--timeout`), end with the `--stats` command that answers instead.
+exceed `--timeout`), end with the `--long-term` command that answers instead.
 `ent show` says whether an entity has long-term statistics (`statistics: mean
 °C`, `sum kWh`, or `none`).
 
@@ -1161,7 +1161,7 @@ Long-term statistics are the hourly aggregates HA keeps forever — also after
 the sensor they were compiled from is gone, which is what HA's Developer Tools
 → Statistics page reports as `no_state`. `stats ls` lists every statistic with
 the issue types `recorder/validate_statistics` reports for it; it never counts
-rows. Reading a statistic's values is `ent hist <id> --stats` (D-47).
+rows. Reading a statistic's values is `ent hist <id> --long-term` (D-47).
 
 A statistic is **orphaned** (D-258) when all of these hold: HA reports
 `no_state` for it; the entity registry has no entry for the id — a *disabled*
@@ -1271,7 +1271,7 @@ moves up by the old one's at the handover, and the hours only the old series
 has are imported below it. **The handover hour** — the one hour both may hold,
 when the swap happened inside it — counts what both recorded, as HA showed each
 of them. So the merged total is old + new, and the dry run prints all three;
-check them against what `ent hist <id> --stats` says before you confirm. A mean
+check them against what `ent hist <id> --long-term` says before you confirm. A mean
 (temperature, power) has no running total: the old hours are copied with their
 mean, min and max. Units of one class are converted to the new id's (an old
 series in Wh, a new one in kWh). Several handovers back and forth are one merge.
@@ -1325,12 +1325,12 @@ amount to add by hand.
 
 ```bash
 hactl config entries                              # list config entries (entry_id, domain, title, state, source, options, disabled_by, entities, devices)
-hactl config entries --domain zha                 # filter by integration domain
+hactl config entries --integration zha            # filter by integration (the entry's domain)
 hactl config show <entry_id>                      # what an integration is set up as AND how it's configured (read-only)
 hactl config show <entry_id> --probe-options-flow # when no diagnostics platform: read current values via a transient options flow (starts a flow: a write over MCP)
 hactl config delete <entry_id>                    # delete a config entry: dry run shows what goes with it (add --confirm to apply)
 hactl config delete <entry_id> --confirm --force-refs  # delete although an entity it removes is still referenced
-hactl config options <entry_id>                   # start options flow for an existing config entry (dry-run; --confirm to start)
+hactl config flow-start --options <entry_id>      # start the options flow of an existing config entry (dry-run; --confirm to start)
 hactl config flow-start <domain>                  # start a new config flow for a domain/integration (dry-run; --confirm to start)
 hactl config flow-step <flow_id> --data '{...}'   # submit data to advance a flow step (dry-run; --confirm to submit)
 hactl config flow-step <flow_id> --data '{...}' --options  # same, but for an options flow
@@ -1935,7 +1935,7 @@ Config flows are multi-step and stateful. An LLM agent driving integration setup
 
 ```bash
 # 1. Start a flow (dry-run first to preview, then --confirm to actually start)
-hactl config options abc123-entry-id --confirm --json
+hactl config flow-start --options abc123-entry-id --confirm --json
 # → {"flow_id":"xyz","type":"form","step_id":"init","data_schema":[...]}
 
 # 2. Submit data to advance
@@ -2449,7 +2449,7 @@ confirmed run is idempotent, so re-running after a partial failure is safe.
 reference in an **ESPHome node file** (the change only takes effect after a
 reflash, and a node file is firmware source, not config Home Assistant reloads),
 in a **config entry's options** (an entry changes through its options flow,
-`hactl config options <entry_id>`, never by editing `.storage`), or in the
+`hactl config flow-start --options <entry_id>`, never by editing `.storage`), or in the
 **energy configuration** — read as `scan` reads it, every string equal to the
 old value, and changed in the Energy dashboard's settings: hactl does not write
 it (`energy/save_prefs` is unprobed). All three are reported, never written.
@@ -2470,11 +2470,11 @@ Energy dashboard's settings.
 ### Logs & custom components
 
 ```bash
-hactl log --errors                        # ERROR-level entries only
-hactl log --warnings                      # WARNING-level entries only (operational signals)
-hactl log --errors --warnings --unique    # both levels, deduplicated, sorted by count
+hactl log --level error                   # ERROR and CRITICAL entries
+hactl log --level warning                 # WARNING and above (operational signals)
+hactl log --level warning --unique        # deduplicated, sorted by count
 hactl log --component zha                 # filter by component name (substring)
-hactl log --errors --since 2h             # only entries from the last 2 hours
+hactl log --level error --since 2h        # only entries from the last 2 hours
 hactl log --json                          # whole messages, whole logger names
 hactl log --full                          # whole messages in the text table too
 hactl log show log:f2                     # full detail: timestamp, component, message
@@ -2870,11 +2870,11 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `config rm <path>` | `delete file:<path>` + `delete file:<p>` for every path the move takes — the companion's dry run lists them, a directory's every file and symlink (D-267); the `--confirm` run sends the dry run first and the move only for the same path. A path or a moved path the grammar cannot address (a `.`, `..` or `block` segment) is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config trash restore <id>` | `create file:<path>` + `create file:<p>` for every path in the companion's dry run's `restored` and every directory in its `recreated` (D-282); the `--confirm` run sends the dry run first and the restore only for the same id. A path the grammar cannot address is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config trash empty --older <dur>` | `delete file:<trash>` + `delete file:<trash>.manifest.json` for every batch the companion's dry run lists, + `delete file:<path>` for a batch whose original path it names, + `delete file:<record>` for every restore record (D-324); the dry run is `read file:*` on every file, as `config trash ls` (D-281). The `--confirm` run sends the dry run first, and the deletion only under the same policy with a threshold at least the dry run's plus the seconds since it, so it deletes nothing the plan did not list. A path the grammar cannot address is refused |
-| `config block-rm <file> <yaml-path>` | `edit file:<file>` + `read file:<file>`, the answer carries the file's bytes (D-321); known from the arguments and checked before anything is sent, so a deny on a block in the file (`file:<file>/block/<id>`) and the built-in deny on `file:hactl/**` (D-268) refuse it locally |
-| `config options <x>` | `edit config_entry:{x}/options` |
+| `config block-rm <file> <yaml_path>` | `edit file:<file>` + `read file:<file>`, the answer carries the file's bytes (D-321); known from the arguments and checked before anything is sent, so a deny on a block in the file (`file:<file>/block/<id>`) and the built-in deny on `file:hactl/**` (D-268) refuse it locally |
+| `config flow-start --options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
 | `config flow-start`, `config flow-step`, `config flow-inspect` | `create` on every config entry id (and `edit` too for `flow-step` and `flow-inspect`: the flow may be reconfiguring an existing entry). `flow-inspect` is checked like a step because asking Home Assistant for a flow runs its current step — it can finish the flow (observed on 2026.12, D-365) |
-| `companion wireguard config` / `up` / `down` | `edit` / `control` / `control system:wireguard` |
+| `companion wireguard config`, `companion wireguard up`, `companion wireguard down` | `edit system:wireguard` for `config`; `control system:wireguard` for `up` and `down` |
 | `config show` | its options-flow probe needs `edit config_entry:{x}/options`; when denied, the probe is skipped with a note — `config show` itself is never refused for it |
 
 **Service calls: reach** (E-1, D-59). A service call acts on whatever its target expands to — an area, a floor, a label, a device, a group. hactl asks Home Assistant for that set (`extract_from_target`, with groups expanded) in the dry run and requires `control` on each entity in it. A service counts as one domain's entity service only when its domain is not `homeassistant` and has live entities (`light.turn_on`): then only the available entities of that domain count. `homeassistant.turn_on`, `turn_off` and `toggle` call `<domain>.<service>` for each domain of the expanded target and skip a domain without that service (observed on HA 2026.11: a cover, a lock, an alarm panel — also one inside a group — keep their state; D-211): hactl reads Home Assistant's service list (`GET /api/services`, once per invocation, as its own question) and keeps only the entities of a domain other than `homeassistant` that has the service; the target's entity ids are not counted again as data. A member a kept entity forwards the call to (a scene's lock, below) is kept whatever its domain. If the service list cannot be read, the whole set counts. Any other service — an integration's own service such as `zwave_js.clear_lock_usercode` that acts on `lock` entities, anything hactl cannot classify — is checked against the whole set the target names, across domains; this can refuse more than the call would touch, never less. `entity_id: all` (in any case) is never sent to that question: it means every live entity of the service's domain for an entity service, every live entity of a domain that has the service for `homeassistant.turn_on`/`turn_off`/`toggle` (Home Assistant answered `all` there with 400 on 2026.11 — a superset), and every live entity of every domain otherwise. `homeassistant.turn_on`, `turn_off` and `toggle` call each domain's own service in turn, so they also need `control service:<domain>.<service>` for every domain in the reach; and a call that can start scripts — `script.<x>`, `script.turn_on`, `script.toggle`, `homeassistant.turn_on`/`toggle` — needs `control script:{x}/run` for every script it starts, as `script run` does. **Starting something is checked like writing it** (D-207): a call that starts a script — those above — or runs an automation's actions — `automation.trigger`, with `skip_condition` either way — also needs what the started thing's stored config would do, read through the companion as `script cat`/`auto cat` read it — without a companion (none configured, or it cannot be reached), from Home Assistant's config API (`GET /api/config/script/config/<key>`, `GET /api/config/automation/config/<config id>`), which serves only what `scripts.yaml` and `automations.yaml` hold — and checked as a written candidate (E-3: its actions as service calls, its mentions, its template reads, its blueprint), and what each script that config starts would do, recursively; a script already on the chain is not expanded again. Each check names its run path after its rule — `(run of script.goodnight: action at /sequence/1)` — and a stored config hactl cannot read (an error, a script whose config key the registries do not hold, one defined outside `scripts.yaml`/`automations.yaml` — a package — when there is no companion: `… is not readable without the companion`) refuses the call: `fail-closed: stored config unreadable`. A start the call's own checks already refuse (`deny "script:x/run"`) is refused by that rule, its config not read. A written automation or script that starts a script is checked against that script's stored config the same way. Not expanded under `indirect: unchecked` or in a profile that denies nothing. Entity ids passed outside the target are checked too: every mapping key and every string value in `--data`, at any depth, that names a live entity needs `control` (`scene.apply` with `entities: {lock.front_door: unlocked}` needs `control entity:lock.front_door`). An entity that passes the call on — a group, a light (switch, cover, fan, lock, media_player) group, a scene — needs `control` on every member its live state lists in its `entity_id` attribute, members of members included, because Home Assistant's answer names only the group or scene itself (D-106): `scene.turn_on` on a scene that unlocks `lock.front_door` needs `control entity:lock.front_door`. The members' own services are not added. **An entity that is a typed resource is also checked at its typed address, for denies only** (D-107): an automation as `automation:<config id>` (its `id` attribute), a script as `script:<config key>`, a helper as `helper:<domain>/<id>`, a template entity as `template:<unique_id>` (each read from the entity registry). A deny there refuses the call — `deny "automation:prod_*" [write]` refuses `svc call automation.turn_off` on `prod_heating` — but neither an allow nor `default: deny` decides it: the call's grant is the entity's. An automation without a config id has no typed address and is checked as its entity; when the registries cannot be read, a script, helper or template address is checked on every id of its kind (`<kind>:*`). **If the reach cannot be computed — Home Assistant does not answer the question, or answers with an error — the call is refused** (`fail-closed: reach unknown`), never sent unchecked. A service with no target and no entity in its data needs only its `service:` check.
@@ -2919,7 +2919,7 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 
 These checks run for `auto create`, `auto apply`, `auto rollback` (the backup it restores), `script create`, `script apply` and `tpl create`, in the plan and again on the companion write that carries the candidate. They run only while the profile denies anything (D-218): a profile with no deny rule and no `default: deny` checks no candidate, so nothing above refuses it — a templated target, an unparsable template and a blueprint hactl cannot expand are written as they are — and starts (D-207) are decided the same way. A denial names the resolved entity, never a registry uuid. A profile may switch this off with `indirect: unchecked` (D-135); `policy show` then says so on its own line (`indirect: unchecked (line N) — what written automations, scripts and templates would do is not checked`, `"indirect": "unchecked"` in `--json`), and the guardrail no longer covers what written automations do.
 
-**Not covered** (guardrail, D-51). What Home Assistant does on its own after an allowed write, beyond what hactl can enumerate from its registries, is not checked: the companion reloads a domain after writing it, and an automation firing on its own trigger does whatever it does. What the agent starts is checked (a script run, `automation.trigger`, D-207); what Home Assistant runs on its own is not. (Deleting a label, area, floor or config entry *is* checked against its current holders, above.) A typed write is checked as its type (`automation:x/config`), not also as the file it lands in (`file:automations.yaml`); a `ref replace` change hactl cannot place in an automation, script or template entry is checked as its file only. Created automations, scripts, helpers and templates are checked as what they are, not as the entities Home Assistant mints for them. A template allowed `system:template` (`tpl eval`, or a written one) can read any state. Reloading scenes and restarting or stopping Home Assistant drop the scenes and groups made at run time, unchecked (D-199). A value an existing automation's template computed from a state shows in its trace only while its config reads nothing the profile denies (D-196, D-208). What a write command prints about the thing it changes is read unfiltered (D-82, D-182): its name, title and current values in the preview and the result (`ent set-label`'s current labels, `helper delete`'s domain, a delete's title), the `auto apply`/`script apply` diff of the stored config, the files, YAML paths and views `ref replace`, `ent rename` and `dash replace` would rewrite (and the ESPHome files and config entries they found and do not write, D-263), and the current options a `config options`/`config flow-step`/`config flow-inspect` form shows — a profile that denies reading a thing but allows writing it shows that thing in the write's output. A refusal's report and its `where not met` reason name the resources it checked and an entity's live area and labels. Which of several things exists can be told apart past the read rules (D-183): `helper show`/`helper cat` and `config block … <alias|[n]>` refuse a denied thing that exists and say `not found` for a missing one, and a write command's preview tells a missing target from an existing one whatever `read` says. Cross-checking typed and file writes comes in a later version. The built-in deny on `file:hactl/**` (E-8, D-268) is built: under every profile in effect, every verb but `read` on `hactl/` and everything below it is refused before any rule of the profile, as `built-in: deny "file:hactl/**" [control edit create delete] (hactl's own folder)` at line 0, and no allow lifts it; with no policy file, or under the implicit allow-all, nothing is checked (D-58). What a *written* automation, script or template would do *is* checked (above), and so is what an existing one does when the agent starts it (D-207); what it does when Home Assistant runs it on its own trigger is not — except that a registry edit putting an entity where one of them looks is (D-186, D-212). A blueprint file edited after an automation was built from it is not re-checked (D-185). A device whose entity is read-denied is still listed and shown with its own name, and a group's, light group's or scene's `entity_id` attribute lists its members' ids unmasked (D-183); a refusal names every entity it denied, also one the profile may not read that a call's area or label reaches (D-187).
+**Not covered** (guardrail, D-51). What Home Assistant does on its own after an allowed write, beyond what hactl can enumerate from its registries, is not checked: the companion reloads a domain after writing it, and an automation firing on its own trigger does whatever it does. What the agent starts is checked (a script run, `automation.trigger`, D-207); what Home Assistant runs on its own is not. (Deleting a label, area, floor or config entry *is* checked against its current holders, above.) A typed write is checked as its type (`automation:x/config`), not also as the file it lands in (`file:automations.yaml`); a `ref replace` change hactl cannot place in an automation, script or template entry is checked as its file only. Created automations, scripts, helpers and templates are checked as what they are, not as the entities Home Assistant mints for them. A template allowed `system:template` (`tpl eval`, or a written one) can read any state. Reloading scenes and restarting or stopping Home Assistant drop the scenes and groups made at run time, unchecked (D-199). A value an existing automation's template computed from a state shows in its trace only while its config reads nothing the profile denies (D-196, D-208). What a write command prints about the thing it changes is read unfiltered (D-82, D-182): its name, title and current values in the preview and the result (`ent set-label`'s current labels, `helper delete`'s domain, a delete's title), the `auto apply`/`script apply` diff of the stored config, the files, YAML paths and views `ref replace`, `ent rename` and `dash replace` would rewrite (and the ESPHome files and config entries they found and do not write, D-263), and the current options a `config flow-start --options`/`config flow-step`/`config flow-inspect` form shows — a profile that denies reading a thing but allows writing it shows that thing in the write's output. A refusal's report and its `where not met` reason name the resources it checked and an entity's live area and labels. Which of several things exists can be told apart past the read rules (D-183): `helper show`/`helper cat` and `config block … <alias|[n]>` refuse a denied thing that exists and say `not found` for a missing one, and a write command's preview tells a missing target from an existing one whatever `read` says. Cross-checking typed and file writes comes in a later version. The built-in deny on `file:hactl/**` (E-8, D-268) is built: under every profile in effect, every verb but `read` on `hactl/` and everything below it is refused before any rule of the profile, as `built-in: deny "file:hactl/**" [control edit create delete] (hactl's own folder)` at line 0, and no allow lifts it; with no policy file, or under the implicit allow-all, nothing is checked (D-58). What a *written* automation, script or template would do *is* checked (above), and so is what an existing one does when the agent starts it (D-207); what it does when Home Assistant runs it on its own trigger is not — except that a registry edit putting an entity where one of them looks is (D-186, D-212). A blueprint file edited after an automation was built from it is not re-checked (D-185). A device whose entity is read-denied is still listed and shown with its own name, and a group's, light group's or scene's `entity_id` attribute lists its members' ids unmasked (D-183); a refusal names every entity it denied, also one the profile may not read that a call's area or label reaches (D-187).
 
 **MCP.** `hactl mcp` checks in this order (D-72): a server started without `--allow-writes` refuses every write command first (its own error, no policy involved); then a broken `policy.yaml` refuses (D-60); then the policy decides, exactly as on the CLI. `--allow-writes` permits writes in general; the policy decides which. The policy is read on every tool call, from the pinned instance (D-64), and nothing one call checked is trusted by the next.
 
@@ -3204,7 +3204,8 @@ hactl device ls --name <term>             # display-name filter (devices, helper
 ```
 
 These are the only search flags — `ent ls` has no `--name`, nothing has
-`--search`; unknown flags fail without a suggestion. `ent ls` stacks
+`--search`; an unknown flag fails, naming the right one for a common guess.
+`ent ls` stacks
 `--domain`, `--area`, `--label`; `auto ls` and `script ls` take `--label` and
 `--failing` (recent trace errors):
 
@@ -3306,6 +3307,8 @@ Under `--json`, a command that fails without having printed its answer prints on
 | `policy_missing` | The instance requires a policy and none is in effect. |
 
 A command that printed its answer before failing (a verdict report, a policy refusal's envelope) keeps that one document; it is not followed by a second. Where this manual says a failure prints nothing on stdout, that is text mode; under `--json` this object is the only thing on stdout — never a verdict, never data.
+
+**Renamed spellings.** An old spelling of a renamed command or flag still runs for one release, exactly as the new one, and says once on stderr which spelling replaces it (`deprecated: '<old>' is now '<new>'; …`); stdout, `--json` included, is the new spelling's answer and the exit code is its exit code. Given together with its replacement it is refused (`usage`). Use the new spelling.
 
 ---
 

@@ -288,6 +288,16 @@ func registryCases() []registryCase {
 			allowedB: `"config_entry:e2/options": [edit]`,
 		},
 		{
+			// the replacement spelling of `config options` (D-380): the same
+			// plan, refused by the same rule — an alias is never a bypass (D-379)
+			name: "config flow-start --options", args: []string{"config", "flow-start", "e1", "--options"}, confirm: true,
+			plan:     []string{"edit config_entry:e1/options"},
+			deny:     `"config_entry:e1/options": [edit]`,
+			denied:   `edit config_entry:e1/options — deny "config_entry:e1/options" [edit] (line 6)`,
+			write:    "POST /api/config/config_entries/options/flow",
+			allowedB: `"config_entry:e2/options": [edit]`,
+		},
+		{
 			name: "config flow-start", args: []string{"config", "flow-start", "hue"}, confirm: true,
 			plan: []string{"create config_entry:*"},
 			// a deny on one id refuses a check on every id (D-75); create applies

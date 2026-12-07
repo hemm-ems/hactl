@@ -38,7 +38,7 @@ var labelLsCmd = &cobra.Command{
 
 var labelCreateCmd = &cobra.Command{
 	Use:   "create <name>",
-	Short: "Create a new label",
+	Short: "Create a new label (dry-run by default)",
 	Long:  "Create a label in the Home Assistant label registry.",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

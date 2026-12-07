@@ -39,7 +39,7 @@ var (
 
 var agentCmd = family(&cobra.Command{
 	Use:   "agent",
-	Short: "Give each agent an instance directory of its own — own token, own policy, own audit log",
+	Short: "Manage agents: give each one an instance directory of its own — own token, own policy, own audit log",
 })
 
 var agentAddCmd = ownerOnly(&cobra.Command{

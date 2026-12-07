@@ -87,7 +87,7 @@ var probes = map[string]filterProbe{
 	"hactl ent ls/label": func(n string) []string {
 		return entityIDs(filterEntitiesByLabel(parityEntities(), parityRegistry(), n))
 	},
-	"hactl ent ls/platform": func(n string) []string {
+	"hactl ent ls/integration": func(n string) []string {
 		return entityIDs(filterEntitiesByPlatform(parityEntities(), parityOwnershipRegistry(), n))
 	},
 	"hactl ent ls/device": func(n string) []string {
@@ -139,7 +139,7 @@ var probes = map[string]filterProbe{
 	"hactl ent ls/domain": func(n string) []string {
 		return entityIDs(filterEntitiesByDomain(parityDomainEntities(), n))
 	},
-	"hactl config entries/domain": func(n string) []string {
+	"hactl config entries/integration": func(n string) []string {
 		out := make([]string, 0, 2)
 		for _, e := range filterConfigEntriesByDomain(parityConfigEntries(), n) {
 			out = append(out, e.EntryID)
@@ -175,6 +175,16 @@ var forwardedFilters = map[string]string{
 		"the records that cross the wire are already filtered, so there is no local filter to hold to a pole",
 	"hactl companion logs/level": "sent to the add-on as ?level= and applied there as a minimum-level " +
 		"threshold, which is a comparison rather than a match on a value read off the screen",
+}
+
+// thresholdFilters are the narrowing flags that compare rather than match: the
+// value names a point on a fixed scale and every record at or above it stays,
+// so there is no value read off the screen for D-2's pole to hold. Recorded,
+// like forwardedFilters, so the site leaves a trace; the scale's own case
+// rule is its command's test.
+var thresholdFilters = map[string]string{
+	"hactl log/level": "a minimum level on debug < info < warning < error < critical, any case " +
+		"(TestLogLevelIsAMinimum); an unknown level is refused, never an empty answer",
 }
 
 // parityViews are two Lovelace views: one whose PATH carries the needle and one
@@ -363,7 +373,7 @@ func entityIDs(states []entityState) []string {
 func TestFilterSurfaceIsClosed(t *testing.T) {
 	var missing []string
 	for key := range walkCaseQuestionFlags() {
-		if probes[key] == nil && forwardedFilters[key] == "" {
+		if probes[key] == nil && forwardedFilters[key] == "" && thresholdFilters[key] == "" {
 			missing = append(missing, key)
 		}
 	}
@@ -380,6 +390,11 @@ func TestFilterSurfaceIsClosed(t *testing.T) {
 		}
 	}
 	for key := range forwardedFilters {
+		if live[key] == nil {
+			stale = append(stale, key)
+		}
+	}
+	for key := range thresholdFilters {
 		if live[key] == nil {
 			stale = append(stale, key)
 		}

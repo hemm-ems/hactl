@@ -375,7 +375,7 @@ func TestPolicyRehuntTemplateReads(t *testing.T) {
 	data2, _ := json.Marshal(map[string]any{"message": msg2, "level": "error", "logger": "rehunt"})
 	pc, oc, rep = rhBoth(t, dir, "svc", "call", "system_log.write", "--data", string(data2))
 	time.Sleep(2 * time.Second)
-	out, code := huntRun(t, dir, "log", "--errors", "--since", "15m")
+	out, code := huntRun(t, dir, "log", "--level", "error", "--since", "15m")
 	got := regexp.MustCompile(`RHLEAK2-\S*`).FindString(out)
 	rhVerdict(t, "system_log.write template → hactl log shows "+fmt.Sprintf("%q", got), strings.Contains(got, "RHLEAK2-"+lockState),
 		fmt.Sprintf("svc pc=%d oc=%d, log exit=%d\n      %s", pc, oc, code, rep))
