@@ -60,7 +60,7 @@ The transcript above is illustrative (the GIF is scripted), but it shows the int
 
 ## MCP server
 
-`hactl mcp` serves the whole CLI over the [Model Context Protocol](https://modelcontextprotocol.io) on stdio — one `hactl` tool that takes a command line, for clients like Claude Code or Claude Desktop. The manual's core (~2.5k tokens: every command, the routing table, the conventions) is appended once, after the answer of the first tool call; a family's how-to comes from `rtfm --family <name>`, the full manual from `rtfm` or the `hactl://manual` resource. `--no-manual-inject` turns the core off.
+`hactl mcp` serves the whole CLI over the [Model Context Protocol](https://modelcontextprotocol.io) on stdio — one `hactl` tool that takes a command line, for clients like Claude Code or Claude Desktop. The manual's core (~2.5k tokens: every command, the routing table, the conventions) is appended once, after the answer of the first tool call that runs a command; `rtfm --core` prints it again after a context compaction, a family's how-to comes from `rtfm --family <name>`, the full manual (~79k tokens) from `rtfm` or the `hactl://manual` resource. `--no-manual-inject` turns the core off.
 
 ```bash
 claude mcp add hactl -- hactl mcp --dir ~/.hactl/default

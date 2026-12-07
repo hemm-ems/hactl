@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/hemm-ems/hactl/docs"
 	"github.com/hemm-ems/hactl/internal/manual"
 )
 
@@ -136,7 +137,7 @@ func TestToolHandlerPreservesQuotedArgs(t *testing.T) {
 			gotArgs = args
 			return nil
 		},
-		Resolve: fakeResolver,
+		Resolve:     fakeResolver,
 		AllowWrites: true,
 	}
 	_ = callTool(t, opts, `svc call light.turn_on --data '{"entity_id": "light.x"}'`)
@@ -301,33 +302,78 @@ func TestCoreInjectedAfterTheAnswerOnFirstResultOnly(t *testing.T) {
 	}
 }
 
-// rtfm prints manual text itself: a plain `rtfm` or `rtfm --core` covers the
-// core, so nothing is added; `rtfm --family x` prints no core, so the core
-// still follows its answer.
+// rtfm prints manual text itself, so a first call that printed the core is
+// the delivery — but only one that did: the proof is the core in its output,
+// never the flags on its line (review of #280). An rtfm that failed, printed
+// its help, was capped or printed only a family leaves the core to follow its
+// answer, and every case counts as delivered afterwards.
 func TestManualNotDoubledWhenRtfmIsFirst(t *testing.T) {
+	familyText, _ := manual.FamilyText("auto", nil)
+	answers := map[string]struct {
+		out string
+		err error
+	}{
+		"rtfm":                        {out: docs.Manual},
+		"rtfm --core":                 {out: manual.CoreText()},
+		"rtfm --core --family auto":   {out: manual.CoreText() + "\n\n" + familyText},
+		"rtfm --help":                 {out: "Print the full hactl manual\n\nUsage:\n  hactl rtfm [flags]\n"},
+		"rtfm --bogus":                {err: errors.New("unknown flag: --bogus")},
+		"rtfm --core --family nosuch": {err: errors.New("unknown family \"nosuch\"")},
+		"rtfm --tokensmax 50":         {out: docs.Manual[:200] + "\n…truncated"},
+		"rtfm --core --tokensmax 100": {out: manual.CoreText()[:400] + "\n…truncated"},
+		"rtfm --family auto":          {out: familyText},
+		"rtfm --families":             {out: "auto cache companion …"},
+		"rtfm --skill policy-setup":   {out: "# policy setup skill"},
+	}
 	newRtfmSession := func() func(string) *mcp.CallToolResult {
 		return newSession(t, Options{
-			Runner: func(_ context.Context, _ []string, w io.Writer) error {
-				_, _ = fmt.Fprint(w, "manual body from rtfm")
-				return nil
+			Runner: func(_ context.Context, args []string, w io.Writer) error {
+				a, ok := answers[strings.Join(args[1:], " ")]
+				if !ok {
+					_, _ = fmt.Fprint(w, "plain output")
+					return nil
+				}
+				_, _ = fmt.Fprint(w, a.out)
+				return a.err
 			},
 			Resolve: fakeResolver,
 		})
 	}
-	for _, line := range []string{"rtfm", "rtfm --core", "rtfm --core --family auto"} {
+	for line, a := range answers {
 		call := newRtfmSession()
-		if first := textOf(t, call(line)); strings.Contains(first, injectMarker) {
-			t.Errorf("%s: its output already holds the core; got the core again: %.200q", line, first)
+		first := textOf(t, call(line))
+		printedCore := a.err == nil && (strings.Contains(a.out, manual.CoreText()) || strings.Contains(a.out, docs.Manual))
+		switch {
+		case printedCore && first != a.out:
+			t.Errorf("%s: its output already holds the core; got the core again", line)
+		case !printedCore && !strings.Contains(first, injectMarker+" "):
+			t.Errorf("%s printed no core: the core must follow its answer, got %.200q", line, first)
+		case !printedCore && !strings.HasSuffix(first, manual.CoreText()):
+			t.Errorf("%s: the whole core must follow its answer, got ...%q", line, first[max(0, len(first)-200):])
 		}
-		if second := textOf(t, call("ent ls")); strings.Contains(second, injectMarker) {
-			t.Errorf("%s counts as delivery; the next call must be clean, got %.200q", line, second)
+		if second := textOf(t, call("ent ls")); second != "plain output" {
+			t.Errorf("%s: the core reached the session; the next call must be the answer alone, got %.200q", line, second)
 		}
 	}
-	for _, line := range []string{"rtfm --family auto", "rtfm --families", "rtfm --skill policy-setup", "rtfm --reference=policy"} {
-		call := newRtfmSession()
-		if first := textOf(t, call(line)); !strings.HasPrefix(first, "manual body from rtfm") || !strings.Contains(first, injectMarker) {
-			t.Errorf("%s prints no core: the core must follow its answer, got %.200q", line, first)
-		}
+}
+
+// A call refused before anything ran — the read-only gate, a foreign --dir —
+// answers no command, so it is not the delivery: the core follows the first
+// call that does run.
+func TestRefusedFirstCallDoesNotCountAsDelivery(t *testing.T) {
+	call := newSession(t, Options{
+		Runner: func(_ context.Context, _ []string, w io.Writer) error {
+			_, _ = fmt.Fprint(w, "plain output")
+			return nil
+		},
+		Resolve: fakeResolver,
+	})
+	refused := call("svc call light.turn_on")
+	if !refused.IsError || strings.Contains(textOf(t, refused), injectMarker) {
+		t.Fatalf("a read-only server refuses svc call without running it, got %.200q", textOf(t, refused))
+	}
+	if got := textOf(t, call("ent ls")); !strings.HasPrefix(got, "plain output") || !strings.HasSuffix(got, manual.CoreText()) {
+		t.Errorf("the first call that runs must carry the core, got %.200q", got)
 	}
 }
 
@@ -377,8 +423,13 @@ func TestFirstErrorResultLeadsWithTheError(t *testing.T) {
 
 func TestToolDescriptionReflectsInjection(t *testing.T) {
 	def := toolDescription(Options{})
-	if !strings.Contains(def, "core is delivered after the answer of your first tool call") {
+	if !strings.Contains(def, "core is delivered once, after the answer of the first tool call that runs") {
 		t.Errorf("default description should announce manual delivery, got %q", def)
+	}
+	for name, text := range map[string]string{"description": def, "MCPCoreNote": manual.MCPCoreNote} {
+		if !strings.Contains(text, "'rtfm --core'") {
+			t.Errorf("the %s must name 'rtfm --core' for re-reading the core after a compaction (not the ~79k-token 'rtfm'), got %q", name, text)
+		}
 	}
 	off := toolDescription(Options{NoManualInject: true})
 	if !strings.Contains(off, "Start by running 'rtfm --core' once") {

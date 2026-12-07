@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -42,20 +43,21 @@ func TestEveryDocumentedInvocationIsReal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, inv := range documentedInvocations(string(raw)) {
+		for _, inv := range documentedInvocations(string(raw), docKindOf(file)) {
 			checked++
 			issues := checkInvocation(rootCmd, inv.tokens)
 			if len(issues) == 0 {
 				continue
 			}
 			text := strings.Join(inv.tokens, " ")
-			if key, ok := exemptInvocation(file, text); ok {
+			if key := file + "|" + text; invocationExemptions[key] != "" {
 				used[key] = true
 				continue
 			}
 			t.Errorf("%s:%d: `hactl %s` — %s", file, inv.line, text, strings.Join(issues, "; "))
 		}
 	}
+	t.Logf("checked %d invocations", checked)
 	if checked < 400 {
 		t.Fatalf("checked only %d invocations — the extractor has stopped matching the docs", checked)
 	}
@@ -66,26 +68,19 @@ func TestEveryDocumentedInvocationIsReal(t *testing.T) {
 	}
 }
 
-// invocationExemptions maps "<file>|<invocation prefix>" to why that line
-// names something that is not a command, on purpose.
+// invocationExemptions maps "<file>|<the whole invocation>" — the words
+// after `hactl` exactly as the check reports them — to why that line names
+// something that is not a command, on purpose. A key is the whole line, never
+// a prefix of it, so an exemption cannot cover a second, real mistake that
+// happens to start the same way.
 var invocationExemptions = map[string]string{
-	"docs/manual.md|mcp --profile":        "a negation: the MCP section says there is no `hactl mcp --profile` (D-58)",
-	"docs/manual.md|could not check":      "quoted output: the policy refusal's wording",
-	"docs/manual.md|bug to report":        "quoted output: the policy refusal's wording",
-	"docs/manual.md|adds":                 "quoted output: what `config trash restore` adds to a message",
-	"docs/manual.md|agent kitchen-helper": "quoted output: the token name `agent add` gives an agent",
-	"docs/llm-tuning.md|binary":           "prose: a build pipeline drawn with arrows",
-	"docs/llm-tuning.md|auto ls --noisy":  "a proposal in the tuning notes, marked as one; no such flag exists",
-}
-
-func exemptInvocation(file, text string) (string, bool) {
-	for key := range invocationExemptions {
-		f, prefix, _ := strings.Cut(key, "|")
-		if f == file && strings.HasPrefix(text, prefix) {
-			return key, true
-		}
-	}
-	return "", false
+	"docs/manual.md|mcp --profile":                        "a negation: the MCP section says there is no `hactl mcp --profile` (D-58)",
+	"docs/manual.md|could not check <resource> (<reason>": "quoted output: the policy refusal's wording",
+	"docs/manual.md|bug to report":                        "quoted output: the policy refusal's wording",
+	"docs/manual.md|adds":                                 "quoted output: what `config trash restore` adds to a message",
+	"docs/manual.md|agent kitchen-helper":                 "quoted output: the token name `agent add` gives an agent",
+	"docs/llm-tuning.md|binary →":                         "prose: a build pipeline drawn with arrows",
+	"docs/llm-tuning.md|auto ls --noisy":                  "a proposal in the tuning notes, marked as one; no such flag exists",
 }
 
 // documentedFiles is every file whose `hactl …` lines a caller may copy:
@@ -103,11 +98,7 @@ func documentedFiles(t *testing.T) []string {
 			}
 			rel, _ := filepath.Rel(filepath.Join("..", ".."), p)
 			rel = filepath.ToSlash(rel)
-			switch {
-			case rel == "docs/decisions.md":
-				return nil
-			case strings.HasSuffix(rel, ".md"), strings.HasSuffix(rel, ".py"), strings.HasSuffix(rel, ".sh"),
-				!strings.Contains(filepath.Base(rel), "."):
+			if rel != "docs/decisions.md" && docKindOf(rel) != docOther {
 				files = append(files, rel)
 			}
 			return nil
@@ -118,6 +109,28 @@ func documentedFiles(t *testing.T) []string {
 	}
 	sort.Strings(files)
 	return files
+}
+
+// docKind is how a file's `hactl …` lines are found.
+type docKind int
+
+const (
+	docOther    docKind = iota // not read: Go sources, images, tapes
+	docMarkdown                // fenced blocks are code, elsewhere inline spans
+	docShell                   // every non-comment line is code; comments are read like prose
+	docPython                  // inline spans only: its command lines are argv lists no text check reads
+)
+
+func docKindOf(rel string) docKind {
+	switch base := path.Base(rel); {
+	case strings.HasSuffix(base, ".md"):
+		return docMarkdown
+	case strings.HasSuffix(base, ".sh"), !strings.Contains(base, "."):
+		return docShell
+	case strings.HasSuffix(base, ".py"):
+		return docPython
+	}
+	return docOther
 }
 
 type invocation struct {
@@ -131,46 +144,92 @@ var (
 	inlineSpanRe     = regexp.MustCompile("`([^`]*)`")
 )
 
-// documentedInvocations extracts the invocations of one document: in a fenced
-// block every `hactl …` up to a shell separator or comment, elsewhere every
-// `hactl …` inside an inline code span.
-func documentedInvocations(text string) []invocation {
+// documentedInvocations extracts the invocations of one document. Code — a
+// markdown block fenced by ``` or ~~~, a shell script's non-comment lines —
+// yields every `hactl …` up to a shell separator or comment, a line ending in
+// `\` continuing onto the next; everywhere else only a `hactl …` inside an
+// inline code span counts, so prose that says "hactl" is not read as a
+// command. Indented (unfenced) markdown code blocks are not read: the docs
+// have none, and four spaces also continue a list item.
+func documentedInvocations(text string, kind docKind) []invocation {
 	var out []invocation
-	inCode := false
-	for i, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			inCode = !inCode
+	fence := "" // the open fence's marker, "" outside a fenced block
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		line, at := lines[i], i+1
+		trimmed := strings.TrimSpace(line)
+		if marker := fenceMarker(trimmed); kind == docMarkdown && marker != "" && (fence == "" || marker == fence) {
+			fence = toggleFence(fence, marker)
 			continue
 		}
-		var segs []string
-		if inCode {
-			for _, m := range codeInvocationRe.FindAllStringSubmatch(line, -1) {
-				segs = append(segs, m[1])
-			}
-		} else {
-			for _, span := range inlineSpanRe.FindAllStringSubmatch(line, -1) {
-				for _, m := range spanInvocationRe.FindAllStringSubmatch(span[1], -1) {
-					segs = append(segs, m[1])
-				}
-			}
+		code := fence != "" || kind == docShell && !strings.HasPrefix(trimmed, "#")
+		for code && strings.HasSuffix(line, "\\") && i+1 < len(lines) {
+			i++
+			line = strings.TrimSuffix(line, "\\") + " " + lines[i]
 		}
-		for _, seg := range segs {
-			// `claude mcp add hactl -- hactl mcp …`: a second `hactl` on the
-			// line starts an invocation of its own.
-			var toks []string
-			for _, w := range append(strings.Fields(seg), "hactl") {
-				if w != "hactl" {
-					toks = append(toks, w)
-					continue
-				}
-				if len(toks) > 0 {
-					out = append(out, invocation{line: i + 1, tokens: toks})
-				}
-				toks = nil
+		for _, seg := range invocationSegments(line, code) {
+			for _, toks := range splitAtHactl(seg) {
+				out = append(out, invocation{line: at, tokens: toks})
 			}
 		}
 	}
 	return out
+}
+
+// invocationSegments returns what follows each `hactl` of a line: in code up
+// to a shell separator or comment, elsewhere only inside inline code spans.
+func invocationSegments(line string, code bool) []string {
+	var segs []string
+	if code {
+		for _, m := range codeInvocationRe.FindAllStringSubmatch(line, -1) {
+			segs = append(segs, m[1])
+		}
+		return segs
+	}
+	for _, span := range inlineSpanRe.FindAllStringSubmatch(line, -1) {
+		for _, m := range spanInvocationRe.FindAllStringSubmatch(span[1], -1) {
+			segs = append(segs, m[1])
+		}
+	}
+	return segs
+}
+
+// splitAtHactl splits a segment's words at every further `hactl`:
+// `claude mcp add hactl -- hactl mcp …` holds an invocation of its own after
+// the second one.
+func splitAtHactl(seg string) [][]string {
+	var out [][]string
+	var toks []string
+	for _, w := range append(strings.Fields(seg), "hactl") {
+		if w != "hactl" {
+			toks = append(toks, w)
+			continue
+		}
+		if len(toks) > 0 {
+			out = append(out, toks)
+		}
+		toks = nil
+	}
+	return out
+}
+
+// toggleFence opens a fence with marker, or closes the open one.
+func toggleFence(open, marker string) string {
+	if open == "" {
+		return marker
+	}
+	return ""
+}
+
+// fenceMarker returns "```" or "~~~" when a trimmed line opens or closes a
+// fenced block.
+func fenceMarker(trimmed string) string {
+	for _, m := range []string{"```", "~~~"} {
+		if strings.HasPrefix(trimmed, m) {
+			return m
+		}
+	}
+	return ""
 }
 
 // globalValueFlags are the root's persistent flags that take a value as the
@@ -287,6 +346,16 @@ func TestDocCheckersMatchWholeWords(t *testing.T) {
 		t.Error("mentionsFlag does not match whole flags")
 	}
 
+	doc := "intro `hactl ent ls --domain light`, and hactl prose\n" +
+		"~~~bash\nhactl ent ls \\\n  --domain light --area kitchen\n```\nhactl inside-tilde\n~~~\nhactl prose-again\n"
+	if got, want := describeInvocations(documentedInvocations(doc, docMarkdown)), "1:ent ls --domain light|3:ent ls --domain light --area kitchen|6:inside-tilde"; got != want {
+		t.Errorf("markdown extraction = %q, want %q", got, want)
+	}
+	shell := "# run `hactl rtfm` first; hactl prose\nprintf ' hactl health'\nexec llm -t hactl --functions x\n"
+	if got, want := describeInvocations(documentedInvocations(shell, docShell)), "1:rtfm|2:health|3:--functions x"; got != want {
+		t.Errorf("shell extraction = %q, want %q", got, want)
+	}
+
 	for line, want := range map[string]string{
 		"ent ls --domain light":         "",
 		"--dir x ent ls --top 3":        "",
@@ -306,4 +375,12 @@ func TestDocCheckersMatchWholeWords(t *testing.T) {
 			t.Errorf("checkInvocation(%q) = %q, want %q", line, issues, want)
 		}
 	}
+}
+
+func describeInvocations(invs []invocation) string {
+	parts := make([]string, 0, len(invs))
+	for _, inv := range invs {
+		parts = append(parts, fmt.Sprintf("%d:%s", inv.line, strings.Join(inv.tokens, " ")))
+	}
+	return strings.Join(parts, "|")
 }

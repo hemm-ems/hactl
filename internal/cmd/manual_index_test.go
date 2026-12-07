@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +54,11 @@ func TestCoreCommandIndexIsTheTree(t *testing.T) {
 		t.Errorf("the core's command index is not the command tree; run `make manual-index`.\n--- manual ---\n%s\n--- tree ---\n%s", got, want)
 	}
 
-	if !strings.Contains(manual.CoreText(), indexBegin) {
+	if !strings.Contains(manual.CoreText(), "\n"+want+"\n") {
 		t.Error("the command index is not inside the core (CoreText): a caller would not receive it with its first command")
+	}
+	if strings.Contains(manual.CoreText(), "<!--") {
+		t.Error("the delivered core carries the index's HTML-comment markers — maintainers' notes a caller would read as instructions")
 	}
 
 	parsed := map[string]bool{}
@@ -208,4 +212,29 @@ func rewriteManualIndex(t *testing.T, index string) {
 		t.Fatal(err)
 	}
 	t.Logf("rewrote the command index in %s (%d commands)", path, len(parseCommandIndex(index)))
+}
+
+// TestRtfmAnswersProveTheCoreTheyHold ties the MCP server's delivery proof
+// (manual.HoldsCore, D-377) to what rtfm really prints: the answers that hold
+// the core pass it, and the ones that do not — a family only, a capped
+// manual, a capped core — fail it, so a first `rtfm` call over MCP is the
+// delivery exactly when it delivered.
+func TestRtfmAnswersProveTheCoreTheyHold(t *testing.T) {
+	for line, want := range map[string]bool{
+		"rtfm":                        true,
+		"rtfm --core":                 true,
+		"rtfm --core --family auto":   true,
+		"rtfm --family auto":          false,
+		"rtfm --families":             false,
+		"rtfm --tokensmax 50":         false,
+		"rtfm --core --tokensmax 100": false,
+	} {
+		var buf strings.Builder
+		if err := RunWithOutputContext(context.Background(), append([]string{"hactl"}, strings.Fields(line)...), &buf); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		if got := manual.HoldsCore(buf.String()); got != want {
+			t.Errorf("%s: HoldsCore = %v, want %v (%d bytes)", line, got, want, buf.Len())
+		}
+	}
 }

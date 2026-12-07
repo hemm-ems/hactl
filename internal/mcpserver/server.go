@@ -132,12 +132,15 @@ func toolDescription(opts Options) string {
 		"ent ls --dead and device ls --dead need it above 7d or 100 history requests).\n\n")
 	if opts.NoManualInject {
 		b.WriteString("Start by running 'rtfm --core' once: it prints the manual's core — every command, " +
-			"the routing table and the conventions. A family's how-to: 'rtfm --family <name>'; the full " +
-			"manual: 'rtfm' or the MCP resource hactl://manual.\n\n")
+			"the routing table and the conventions; run it again if your context lost it. A family's " +
+			"how-to: 'rtfm --family <name>'; the full manual (~79k tokens): 'rtfm' or the MCP resource " +
+			"hactl://manual.\n\n")
 	} else {
-		b.WriteString("The manual's core is delivered after the answer of your first tool call — read it before " +
-			"your next call; it lists every command and the conventions. A family's how-to: " +
-			"'rtfm --family <name>'; the full manual: 'rtfm' or the MCP resource hactl://manual.\n\n")
+		b.WriteString("The manual's core is delivered once, after the answer of the first tool call that runs " +
+			"a command (a call refused before running is not it) — read it before your next call; it lists " +
+			"every command and the conventions. If your context lost it, 'rtfm --core' prints it again. " +
+			"A family's how-to: 'rtfm --family <name>'; the full manual (~79k tokens): 'rtfm' or the MCP " +
+			"resource hactl://manual.\n\n")
 	}
 	if opts.AllowWrites {
 		b.WriteString("Writes are ENABLED: mutating commands (svc call, auto apply/create/delete, script apply, ...) " +
@@ -225,9 +228,14 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 			// was 311 KB and put the answer where a client capping tool
 			// output cuts. Injected on errors too: that is when the agent
 			// needs it most, and the error, being the answer, leads (D-345).
-			// An rtfm that printed the core already is the delivery.
+			// An rtfm whose answer holds the core already is the delivery —
+			// judged by the answer, never by the flags on its line: an rtfm
+			// that failed, printed its help, was capped or printed a family
+			// only did not deliver it. A call refused before it ran (bad
+			// input, the read-only gate, a foreign --dir) returned above and
+			// is not the delivery either.
 			manualDelivered = true
-			if path != "hactl rtfm" || !rtfmPrintsCore(tokens) {
+			if path != "hactl rtfm" || runErr != nil || !manual.HoldsCore(out) {
 				out += "\n\n" + manual.MCPCoreNote + "\n\n" + manual.CoreText()
 			}
 		}
@@ -254,23 +262,6 @@ func answerText(out string, runErr error) string {
 		out += "\n"
 	}
 	return out + "error: " + runErr.Error()
-}
-
-// rtfmPrintsCore reports whether an rtfm command line prints the manual's
-// core: plain `rtfm` prints the whole manual and `--core` the core, while
-// `--family`, `--reference`, `--families` and `--skill` alone print none of it.
-func rtfmPrintsCore(tokens []string) bool {
-	subset := false
-	for _, t := range tokens {
-		name, _, _ := strings.Cut(t, "=")
-		switch name {
-		case "--core":
-			return true
-		case "--family", "--reference", "--families", "--skill":
-			subset = true
-		}
-	}
-	return !subset
 }
 
 // dirFlagValues returns the value of every `--dir X` and `--dir=X` anywhere

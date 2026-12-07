@@ -47,17 +47,35 @@ func Sections() map[string]string {
 }
 
 // CoreText returns the cold-start core block: preamble plus CoreHeadings,
-// blank-line joined (~2.5k tokens; budget in TestCoreTextSize, D-376).
+// blank-line joined (~2.5k tokens; budget in TestCoreTextSize, D-376). Lines
+// that are a whole HTML comment — the generated index's markers, which tell a
+// maintainer to run `make manual-index` — are maintainers' notes, not text a
+// caller reads, so the delivered core leaves them out.
 func CoreText() string {
-	s := Sections()
-	parts := []string{s[PreambleKey]}
-	for _, h := range CoreHeadings {
-		if text, ok := s[h]; ok {
-			parts = append(parts, text)
+	coreOnce.Do(func() {
+		s := Sections()
+		parts := []string{s[PreambleKey]}
+		for _, h := range CoreHeadings {
+			if text, ok := s[h]; ok {
+				parts = append(parts, text)
+			}
 		}
-	}
-	return strings.Join(parts, "\n\n")
+		var lines []string
+		for line := range strings.SplitSeq(strings.Join(parts, "\n\n"), "\n") {
+			if t := strings.TrimSpace(line); strings.HasPrefix(t, "<!--") && strings.HasSuffix(t, "-->") {
+				continue
+			}
+			lines = append(lines, line)
+		}
+		core = strings.Join(lines, "\n")
+	})
+	return core
 }
+
+var (
+	coreOnce sync.Once
+	core     string
+)
 
 // FamilyText returns the blank-line-joined how-to sections of a family that
 // are not in skip, plus the headings it included. Order follows
@@ -89,4 +107,11 @@ func ReferenceText(family string) string {
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// HoldsCore reports whether text contains the whole core a caller would be
+// delivered: CoreText() itself (`rtfm --core`) or the whole manual (`rtfm`).
+// A truncated, failed or family-only answer does not.
+func HoldsCore(text string) bool {
+	return strings.Contains(text, CoreText()) || strings.Contains(text, docs.Manual)
 }

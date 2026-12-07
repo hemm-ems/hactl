@@ -201,9 +201,10 @@ const CoreNote = "[hactl manual core — delivered once with your first hactl " 
 // MCP does not do: no family how-to arrives by itself — the caller asks for
 // one with rtfm — and the CLI's confirm guard does not run there.
 const MCPCoreNote = "[hactl manual core — delivered once, after the answer " +
-	"of your first tool call. The command index below lists every command. " +
-	"Before a family's first write, read its how-to: 'rtfm --family <name>'; " +
-	"the whole manual: 'rtfm' or the resource hactl://manual. Every write " +
+	"of your first tool call that ran. The command index below lists every " +
+	"command; if your context loses this core, 'rtfm --core' prints it again. " +
+	"Before a family's first write, read its how-to: 'rtfm --family <name>'. " +
+	"Every write " +
 	"command is dry-run by default; repeat it with --confirm only after the " +
 	"user explicitly confirms the plan — the original request is not that " +
 	"confirmation.]"

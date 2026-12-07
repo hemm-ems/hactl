@@ -135,9 +135,11 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // the core gives up prose or the bound moves. The index took 316 bytes; the
 // `--top` row lost a stale clause and the closing line gained the
 // `rtfm --family` pointer MCP callers now depend on (D-377). The core sat at
-// 9870 bytes when this was written.
+// 9870 bytes when this was written, and at 9789 once the index's two
+// HTML-comment marker lines were left out of the delivered core (#280 review).
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
+	t.Logf("CoreText() is %d bytes", n)
 	if n < 4096 || n > 10240 {
 		t.Errorf("CoreText() is %d bytes, want 4096..10240 (~2.5k tokens)", n)
 	}
