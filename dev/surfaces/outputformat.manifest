@@ -16,4 +16,4 @@
 
 hactl dash show = proven: TestDashShowRefusesConflictingOutputFormats
 
-hactl config file = exempt: `config file --raw` names WHAT is in the output ("leave !include directives unresolved"), not the format of it — it composes with --json rather than competing with it, and the two together are a meaningful request
+hactl config file = proven: TestJSONIsRefusedWhereItIsInert

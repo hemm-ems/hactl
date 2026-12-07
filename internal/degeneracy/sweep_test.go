@@ -39,6 +39,7 @@ import (
 var unidentifiedWireStructs = map[string]string{
 	// ---- hactl's own output shapes: rendered, never decoded from a wire ----
 	"autoShowResult":        "hactl's own --json output shape for `auto show`",
+	"errorObject":           "hactl's own --json failure object (D-383), rendered from an error, never decoded",
 	"agentRow":              "hactl's own --json output shape for `agent ls`",
 	"statsEnergyFacts":      "hactl's own --json output shape for `stats clear` (D-346's energy summary)",
 	"statsMergeSide":        "hactl's own --json output shape for `stats merge`",

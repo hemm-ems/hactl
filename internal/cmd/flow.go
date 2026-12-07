@@ -303,7 +303,7 @@ func runConfigEntries(cmd *cobra.Command, w io.Writer) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -920,7 +920,7 @@ func runConfigFiles(ctx context.Context, w io.Writer) error {
 		tbl.Rows[i] = []string{f}
 	}
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,

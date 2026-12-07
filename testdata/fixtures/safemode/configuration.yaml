@@ -1,0 +1,14 @@
+# Safe-mode fixture (D-384): the empty `safe-mode` file beside this one is
+# Home Assistant's own marker — at boot it removes the file and starts in safe
+# mode, which /api/config reports as `safe_mode: true`. hatest copies the
+# fixture before mounting it, so the committed marker survives every run.
+homeassistant:
+  name: Safe Mode Home
+  unit_system: metric
+  time_zone: UTC
+  country: DE
+  latitude: 52.52
+  longitude: 13.405
+  elevation: 34
+
+default_config:

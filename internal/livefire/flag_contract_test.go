@@ -45,8 +45,13 @@ func TestSweepAFlagACommandCannotActOnIsRefused(t *testing.T) {
 				t.Errorf("hactl %s exited 0 — the flag did nothing and said nothing", strings.Join(args, " "))
 				continue
 			}
-			if out != "" {
-				t.Errorf("hactl %s wrote %.60q to stdout while refusing", strings.Join(args, " "), out)
+			// Under --json the refusal's only stdout is its machine class (D-383).
+			var refusal struct {
+				OK    *bool  `json:"ok"`
+				Error string `json:"error"`
+			}
+			if json.Unmarshal([]byte(out), &refusal) != nil || refusal.OK == nil || *refusal.OK || refusal.Error != "usage" {
+				t.Errorf("hactl %s wrote %.60q to stdout while refusing, want only {\"ok\":false,\"error\":\"usage\",…}", strings.Join(args, " "), out)
 			}
 			stderr, _ := tgt.ReadDiagnostic(t, args...)
 			if !strings.Contains(stderr, "it is declared by:") {

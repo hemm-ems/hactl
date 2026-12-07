@@ -95,6 +95,11 @@ type globalFlagDomain struct {
 // makes the law vacuous is refused rather than honoured. That asymmetry is the
 // point — a cap and a bound are different promises, and the flag that promises
 // a bound may not be talked out of it.
+//
+// `--top` is no longer a root flag (D-385: it is declared on the commands that
+// render a table), but its declarations share one variable and one meaning, so
+// it keeps its one row here; a command that does not declare it never parses a
+// value into it, and the check passes on the default.
 var globalFlagDomains = []globalFlagDomain{
 	{Name: "top", Check: func() error {
 		if flagTop < 0 {
@@ -153,9 +158,13 @@ func checkGlobalFlagDomains() error {
 // The original message stays as the first line either way: it is what a caller
 // matching on hactl's output already sees, and the addition is an addition.
 func flagErrorHelp(cmd *cobra.Command, err error) error {
+	flagParseFailed = true
 	name, short := unknownFlagName(err)
 	if name == "" && short == "" {
-		return err
+		// A value pflag could not parse (`--top x`), a flag without its
+		// value: the same refusal, typed as the contract's so the class a
+		// --json caller reads is `usage` (D-383). The text is pflag's own.
+		return &flagContractError{err.Error()}
 	}
 	if hint := previewGuessHint(cmd, name); hint != "" {
 		return &flagContractError{fmt.Sprintf("%s — %s", err, hint)}
@@ -170,7 +179,7 @@ func flagErrorHelp(cmd *cobra.Command, err error) error {
 		}
 		return &flagContractError{fmt.Sprintf("%s\ndid you mean one of: --%s?", err, strings.Join(near, ", --"))}
 	}
-	return err
+	return &flagContractError{err.Error()}
 }
 
 // guessedPreviewFlags are the flags agents reach for when they want a write's

@@ -279,7 +279,7 @@ func runRefScan(ctx context.Context, w io.Writer, target string) error {
 		}
 		tbl.Rows[i] = []string{r.source, location, r.path}
 	}
-	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: true, JSON: flagJSON})
+	return tbl.Render(w, format.RenderOpts{Top: topRows(), Full: true, JSON: flagJSON})
 }
 
 // scanEnergyReferences is `ref scan`'s energy half (D-285): the rows for every
@@ -1629,7 +1629,7 @@ func renderValidateTable(w io.Writer, refs []danglingRef) error {
 		}
 		tbl.Rows[i] = []string{r.source, location, r.path, r.entity, r.status}
 	}
-	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: true, JSON: flagJSON})
+	return tbl.Render(w, format.RenderOpts{Top: topRows(), Full: true, JSON: flagJSON})
 }
 
 // collectCompanionEntityRefs is validate's companion half: every row of

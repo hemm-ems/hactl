@@ -137,6 +137,12 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // `rtfm --family` pointer MCP callers now depend on (D-377). The core sat at
 // 9870 bytes when this was written, and at 9789 once the index's two
 // HTML-comment marker lines were left out of the delivered core (#280 review).
+//
+// The exit-code contract (D-383, D-385, #273) then fit inside this bound: one
+// core line of codes and classes (a caller branches on them before it reads
+// anything else; the full table is the non-core `## Exit codes`), and the list
+// of commands that refuse --json, which grew because they now refuse it rather
+// than ignore it. The core sat at 10230 bytes after that.
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
 	t.Logf("CoreText() is %d bytes", n)

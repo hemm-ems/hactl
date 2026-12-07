@@ -373,7 +373,7 @@ func renderStatisticRows(w io.Writer, id, period string, meta *haapi.StatisticMe
 		tbl.Rows[i] = row
 	}
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		Compact: true,
 	})

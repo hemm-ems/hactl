@@ -563,3 +563,20 @@ func init() {
 		},
 	})
 }
+
+// TestConfigTrashRestoreTakesTheTopItsPreviewNames — the preview's `more:`
+// line, its --help and the manual all say `--top 0` lists every path, so the
+// command must take the flag (#285 review: it read topRows and declared no
+// --top, so the advice it printed was refused as an unknown flag).
+func TestConfigTrashRestoreTakesTheTopItsPreviewNames(t *testing.T) {
+	r := newTrashRig(t, map[string]trashAnswer{
+		trashA: {path: "appdaemon", kind: "dir", restored: appdaemonFiles(23), bytes: 4096},
+	})
+	out, err := runPolicyCLI(t, r.ts.dir, "config", "trash", "restore", trashA, "--top", "0")
+	if err != nil {
+		t.Fatalf("config trash restore --top 0: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "appdaemon/apps/app22.py") || strings.Contains(out, "more:") {
+		t.Errorf("--top 0 did not list every path:\n%s", out)
+	}
+}

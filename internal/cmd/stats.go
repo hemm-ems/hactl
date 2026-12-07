@@ -554,7 +554,7 @@ func renderStatsLs(cmd *cobra.Command, w, errw io.Writer, world *statsWorld, ids
 		}
 	}
 	tbl.SetWidth("references", 60)
-	if err := tbl.Render(w, format.RenderOpts{Top: flagTop, Full: flagFull, JSON: flagJSON, Compact: true,
+	if err := tbl.Render(w, format.RenderOpts{Top: topRows(), Full: flagFull, JSON: flagJSON, Compact: true,
 		MoreHint: "narrow with --pattern or --issue"}); err != nil {
 		return err
 	}

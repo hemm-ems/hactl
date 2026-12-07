@@ -55,7 +55,7 @@ func checkOutputFormatFlags(cmd *cobra.Command) error {
 		return nil
 	}
 	sort.Strings(chosen)
-	return fmt.Errorf("%s each name an output format and only one can be honoured; "+
+	return &flagContractError{fmt.Sprintf("%s each name an output format and only one can be honoured; "+
 		"pass exactly one (%s is the parseable document, %s is the same document indented, "+
-		"%s is YAML)", strings.Join(chosen, " and "), "--raw", "--json", "--yaml")
+		"%s is YAML)", strings.Join(chosen, " and "), "--raw", "--json", "--yaml")}
 }

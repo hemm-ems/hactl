@@ -547,9 +547,12 @@ func TestE2EPolicyConfigFileIsOneOpaqueBodyCLI(t *testing.T) {
 		if code == 0 || !strings.Contains(o+e, rule) || strings.Contains(o+e, marker) {
 			t.Errorf("hactl %v: exit %d, want refused naming %s and showing nothing of the file\n%s", args, code, rule, huntLine(o+e, 600))
 		}
-		jo, _, _ := runPolicyE2E(t, dir, nil, append(slices.Clone(args), "--json")...)
-		if !strings.Contains(jo, `"policy_denied"`) || strings.Contains(jo, marker) {
-			t.Errorf("hactl %v --json: want a policy_denied envelope without the file\n%s", args, huntLine(jo, 600))
+		// `config file` and `config block` print a document, so --json is
+		// refused as a usage error before the policy is asked (D-385 (b)); the
+		// refusal still carries nothing of the file.
+		jo, _, jcode := runPolicyE2E(t, dir, nil, append(slices.Clone(args), "--json")...)
+		if jcode != 1 || !strings.Contains(jo, `"error": "usage"`) || strings.Contains(jo, marker) {
+			t.Errorf("hactl %v --json: exit %d, want a usage refusal without the file\n%s", args, jcode, huntLine(jo, 600))
 		}
 	}
 	allowed := func(dir string, args ...string) {

@@ -158,7 +158,7 @@ func renderDedupedLogs(w io.Writer, cfg *config.Config, entries []analyze.LogEnt
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -197,7 +197,7 @@ func renderLogEntries(w io.Writer, cfg *config.Config, entries []analyze.LogEntr
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,

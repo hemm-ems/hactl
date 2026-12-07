@@ -55,7 +55,7 @@ func TestFullNeverTruncates(t *testing.T) {
 		path := strings.Join(args, " ")
 
 		switch classifyCommand(leaf, path) {
-		case catMutating, catMeta, catVerbatim, catActionOnly:
+		case catMutating, catInert:
 			continue
 		}
 		extra, ok := posArgs[path]

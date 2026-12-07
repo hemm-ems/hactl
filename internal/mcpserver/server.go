@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -125,9 +126,11 @@ func toolDescription(opts Options) string {
 		"tuned for LLM use: output is plain text capped at ~500 tokens by default. " +
 		"Use --tokens to add a compact [~N tok] size header.\n\n" +
 		"Pass the command line without the binary name, e.g. 'ent ls --domain light' or " +
-		"'auto show <id>'. Useful global flags: --json (structured output), --tokens " +
+		"'auto show <id>'. Useful global flags: --json (structured output; refused as a usage error by the " +
+		"commands that print a document or prose instead — rtfm, auto|script|helper|tpl cat, auto|script diff, " +
+		"config file|block, cache refresh|clear — and the refusal says where the fields are), --tokens " +
 		"(compact token estimate), --tokensmax N " +
-		"(raise/remove the output cap, 0 = uncapped), --top N, --full, and --since 7d on the commands that read a time window " +
+		"(raise/remove the output cap, 0 = uncapped), --full, --top N on the commands that print a table, and --since 7d on the commands that read a time window " +
 		"(windows above 7d need --allow-heavy on changes, auto ls and script ls; " +
 		"ent ls --dead and device ls --dead need it above 7d or 100 history requests).\n\n")
 	if opts.NoManualInject {
@@ -254,14 +257,33 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 // answerText is a call's answer: what the command printed, then — the root
 // command silences errors, so they surface here — `error: <full error>` when
 // it failed, keeping any partial output.
+//
+// A --json failure that printed the machine-class object (D-383) already
+// carries the error as its "message"; the line would say it twice.
 func answerText(out string, runErr error) string {
-	if runErr == nil {
+	if runErr == nil || isErrorObjectFor(out, runErr) {
 		return out
 	}
 	if out != "" && !strings.HasSuffix(out, "\n") {
 		out += "\n"
 	}
 	return out + "error: " + runErr.Error()
+}
+
+// isErrorObjectFor reports whether out is exactly the machine-class object
+// for runErr: {"ok": false, "error": <class>, "message": runErr's text}.
+func isErrorObjectFor(out string, runErr error) bool {
+	var obj struct {
+		OK      *bool  `json:"ok"`
+		Class   string `json:"error"`
+		Message string `json:"message"`
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&obj) != nil || dec.More() {
+		return false
+	}
+	return obj.OK != nil && !*obj.OK && obj.Class != "" && obj.Message == runErr.Error()
 }
 
 // dirFlagValues returns the value of every `--dir X` and `--dir=X` anywhere

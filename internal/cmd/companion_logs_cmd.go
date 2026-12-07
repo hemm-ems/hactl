@@ -52,7 +52,7 @@ func runCompanionLogs(cmd *cobra.Command, w io.Writer) error {
 	// their tables, never had it; this is that fix's missing third site.
 	// Asserted by TestJSONContract (clause 2 counts elements at every depth,
 	// so the {"entries": [...]} wrapper no longer hides the truncation).
-	limit := flagTop
+	limit := topRows()
 	if flagJSON {
 		limit = 0 // no source-side cap: --json is the complete window
 	}

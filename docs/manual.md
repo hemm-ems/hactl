@@ -178,7 +178,7 @@ One discovery call, then stop. `dash create` and `dash save` are dry-run by defa
 
 ## Setup
 
-Your instance is normally configured already — verify with `hactl health`. Instance selection: a directory with a `.env` (`HA_URL`, `HA_TOKEN`) is one instance; select it with `--dir <path>` or `HACTL_DIR`, otherwise hactl walks up from the current directory and falls back to `~/.hactl/default/`.
+Your instance is normally configured already — verify with `hactl health`; it exits 1 when it finds something that stays broken until someone acts (safe or recovery mode, an INVALID config under `--check-config`, a companion that does not answer), with the report printed either way. Instance selection: a directory with a `.env` (`HA_URL`, `HA_TOKEN`) is one instance; select it with `--dir <path>` or `HACTL_DIR`, otherwise hactl walks up from the current directory and falls back to `~/.hactl/default/`.
 
 If hactl cannot connect: `hactl companion status` prints a one-screen connectivity diagnostic and **exits 1 when the companion is not usable**, naming the cause it observed — a token HA rejected, an `HA_URL` that redirects to another origin, or nothing answering at all. Human-facing installation and troubleshooting live in `docs/setup.md`.
 
@@ -202,7 +202,7 @@ hactl changes --since 24h     # logbook: what changed recently (state changes, a
 `health --check-config` adds one line: `config_check=valid`, `config_check=INVALID: <HA's errors>`,
 or `config_check=failed: <why>` (no companion, companion unreachable, the check timed out); under
 `--json` the keys are `ha_config_valid` (absent when the check could not run) and `ha_config_errors`.
-`health` exits 0 in all three cases — read the line.
+`health` exits 0 on `valid` and 1 on `INVALID` or `failed` — the check you asked for did not say yes (D-384); under `--json`, `problems` names it (`config_invalid`, `config_unchecked`).
 
 `changes` reads the logbook of every entity. It asks for at most 24 hours per request,
 one request after another, and it refuses a `--since` above `7d` unless `--allow-heavy`
@@ -295,8 +295,8 @@ resolution is visible before `--confirm`.
 
 `auto show` summarizes; `auto cat` prints the stored config itself, so it is what
 you feed back into `auto diff -f` / `auto apply -f`. It needs the companion.
-Output is YAML by design — `--json` does not change it; the full list of
-commands `--json` does not reach is under Output conventions.
+Output is YAML by design, so it refuses `--json` (`auto show --json` has the
+fields); the full list of commands that refuse it is under Output conventions.
 
 Condensed trace format:
 ```
@@ -3251,8 +3251,9 @@ is no config left for them to delete — and name `ent delete`.
 - **Stable IDs:** `trc:a7` (`auto`/`script show`), `log:f2` (`log` incl. `--unique`, `cc logs`) — kept in `cache/ids.json` until `cache clear`; `ent anomalies` mints none.
 - **Timestamps:** short form in your zone (`09:42` today, `04-16 09:42` otherwise); `--full` does **not** make them ISO. **`--json` always gives full ISO8601 with your offset**, table listings included. Boolean columns are JSON booleans (`"admin": true`); numeric cells stay strings (`"runs_24h": "0"`) — parse them, never test them for truthiness.
 - **No decoration:** no emojis, no color.
-- **JSON mode:** `--json` extracts fields; filter first on large datasets. **Commands `--json` does not reach:** `auto|script|helper|tpl cat`, `auto|script diff`, `config file|block`, `rtfm` — each prints one document verbatim; every other command honours it. Previews return `{"dry_run":true,"action","details","hint"}`, a confirmed write `{"dry_run":false,"ok":true,"action","details"}` (+`"warnings"`) — read `dry_run`, not your flags.
-- **Bad input is refused, not absorbed** (exit 1, stderr, empty stdout): a blank identifier (an empty string is never a wildcard), an argument a command does not take (`ent ls sensor` → `--domain sensor`), an unknown subcommand in any family, a flag the command does not take (the error names the ones that do), a value outside a flag's range (`--top -1`, `--timeout 0s`), or two inputs naming one thing (`dash show --raw --yaml`). Nothing mistyped ever exits 0 with help.
+- **JSON mode:** `--json` extracts fields; filter first on large datasets. **Commands that refuse `--json`:** `auto|script|helper|tpl cat`, `auto|script diff`, `config file|block`, `rtfm`, `cache refresh|clear`, `setup`, `mcp`, `policy activate`, `agent add`, `help`, `completion` (and a command group, or `--help`; the refusal says where the fields are); every other command honours it. Previews return `{"dry_run":true,"action","details","hint"}`, a confirmed write `{"dry_run":false,"ok":true,"action","details"}` (+`"warnings"`) — read `dry_run`, not your flags.
+- **Bad input is refused, not absorbed** (exit 1, stderr; stdout empty but for `--json`'s error object): a blank identifier (an empty string is never a wildcard), an argument a command does not take (`ent ls sensor` → `--domain sensor`), an unknown subcommand in any family, a flag the command does not take (the error names the ones that do), a value outside a flag's range (`--top -1`, `--timeout 0s`), or two inputs naming one thing (`dash show --raw --yaml`). Nothing mistyped ever exits 0 with help.
+- **Exit codes:** `0` done, `1` not done (failed, refused, or the answer is no), `2` no instance. A `--json` failure that printed nothing prints `{"ok":false,"error":"<class>","message"}` (the classes: Exit codes).
 - **Dry runs resolve their target** and parse the `-f` file before printing a plan: a preview fails exactly where `--confirm` would, so a misspelled id is an error, not a plan. A `--confirm` is refused non-interactively (how-to on stderr, exit 1) unless the **same command, target and flags** (global ones like `--json` aside) ran without it in the last 30 min — dry-run, then repeat.
 - **`--stats`:** response size + token estimate on stderr, after any command including a failing one.
 
@@ -3264,14 +3265,47 @@ is no config left for them to delete — and name `ent delete`.
 |------|---------|--------|
 | `--dir` | auto | Instance directory (overrides `HACTL_DIR` and auto-discovery) |
 | `--since` | `24h` | Time range (`1h`, `7d`, …) — **only on** `log`, `cc logs`, `companion logs`, `changes`, `auto ls`, `script ls`, `ent hist`, `ent anomalies`, `ent who` |
-| `--top` | `10` | Max rows in tables; prefer filters. `0` = every row. `--json` returns the full set regardless |
+| `--top` | `10` | Max rows in tables; prefer filters. `0` = every row. `--json` returns the full set regardless. Only on commands that print a table |
 | `--full` | off | Raw/verbose: all attributes (`ent show`), raw JSON (`trace show`). **Lifts both caps** — `--top` rows and `--tokensmax` tokens — so it can return a lot; an explicit `--tokensmax` still wins |
-| `--json` | off | JSON output |
+| `--json` | off | JSON output; refused where it cannot reach |
 | `--color` | off | No-op — accepted, changes nothing |
 | `--stats` | off | Print response size + token estimate to stderr |
 | `--tokens` | off | Print compact token estimate |
 | `--tokensmax` | `500` | Cap output at N tokens; `0` = no cap. Not applied to documents (see above) |
 | `--timeout` | `30s` | Per-request timeout for HA/companion API calls; must be positive |
+
+---
+
+## Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | The command did what was asked: it answered, printed its preview, or wrote and read back. |
+| `1` | It did not: it failed; it refused (bad input, a policy, a `--confirm` without its preview); or its question has a yes/no answer and the answer is no — `health` found a problem, `companion status` found the companion unusable, `policy check` denied, `policy lint` found something, `ref validate --exit-code` found a dangling reference, `stats clear` left something not confirmed cleared. |
+| `2` | No instance is configured: no `.env` where `--dir`, `HACTL_DIR` or discovery looked. |
+
+A verdict command prints its whole report first; the exit code carries the verdict.
+
+Under `--json`, a command that fails without having printed its answer prints one object on stdout — stderr and the exit code are unchanged:
+
+```json
+{"ok": false, "error": "not_found", "message": "<the error, as on stderr>"}
+```
+
+| `error` | Meaning |
+|---------|---------|
+| `usage` | The command line was refused: an unknown command or flag, a flag the command does not take (`--json` included, where it cannot reach), a value the shared flag checks refuse (`--since`, `--top`, `--tokensmax`, `--timeout`, two output formats at once), an argument the command does not take. Fix the command line. A value only one command checks may still come back `failed`. |
+| `config_missing` | No instance is configured (exit 2). |
+| `not_found` | A reference names nothing. Not every family types this yet; others report it as `failed`. |
+| `auth` | Home Assistant rejected the token. |
+| `unreachable` | Nothing answered, the request timed out, or the URL redirected to another origin. |
+| `companion_missing` | The command needs the companion and none was found. |
+| `failed` | Any other failure; the message says what. |
+| `policy_denied` | The policy refused it. A denied read or write prints its own envelope instead (see Policy). |
+| `policy_broken` | `policy.yaml` cannot be read as a policy. |
+| `policy_missing` | The instance requires a policy and none is in effect. |
+
+A command that printed its answer before failing (a verdict report, a policy refusal's envelope) keeps that one document; it is not followed by a second. Where this manual says a failure prints nothing on stdout, that is text mode; under `--json` this object is the only thing on stdout — never a verdict, never data.
 
 ---
 

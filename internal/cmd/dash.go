@@ -303,7 +303,7 @@ func runDashLs(ctx context.Context, w io.Writer) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -1160,7 +1160,7 @@ func runDashGrep(ctx context.Context, w io.Writer, target string) error {
 		tbl.Rows[i] = []string{h.dashboard, h.path}
 	}
 	return tbl.Render(w, format.RenderOpts{
-		Top:  flagTop,
+		Top:  topRows(),
 		Full: true,
 		JSON: flagJSON,
 	})
@@ -1483,7 +1483,7 @@ func runDashResources(ctx context.Context, w io.Writer) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,

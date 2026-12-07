@@ -78,6 +78,9 @@ func rootPreRun(cmd *cobra.Command, args []string) error {
 	if err := checkGlobalFlagDomains(); err != nil {
 		return err
 	}
+	if err := checkJSONReach(cmd); err != nil {
+		return err
+	}
 	haapi.DefaultTimeout = flagTimeout
 	// The policy is read once per invocation, before anything is checked or
 	// sent: a broken file refuses here (D-60), and while a profile is in
@@ -187,8 +190,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&flagDir, "dir", "", "instance directory (overrides HACTL_DIR and auto-discovery)")
 	// `--since` is deliberately NOT here: it is declared on the nine commands
 	// that read it (see sinceCommands in since.go), because a flag on a command
-	// that cannot act on it is the defect H-25 exists for.
-	rootCmd.PersistentFlags().IntVar(&flagTop, "top", 10, "max items to display in tables (0 = every row); never truncates --json")
+	// that cannot act on it is the defect H-25 exists for. `--top` followed it
+	// to the commands that render a table (topCommands in top.go, D-385).
 	rootCmd.PersistentFlags().BoolVar(&flagFull, "full", false, "show full/raw output")
 	rootCmd.PersistentFlags().BoolVar(&flagJSON, "json", false, "output as JSON")
 	// --color is not yet implemented: no command emits ANSI escapes. The flag
@@ -433,8 +436,10 @@ func Execute() error {
 	defer rootCmd.SetOut(nil)
 
 	executed, err := rootCmd.ExecuteC()
+	err = refuseJSONHelp(executed, &capBuf, err)
 	err = finishPolicySession(err)
 	renderReadRefusal(&capBuf, err)
+	writeErrorObject(&capBuf, err, os.Args[1:])
 	markGeneratedScript(executed)
 	if err == nil {
 		// A preview that ran and succeeded is what authorizes the matching
@@ -527,7 +532,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		// Reset flags to defaults for next invocation
 		flagDir = ""
 		flagSince = defaultSinceWindow
-		flagTop = 10
+		flagTop = defaultTop
 		flagFull = false
 		flagJSON = false
 		flagColor = false
@@ -552,6 +557,8 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	// a reset in the deferred block would erase the answer before the caller
 	// could read it. TestEveryCommandDeclaringSinceReadsIt is that caller.
 	sinceWasRead = false
+	topWasRead = false
+	flagParseFailed = false
 
 	// Set the context on the target command explicitly: cobra only
 	// propagates the root context to a subcommand whose ctx is still nil,
@@ -561,8 +568,10 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		target.SetContext(ctx)
 	}
 	executed, execErr := rootCmd.ExecuteContextC(ctx)
+	execErr = refuseJSONHelp(executed, &capBuf, execErr)
 	err := finishPolicySession(execErr)
 	renderReadRefusal(&capBuf, err)
+	writeErrorObject(&capBuf, err, args[1:])
 	if err == nil && executed != nil {
 		// A preview that succeeded authorizes the matching --confirm here
 		// exactly as in Execute(): an MCP tool call runs through this entry

@@ -365,7 +365,7 @@ func renderGrepText(w io.Writer, ans grepAnswer) error {
 	}
 	hits.SetWidth("value", grepValueWidth)
 	return hits.Render(w, format.RenderOpts{
-		Top:      flagTop,
+		Top:      topRows(),
 		Full:     flagFull,
 		MoreHint: "the counts above say where they are; narrow the term, or --top 0 / --json for every returned row",
 	})

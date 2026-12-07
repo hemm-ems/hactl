@@ -125,7 +125,7 @@ func runAreaLs(ctx context.Context, w io.Writer) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:      flagTop,
+		Top:      topRows(),
 		Full:     flagFull,
 		JSON:     flagJSON,
 		Compact:  true,

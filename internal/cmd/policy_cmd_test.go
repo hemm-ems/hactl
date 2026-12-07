@@ -508,7 +508,7 @@ func TestPolicyAsRefusesAnUndeclaredProfile(t *testing.T) {
 			if cliExitCode(err) != 1 {
 				t.Fatalf("exit %d, want 1 (refusal)", cliExitCode(err))
 			}
-			if out != "" {
+			if !isRefusalStdout(out, tc.args) {
 				t.Errorf("a refusal wrote to stdout: %q", out)
 			}
 			// The refusal is about the profile (and, for an unknown one, names
@@ -666,7 +666,7 @@ func TestPolicyCheckRefusesWithoutAVerdict(t *testing.T) {
 					t.Errorf("policy check %v: exit %d, want 1", a, cliExitCode(err))
 					continue
 				}
-				if out != "" {
+				if !isRefusalStdout(out, a) {
 					t.Errorf("policy check %v: a refusal wrote to stdout (a refusal carries no verdict): %q", a, out)
 				}
 				if tc.errHas != "" && !strings.Contains(err.Error(), tc.errHas) {

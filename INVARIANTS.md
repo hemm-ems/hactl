@@ -681,13 +681,32 @@ over `dev/surfaces/outputformat.manifest`, so a command that grows a second way
 to spell its output format is a site somebody has to disposition rather than a
 new silent precedence rule.
 
+**A failure under `--json` says what kind of failure it is (D-383).** Only a
+policy refusal used to (`"error": "policy_denied"`, D-70): a mistyped flag, a
+reference that names nothing, an instance that did not answer and a missing
+companion were all exit 1 with prose on stderr and nothing on stdout, so a
+caller that asked for structure had to parse English to choose between fixing
+its command line, retrying and giving up. The exit code could not carry the
+difference without breaking the callers that already match on 0/1/2, so a
+command that fails under `--json` without having printed its answer prints one
+object, `{"ok": false, "error": "<class>", "message"}`, with the class read off
+the error's type (`errorClass`; a policy refusal keeps its own class name) and
+the classes listed in one manual table held to the code. It is additive and it
+never adds a second document: a verdict report or a policy refusal's envelope
+already on stdout stays the only one, and the exit code carries the verdict.
+"A refusal prints nothing on stdout" is now a text-mode statement; under
+`--json` this object is all a refusal prints — never a verdict, never data. `--json` cannot reach some commands at all (D-385 (b)); there the root
+refuses the flag with class `usage` rather than letting a document arrive under
+a flag that promised JSON.
+
 - Enforced by: `internal/format/format_test.go` (`TestRenderJSON_TopN` —
   inverted from asserting the truncation bug as correct to asserting `--top`
   has no effect on `--json`), `internal/cmd/json_contract_test.go`
   (`TestJSONContract`, which walks the live cobra command tree — so a newly
   added read command is covered automatically — and asserts all three
-  properties on every non-mutating, non-meta, non-verbatim-by-design leaf it
-  can exercise against a fake HA, and — clause (4) — fails on any string value
+  properties on every non-mutating leaf that does not refuse `--json` (the
+  classification is the command's own `hactl.json-inert` annotation, D-385), so
+  a new leaf is either swept or refuses the flag, and — clause (4) — fails on any string value
   anywhere in any swept document shaped like `clock.Short`/`ShortSeconds`
   output; and — clause (6) — on any string value carrying
   `format.TruncationMarker`, with NO field exemption: `state` is exempt from
@@ -720,6 +739,12 @@ new silent precedence rule.
   closure half,
   `internal/cmd/surface_outputformat_test.go`
   (`TestOutputFormatSurfaceIsClosed`, `TestDashShowRefusesConflictingOutputFormats`),
+  `internal/cmd/errclass_test.go` (`TestJSONFailureCarriesAMachineClass` over
+  the real entry point, with a text-mode failure and `--json=false` as its
+  controls; `TestErrorClassOfEachKind`, which also fails for a class nothing
+  produces; `TestErrorClassTableMatchesTheCode` and
+  `TestExitCodeTableMatchesTheCode`, which hold the manual's `## Exit codes`
+  tables to every `ExitCode()` literal in the module),
   `internal/cmd/json_confirm_contract_test.go` (`TestJSONConfirmContract` — the
   write half: every `--confirm`-gated command the fixture can answer is driven
   through BOTH branches and must report `dry_run`, `action` and `ok`; a write in
@@ -1881,7 +1906,24 @@ WebSocket that could not open beside a companion reached directly through
 not. The report is rendered before the verdict is returned and reaches stdout
 (D-33).
 
-- Enforced by: `internal/cmd/companion_verdict_test.go`
+`health` is the same rule one subject wider (D-384). It printed `WARNING: SAFE
+MODE ACTIVE`, `config_check=INVALID: …` or `companion=unreachable` and exited
+0, so `hactl health && deploy` deployed. Its subject is the instance, so its
+verdict is what stays broken until someone acts: safe or recovery mode, an
+INVALID configuration or a check that could not run when `--check-config` asked
+for one, and a companion that was found and does not answer. A companion that
+is not there is not its verdict — the companion is optional, and whether it is
+usable is `companion status`'s subject. Under `--json` the codes behind the
+exit are `problems`.
+
+- Enforced by: `internal/cmd/health_verdict_test.go`
+  (`TestHealthExitsNonZeroOnEachProblem` in both renderings, the report whole
+  and `--json` still one document; `TestHealthExitsZeroWhenNothingIsWrong` as
+  the control; `TestHealthIgnoresACompanionThatIsNotThere`), the oracle tier
+  (`TestOracleHealthSafeModeReachesTheExitCode`, Home Assistant booted in safe
+  mode) and the companion tier (`TestE2EHealthCheckConfigInvalidExitsNonZero`,
+  Home Assistant's own check of a broken file),
+  `internal/cmd/companion_verdict_test.go`
   (`TestCompanionStatusExitsNonZeroWhenTheCompanionIsNotUsable`, asserting the
   code through the `interface{ ExitCode() int }` the entry point reads;
   `TestCompanionStatusExitsZeroWhenTheCompanionAnswers`, the control without
@@ -1914,7 +1956,15 @@ happened to be running, and every one of those help screens advertised the flag.
 `rtfm --json` printed Markdown while the manual's enumeration of the commands
 `--json` does not reach failed to name it, and did name `tpl eval`, which
 honours it. `hactl --version --json` printed the plain banner while `hactl
-version --json` printed JSON.
+version --json` printed JSON. After `--since` was moved, `--top` was still a
+root flag that the eighty-odd commands without a table accepted and ignored
+(`version --top 5`, exit 0), and the corrected enumeration still described
+eleven commands that took `--json` and printed something else — the gap written
+down instead of closed. D-385 closes both: `--top` is declared by the commands
+that read it, and the commands `--json` cannot reach refuse it, read off one
+annotation by the root's pre-run, the sweep that proves the rest honour it, and
+the manual's sentence alike. `--full` stays everywhere because it is honoured
+everywhere: nothing is cut where it is passed.
 
 **Domain.** `--top -1`, `--top 0`, `--tokensmax -5` and `--timeout 0s` were each
 reinterpreted rather than refused. `--top 0` silently meant "no cap", documented
@@ -1952,9 +2002,18 @@ command takes is answered with that flag, which is the help a mistyped
   which is about ORDER — the refusal happens before the value is installed;
   `TestUnknownFlagOffersTheNearestFlagTheCommandTakes` with a flag resembling
   nothing as its control; `TestVersionFlagAndVersionCommandAgreeInBothModes`;
-  `TestManualNamesTheCommandsJSONDoesNotReach`, which runs every command the
-  manual names; `TestSinceIsReadThroughOneAccessor`, which holds the source to
+  `TestJSONIsRefusedWhereItIsInert`, which runs every command the annotation
+  marks and every one the manual names, `config file --raw --json` among them,
+  and `TestJSONIsRefusedWhereOnlyHelpWouldAnswer` for every command group and
+  `--help`;
+  `TestSinceIsReadThroughOneAccessor`, which holds the source to
   the single-accessor claim the consumption proof rests on),
+  `internal/cmd/top_test.go` (`TestTopIsDeclaredOnlyOnTheCommandsThatReadIt`,
+  `TestEveryCommandDeclaringTopReadsIt`, `TestNoCommandReadsTopWithoutDeclaringIt`,
+  `TestACommandThatCannotActOnTopRefusesItAndSaysWhereItLives`,
+  `TestTopIsReadThroughOneAccessor` — `--since`'s proof, for `--top`),
+  `internal/cmd/top_reach_test.go` (`TestEveryCommandReachingTopRowsDeclaresIt`,
+  the static half over every command, write leaves included),
   `internal/cmd/tpl_test.go`
   (`TestResolveTemplate_RefusesTwoTemplates`, replacing a test that asserted the
   defect), `internal/cmd/inject_test.go`
