@@ -502,7 +502,7 @@ No test suite is complete, and this one is no exception. The following areas are
 
 **Large-scale data**: The test fixtures are intentionally small. A real HA installation with hundreds of entities, thousands of history entries, or automations that produce complex nested traces may expose performance or formatting issues that the test suite would not catch.
 
-**Systematic `--dry-run` coverage**: The `auto apply --dry-run` path is tested, but not every write-path command has an explicit test that verifies the dry-run flag prevents any mutation.
+**Systematic preview coverage**: there is no `--dry-run` flag — a write command previews unless `--confirm` is given. The `auto apply` preview is tested, but not every write-path command has an explicit test that verifies leaving out `--confirm` prevents any mutation.
 
 **Assertion strength**: an audit in July 2026 found integration tests that contained no positive assertion at all — the strongest example being a test whose entire body was `out := runHactl(...)` followed by `_ = out`. It ran a real command against a real Home Assistant and threw the answer away.
 

@@ -34,7 +34,7 @@ Every response is capped at 500 tokens by default, and compact token estimates a
 
 `hactl rtfm` prints a guide that's specifically written for LLMs: how HA is structured, what the API does and doesn't expose, common pitfalls. The intention is that you can hand an LLM this manual once and it can navigate HA confidently from there.
 
-The manual also delivers itself: when stdout and stderr are both captured (an agent harness, not a terminal), hactl writes it to stderr progressively — the ~1.4k-token core with the first command of a session, each command family's how-to with the first command from that family. stdout is untouched; humans at a terminal see nothing. `HACTL_MANUAL_MODE=off` disables it, `full` sends the whole manual once; sessions are per instance (`HACTL_SESSION`, or a 30-minute idle window).
+The manual also delivers itself: when stdout and stderr are both captured (an agent harness, not a terminal), hactl writes it to stderr progressively — the ~2.5k-token core (every command, the routing table, the conventions) with the first command of a session, each command family's how-to with the first command from that family. stdout is untouched; humans at a terminal see nothing. `HACTL_MANUAL_MODE=off` disables it, `full` sends the whole manual once; sessions are per instance (`HACTL_SESSION`, or a 30-minute idle window).
 
 ## How it works
 
@@ -56,11 +56,11 @@ $ claw "balcony watering didn't run yesterday — why?"
   Likely dead Zigbee battery.
 ```
 
-The transcript above is illustrative (the GIF is scripted), but it shows the intended shape: the manual arrives once per session (~1.4k-token core, family sections on first use), after which each tool call costs tens of tokens. Tool wrappers in [`integrations/llm/tools.py`](integrations/llm/tools.py) — they expose read-only commands; config writes go through a separate dry-run + `--confirm` step.
+The transcript above is illustrative (the GIF is scripted), but it shows the intended shape: the manual arrives once per session (~2.5k-token core, family sections on first use), after which each tool call costs tens of tokens. Tool wrappers in [`integrations/llm/tools.py`](integrations/llm/tools.py) — they expose read-only commands; config writes go through a separate dry-run + `--confirm` step.
 
 ## MCP server
 
-`hactl mcp` serves the whole CLI over the [Model Context Protocol](https://modelcontextprotocol.io) on stdio — one `hactl` tool that takes a command line, for clients like Claude Code or Claude Desktop. The full manual is injected with the first tool result (also available via `rtfm` or the `hactl://manual` resource); `--no-manual-inject` turns that off.
+`hactl mcp` serves the whole CLI over the [Model Context Protocol](https://modelcontextprotocol.io) on stdio — one `hactl` tool that takes a command line, for clients like Claude Code or Claude Desktop. The manual's core (~2.5k tokens: every command, the routing table, the conventions) is appended once, after the answer of the first tool call that runs a command; `rtfm --core` prints it again after a context compaction, a family's how-to comes from `rtfm --family <name>`, the full manual (~79k tokens) from `rtfm` or the `hactl://manual` resource. `--no-manual-inject` turns the core off.
 
 ```bash
 claude mcp add hactl -- hactl mcp --dir ~/.hactl/default
@@ -79,7 +79,7 @@ A tuning loop (`dev/tuning/`: 12 tasks against a live instance, graded on comman
 | manual delivery | tasks passed | manual tok/task | notes |
 |---|---|---|---|
 | progressive injection (CLI default) | 11, 10 / 12 | ~2.5k | no unconfirmed writes in any run |
-| full manual once (`hactl mcp` today) | 10, 8 / 12 | ~7.5k | 3–4× the uncached input, ~2× slower |
+| full manual once (`HACTL_MANUAL_MODE=full`) | 10, 8 / 12 | ~7.5k | 3–4× the uncached input, ~2× slower; measured when the manual was ~30 KB — it is ~315 KB (~79k tokens) today |
 | "run `rtfm` first" instruction, no injection | 6, 5 / 12 | 0 | the model actually ran `rtfm` first in 4/12 resp. 1/12 tasks |
 
 To the model, CLI-over-shell and MCP differ only in tool schema (~0.1k vs ~2.5k tokens per request for the bundled multi-function wrappers; MCP's JSON-RPC framing never enters the context). The delivery mode is what matters: an agent with a plain shell tool gets the best-measured setup with zero client configuration. Methodology and full numbers: [LLM tuning notes](docs/llm-tuning.md).

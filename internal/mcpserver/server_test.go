@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/hemm-ems/hactl/docs"
+	"github.com/hemm-ems/hactl/internal/manual"
 )
 
 // fakeResolver resolves the leading non-flag tokens against a static tree,
@@ -134,7 +137,7 @@ func TestToolHandlerPreservesQuotedArgs(t *testing.T) {
 			gotArgs = args
 			return nil
 		},
-		Resolve: fakeResolver,
+		Resolve:     fakeResolver,
 		AllowWrites: true,
 	}
 	_ = callTool(t, opts, `svc call light.turn_on --data '{"entity_id": "light.x"}'`)
@@ -266,47 +269,111 @@ func newSession(t *testing.T, opts Options) func(command string) *mcp.CallToolRe
 	}
 }
 
-const injectMarker = "[hactl manual — delivered once"
+const injectMarker = "[hactl manual core"
 
-func TestManualInjectedOnFirstResultOnly(t *testing.T) {
+// TestCoreInjectedAfterTheAnswerOnFirstResultOnly is D-363/D-377: the first
+// result carries the manual's core — not the whole manual — and the answer
+// comes first. The whole manual used to be prepended (311 KB measured, review
+// G), so a client that caps tool output cut the answer, which came last.
+func TestCoreInjectedAfterTheAnswerOnFirstResultOnly(t *testing.T) {
+	const answer = "id state\nlight.x on\n"
 	call := newSession(t, Options{
 		Runner: func(_ context.Context, _ []string, w io.Writer) error {
-			_, _ = fmt.Fprint(w, "id state\nlight.x on\n")
+			_, _ = fmt.Fprint(w, answer)
 			return nil
 		},
 		Resolve: fakeResolver,
 	})
 
 	first := textOf(t, call("ent ls"))
-	if !strings.Contains(first, injectMarker) || !strings.Contains(first, "=== RESULT of 'ent ls' ===") {
-		t.Errorf("first result should carry the manual and the result separator, got %.200q", first)
+	if !strings.HasPrefix(first, answer) {
+		t.Errorf("the first result must begin with the command's answer, got %.200q", first)
 	}
-	if !strings.Contains(first, "light.x") {
-		t.Errorf("first result should still contain the command output, got %.200q", first)
+	if !strings.Contains(first, injectMarker) || !strings.Contains(first, manual.CoreText()) {
+		t.Errorf("the first result must carry the manual's core after the answer, got %.200q", first)
+	}
+	if strings.Contains(first, "## MCP server") || len(first) > len(answer)+len(manual.MCPCoreNote)+len(manual.CoreText())+16 {
+		t.Errorf("the first result carries more than the core (%d bytes)", len(first))
 	}
 
 	second := textOf(t, call("ent ls"))
-	if strings.Contains(second, injectMarker) {
-		t.Errorf("second result must not re-deliver the manual, got %.200q", second)
+	if second != answer {
+		t.Errorf("the second result must be the answer alone, got %.200q", second)
 	}
 }
 
+// rtfm prints manual text itself, so a first call that printed the core is
+// the delivery — but only one that did: the proof is the core in its output,
+// never the flags on its line (review of #280). An rtfm that failed, printed
+// its help, was capped or printed only a family leaves the core to follow its
+// answer, and every case counts as delivered afterwards.
 func TestManualNotDoubledWhenRtfmIsFirst(t *testing.T) {
+	familyText, _ := manual.FamilyText("auto", nil)
+	answers := map[string]struct {
+		out string
+		err error
+	}{
+		"rtfm":                        {out: docs.Manual},
+		"rtfm --core":                 {out: manual.CoreText()},
+		"rtfm --core --family auto":   {out: manual.CoreText() + "\n\n" + familyText},
+		"rtfm --help":                 {out: "Print the full hactl manual\n\nUsage:\n  hactl rtfm [flags]\n"},
+		"rtfm --bogus":                {err: errors.New("unknown flag: --bogus")},
+		"rtfm --core --family nosuch": {err: errors.New("unknown family \"nosuch\"")},
+		"rtfm --tokensmax 50":         {out: docs.Manual[:200] + "\n…truncated"},
+		"rtfm --core --tokensmax 100": {out: manual.CoreText()[:400] + "\n…truncated"},
+		"rtfm --family auto":          {out: familyText},
+		"rtfm --families":             {out: "auto cache companion …"},
+		"rtfm --skill policy-setup":   {out: "# policy setup skill"},
+	}
+	newRtfmSession := func() func(string) *mcp.CallToolResult {
+		return newSession(t, Options{
+			Runner: func(_ context.Context, args []string, w io.Writer) error {
+				a, ok := answers[strings.Join(args[1:], " ")]
+				if !ok {
+					_, _ = fmt.Fprint(w, "plain output")
+					return nil
+				}
+				_, _ = fmt.Fprint(w, a.out)
+				return a.err
+			},
+			Resolve: fakeResolver,
+		})
+	}
+	for line, a := range answers {
+		call := newRtfmSession()
+		first := textOf(t, call(line))
+		printedCore := a.err == nil && (strings.Contains(a.out, manual.CoreText()) || strings.Contains(a.out, docs.Manual))
+		switch {
+		case printedCore && first != a.out:
+			t.Errorf("%s: its output already holds the core; got the core again", line)
+		case !printedCore && !strings.Contains(first, injectMarker+" "):
+			t.Errorf("%s printed no core: the core must follow its answer, got %.200q", line, first)
+		case !printedCore && !strings.HasSuffix(first, manual.CoreText()):
+			t.Errorf("%s: the whole core must follow its answer, got ...%q", line, first[max(0, len(first)-200):])
+		}
+		if second := textOf(t, call("ent ls")); second != "plain output" {
+			t.Errorf("%s: the core reached the session; the next call must be the answer alone, got %.200q", line, second)
+		}
+	}
+}
+
+// A call refused before anything ran — the read-only gate, a foreign --dir —
+// answers no command, so it is not the delivery: the core follows the first
+// call that does run.
+func TestRefusedFirstCallDoesNotCountAsDelivery(t *testing.T) {
 	call := newSession(t, Options{
-		Runner: func(_ context.Context, args []string, w io.Writer) error {
-			_, _ = fmt.Fprint(w, "manual body from rtfm")
+		Runner: func(_ context.Context, _ []string, w io.Writer) error {
+			_, _ = fmt.Fprint(w, "plain output")
 			return nil
 		},
 		Resolve: fakeResolver,
 	})
-
-	first := textOf(t, call("rtfm"))
-	if strings.Contains(first, injectMarker) {
-		t.Errorf("rtfm output must not get the manual prepended again, got %.200q", first)
+	refused := call("svc call light.turn_on")
+	if !refused.IsError || strings.Contains(textOf(t, refused), injectMarker) {
+		t.Fatalf("a read-only server refuses svc call without running it, got %.200q", textOf(t, refused))
 	}
-	second := textOf(t, call("ent ls"))
-	if strings.Contains(second, injectMarker) {
-		t.Errorf("rtfm counts as delivery; second call must be clean, got %.200q", second)
+	if got := textOf(t, call("ent ls")); !strings.HasPrefix(got, "plain output") || !strings.HasSuffix(got, manual.CoreText()) {
+		t.Errorf("the first call that runs must carry the core, got %.200q", got)
 	}
 }
 
@@ -319,35 +386,53 @@ func TestManualInjectionDisabled(t *testing.T) {
 		Resolve:        fakeResolver,
 		NoManualInject: true,
 	})
-	if got := textOf(t, call("ent ls")); strings.Contains(got, injectMarker) {
+	if got := textOf(t, call("ent ls")); got != "plain output" {
 		t.Errorf("--no-manual-inject must suppress delivery, got %.200q", got)
 	}
 }
 
-func TestManualInjectedEvenOnFirstError(t *testing.T) {
+// TestFirstErrorResultLeadsWithTheError keeps D-345 (c) true by construction:
+// the answer comes first, so a failing first call begins with its error — the
+// whole error, not a one-line lead — and the core follows it. A failing first
+// call is when the agent needs the core most, so it is injected on errors too.
+func TestFirstErrorResultLeadsWithTheError(t *testing.T) {
+	const msg = "unknown flag: --preview — this command previews by default\nsecond line"
 	call := newSession(t, Options{
 		Runner: func(_ context.Context, _ []string, w io.Writer) error {
-			return errors.New("no .env found")
+			_, _ = fmt.Fprint(w, "partial")
+			return errors.New(msg)
 		},
 		Resolve: fakeResolver,
 	})
-	res := call("ent ls")
+	res := call("ent ls --preview")
 	if !res.IsError {
 		t.Fatal("expected IsError result")
 	}
 	got := textOf(t, res)
-	if !strings.Contains(got, injectMarker) || !strings.Contains(got, "no .env found") {
-		t.Errorf("error result should carry manual and error, got %.200q", got)
+	if !strings.HasPrefix(got, "partial\nerror: "+msg+"\n\n"+injectMarker) {
+		t.Errorf("a failing first result must begin with its output and error, then the core, got %.300q", got)
+	}
+	if strings.Contains(got, "(manual follows)") {
+		t.Errorf("nothing precedes the answer any more, so nothing needs a lead line, got %.200q", got)
+	}
+	second := textOf(t, call("ent ls --preview"))
+	if second != "partial\nerror: "+msg {
+		t.Errorf("the second failing result is the error alone, got %.200q", second)
 	}
 }
 
 func TestToolDescriptionReflectsInjection(t *testing.T) {
 	def := toolDescription(Options{})
-	if !strings.Contains(def, "delivered together with your first tool result") {
+	if !strings.Contains(def, "core is delivered once, after the answer of the first tool call that runs") {
 		t.Errorf("default description should announce manual delivery, got %q", def)
 	}
+	for name, text := range map[string]string{"description": def, "MCPCoreNote": manual.MCPCoreNote} {
+		if !strings.Contains(text, "'rtfm --core'") {
+			t.Errorf("the %s must name 'rtfm --core' for re-reading the core after a compaction (not the ~79k-token 'rtfm'), got %q", name, text)
+		}
+	}
 	off := toolDescription(Options{NoManualInject: true})
-	if !strings.Contains(off, "Start by running 'rtfm' once") {
+	if !strings.Contains(off, "Start by running 'rtfm --core' once") {
 		t.Errorf("no-inject description should point at rtfm, got %q", off)
 	}
 }
@@ -372,50 +457,5 @@ func TestManualResource(t *testing.T) {
 	}
 	if len(res.Contents) != 1 || len(res.Contents[0].Text) < 1000 {
 		t.Errorf("manual resource looks empty: %+v", res.Contents)
-	}
-}
-
-// TestManualOnFirstErrorLeadsWithTheError is D-345 (c): over MCP the manual is
-// prepended to the one text item of the first result, so a failing first call
-// read as the manual until the error at its very end (#253). The item now
-// begins with the error's first line; the full error still ends it, and a
-// successful first result still begins with the manual.
-func TestManualOnFirstErrorLeadsWithTheError(t *testing.T) {
-	call := newSession(t, Options{
-		Runner: func(_ context.Context, _ []string, _ io.Writer) error {
-			return errors.New("unknown flag: --preview — this command previews by default\nsecond line")
-		},
-		Resolve: fakeResolver,
-	})
-	res := call("ent ls --preview")
-	if !res.IsError {
-		t.Fatal("expected IsError result")
-	}
-	got := textOf(t, res)
-	lead := "error: unknown flag: --preview — this command previews by default (manual follows)\n\n" + injectMarker
-	if !strings.HasPrefix(got, lead) {
-		t.Errorf("first error result must lead with the error, got %.200q", got)
-	}
-	if !strings.HasSuffix(got, "error: unknown flag: --preview — this command previews by default\nsecond line") {
-		t.Errorf("the full error must still end the result, got ...%q", got[max(0, len(got)-200):])
-	}
-
-	// No manual on the second call, so nothing to lead: the error as before.
-	second := textOf(t, call("ent ls --preview"))
-	if strings.Contains(second, "(manual follows)") {
-		t.Errorf("a result without the manual has nothing to lead, got %.200q", second)
-	}
-}
-
-func TestManualOnFirstSuccessIsUnchanged(t *testing.T) {
-	call := newSession(t, Options{
-		Runner: func(_ context.Context, _ []string, w io.Writer) error {
-			_, _ = fmt.Fprint(w, "ok\n")
-			return nil
-		},
-		Resolve: fakeResolver,
-	})
-	if got := textOf(t, call("ent ls")); !strings.HasPrefix(got, injectMarker) {
-		t.Errorf("a successful first result begins with the manual, got %.200q", got)
 	}
 }

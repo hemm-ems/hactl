@@ -14,7 +14,7 @@ VENDORED_SPEC  := testdata/companion-v1.yaml
 
 .PHONY: build lint lint-workflows lint-workspace check-markers deadcode tools test test-assert-floor test-surface surfaces \
         test-int test-companion test-int-discovery test-livefire test-livefire-live test-matrix gates require-docker \
-        testcount hooks hooks-check clean sync-spec check-spec-drift
+        testcount hooks hooks-check clean sync-spec check-spec-drift manual-index
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o hactl ./cmd/hactl
@@ -171,6 +171,12 @@ surfaces:
 # Needs no Docker and no HA.
 testcount:
 	@./dev/testcount.sh
+
+# manual-index — regenerate the command index in the manual's core from the
+# command tree (D-363). Run it after adding, renaming or removing a command;
+# `make test` fails until you do (TestCoreCommandIndexIsTheTree).
+manual-index:
+	HACTL_UPDATE_MANUAL_INDEX=1 go test ./internal/cmd/ -count=1 -run '^TestCoreCommandIndexIsTheTree$$'
 
 # ---------------------------------------------------------------------------
 # gates — the ONLY definition of "done".

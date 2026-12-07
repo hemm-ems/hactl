@@ -41,7 +41,7 @@ func TestMCPStdoutCarriesOnlyProtocol(t *testing.T) {
 	lines := []string{receiveLine(t, p.stdout)}
 	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	// `version` needs no Home Assistant, and it is not rtfm — so this is the
-	// first result, the one the manual is injected into.
+	// first result, the one the manual's core is appended to.
 	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hactl","arguments":{"command":"version"}}}`)
 	lines = append(lines, receiveLine(t, p.stdout))
 
@@ -66,11 +66,11 @@ func TestMCPStdoutCarriesOnlyProtocol(t *testing.T) {
 		t.Fatalf("stdout carries %d lines, want exactly the 2 answers: %.200q", len(lines), lines)
 	}
 	body := renderText(t, toolCallResult(t, lines))
-	if !strings.Contains(body, "[hactl manual") {
-		t.Errorf("the manual must be delivered inside the first tool result, got %.200q", body)
+	if !strings.Contains(body, "[hactl manual core") {
+		t.Errorf("the manual's core must be delivered inside the first tool result, got %.200q", body)
 	}
-	if !strings.Contains(body, "=== RESULT of 'version' ===") {
-		t.Errorf("the tool result must still carry the command output, got %.200q", body)
+	if !strings.HasPrefix(body, "hactl ") {
+		t.Errorf("the tool result must begin with the command output (D-377), got %.200q", body)
 	}
 }
 
