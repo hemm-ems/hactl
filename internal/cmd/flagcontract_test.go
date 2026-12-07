@@ -707,3 +707,27 @@ func TestGuessedPreviewFlagsAreNotDeclared(t *testing.T) {
 		})
 	}
 }
+
+// TestJSONIsRefusedWhereOnlyHelpWouldAnswer — a command group (`hactl ent`,
+// the root itself) and `--help` print help text, never JSON; under --json they
+// exited 0 with prose on stdout (#285 review). They refuse it like every other
+// command --json cannot reach (D-385 (b)), and the `--json=false` control
+// still prints the help.
+func TestJSONIsRefusedWhereOnlyHelpWouldAnswer(t *testing.T) {
+	fixture := buildContractFixture(t)
+	var groups int
+	for _, c := range append([]*cobra.Command{rootCmd}, rootCmd.Commands()...) {
+		if !isFamilyGroup(c) || c.Hidden {
+			continue
+		}
+		groups++
+		assertJSONRefused(t, fixture.dir, cmdArgsOf(c))
+	}
+	if groups < 10 {
+		t.Fatalf("only %d command groups found — the walk has stopped matching", groups)
+	}
+	assertJSONRefused(t, fixture.dir, []string{"ent", "ls", "--help"})
+	if out, err := runArgs(t, []string{"hactl", "--dir", fixture.dir, "ent", "--json=false"}); err != nil || !strings.Contains(out, "Usage:") {
+		t.Errorf("`ent --json=false`: err %v, want the help:\n%s", err, out)
+	}
+}

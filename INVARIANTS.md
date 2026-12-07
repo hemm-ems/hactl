@@ -2003,13 +2003,17 @@ command takes is answered with that flag, which is the help a mistyped
   `TestUnknownFlagOffersTheNearestFlagTheCommandTakes` with a flag resembling
   nothing as its control; `TestVersionFlagAndVersionCommandAgreeInBothModes`;
   `TestJSONIsRefusedWhereItIsInert`, which runs every command the annotation
-  marks and every one the manual names, `config file --raw --json` among them;
+  marks and every one the manual names, `config file --raw --json` among them,
+  and `TestJSONIsRefusedWhereOnlyHelpWouldAnswer` for every command group and
+  `--help`;
   `TestSinceIsReadThroughOneAccessor`, which holds the source to
   the single-accessor claim the consumption proof rests on),
   `internal/cmd/top_test.go` (`TestTopIsDeclaredOnlyOnTheCommandsThatReadIt`,
   `TestEveryCommandDeclaringTopReadsIt`, `TestNoCommandReadsTopWithoutDeclaringIt`,
   `TestACommandThatCannotActOnTopRefusesItAndSaysWhereItLives`,
   `TestTopIsReadThroughOneAccessor` — `--since`'s proof, for `--top`),
+  `internal/cmd/top_reach_test.go` (`TestEveryCommandReachingTopRowsDeclaresIt`,
+  the static half over every command, write leaves included),
   `internal/cmd/tpl_test.go`
   (`TestResolveTemplate_RefusesTwoTemplates`, replacing a test that asserted the
   defect), `internal/cmd/inject_test.go`

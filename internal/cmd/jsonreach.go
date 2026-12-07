@@ -71,6 +71,11 @@ func jsonInertReason(c *cobra.Command) string {
 	if r := c.Annotations[jsonInertAnnotation]; r != "" {
 		return r
 	}
+	if isFamilyGroup(c) && (c != rootCmd || !flagVersion) {
+		// A group's RunE prints its help (family); the root's prints the
+		// version under --version, which honours --json.
+		return "is a command group and prints help text — name a subcommand (`" + c.CommandPath() + " --help` lists them)"
+	}
 	for cur := c; cur != nil; cur = cur.Parent() {
 		if cur.Parent() != nil && cur.Parent().Parent() == nil {
 			switch cur.Name() {
@@ -98,4 +103,20 @@ func checkJSONReach(c *cobra.Command) error {
 	}
 	return &flagContractError{fmt.Sprintf(
 		"%s does not take --json: it %s (run it without --json)", c.CommandPath(), reason)}
+}
+
+// refuseJSONHelp is checkJSONReach for `--help`: cobra answers the flag itself,
+// before any pre-run, so the refusal is made after the run — the help it
+// printed is still in the entry point's buffer and is dropped for the
+// refusal (#285 review).
+func refuseJSONHelp(executed *cobra.Command, out interface{ Reset() }, err error) error {
+	if err != nil || !flagJSON || executed == nil {
+		return err
+	}
+	h := executed.Flags().Lookup("help")
+	if h == nil || !h.Changed {
+		return err
+	}
+	out.Reset()
+	return &flagContractError{executed.CommandPath() + " --help does not take --json: it prints help text (run it without --json)"}
 }

@@ -135,27 +135,17 @@ func exitCodeLiterals(t *testing.T, root string, code map[string][]string) {
 		if perr != nil {
 			return perr
 		}
+		rel := strings.TrimPrefix(path, root+"/")
+		if f.Name.Name != "main" {
+			assertNoProcessExit(t, fset, rel, f)
+		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv == nil || fn.Name.Name != "ExitCode" || fn.Body == nil {
 				continue
 			}
 			methods++
-			where := fmt.Sprintf("%s:%d", strings.TrimPrefix(path, root+"/"), fset.Position(fn.Pos()).Line)
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				ret, ok := n.(*ast.ReturnStmt)
-				if !ok {
-					return true
-				}
-				lit, ok := ret.Results[0].(*ast.BasicLit)
-				if len(ret.Results) != 1 || !ok || lit.Kind != token.INT {
-					t.Errorf("%s: ExitCode returns something other than an integer literal — "+
-						"the exit-code table cannot be held to a computed code", where)
-					return true
-				}
-				code[lit.Value] = append(code[lit.Value], where)
-				return true
-			})
+			exitCodeReturns(t, fmt.Sprintf("%s:%d", rel, fset.Position(fn.Pos()).Line), fn.Body, code)
 		}
 		return nil
 	})
@@ -165,6 +155,56 @@ func exitCodeLiterals(t *testing.T, root string, code map[string][]string) {
 	if methods < 5 {
 		t.Fatalf("only %d ExitCode methods found — the walk has stopped matching", methods)
 	}
+}
+
+// exitCodeReturns adds each integer literal an ExitCode body returns, and
+// fails for any return that is not one (a computed code, a bare return).
+func exitCodeReturns(t *testing.T, where string, body *ast.BlockStmt, code map[string][]string) {
+	t.Helper()
+	ast.Inspect(body, func(n ast.Node) bool {
+		ret, ok := n.(*ast.ReturnStmt)
+		if !ok {
+			return true
+		}
+		var lit *ast.BasicLit
+		if len(ret.Results) == 1 {
+			lit, _ = ret.Results[0].(*ast.BasicLit)
+		}
+		if lit == nil || lit.Kind != token.INT {
+			t.Errorf("%s: ExitCode returns something other than an integer literal — "+
+				"the exit-code table cannot be held to a computed code", where)
+			return true
+		}
+		code[lit.Value] = append(code[lit.Value], where)
+		return true
+	})
+}
+
+// assertNoProcessExit fails for a call that ends the process from a library
+// package — os.Exit, or log.Fatal*, which calls it. The exit-code table is
+// held to the ExitCode literals and to main's one os.Exit; a package that
+// exits on its own would bypass both (#285 review).
+func assertNoProcessExit(t *testing.T, fset *token.FileSet, rel string, f *ast.File) {
+	t.Helper()
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if (pkg.Name == "os" && sel.Sel.Name == "Exit") || (pkg.Name == "log" && strings.HasPrefix(sel.Sel.Name, "Fatal")) {
+			t.Errorf("%s:%d: %s.%s outside a main package — only cmd/hactl's main sets the exit code (from ExitCode)",
+				rel, fset.Position(call.Pos()).Line, pkg.Name, sel.Sel.Name)
+		}
+		return true
+	})
 }
 
 // TestErrorClassTableMatchesTheCode holds the manual's class table and
@@ -244,6 +284,10 @@ func TestJSONFailureCarriesAMachineClass(t *testing.T) {
 		{"unknown flag ahead of --json", []string{"--dir", fixture.dir, "ent", "ls", "--bogus", "--json"}, classUsage, 1},
 		{"unknown command", []string{"--json", "ento", "ls"}, classUsage, 1},
 		{"--top where there is no table", []string{"--dir", fixture.dir, "version", "--top", "5", "--json"}, classUsage, 1},
+		// A flag value the command itself refuses is the same mistake as one
+		// pflag refuses (#285 review): usage, not failed.
+		{"a --since the command cannot read", []string{"--dir", fixture.dir, "ent", "hist", "light.kitchen", "--since", "bogus", "--json"}, classUsage, 1},
+		{"two output formats", []string{"--dir", fixture.dir, "dash", "show", "lovelace", "--raw", "--yaml", "--json"}, classUsage, 1},
 		{"no instance", []string{"--dir", empty, "ent", "ls", "--json"}, classConfigMissing, 2},
 		{"a reference that names nothing", []string{"--dir", fixture.dir, "auto", "show", "zz_no_such_automation", "--json"}, classNotFound, 1},
 		{"nothing answers", []string{"--dir", deadDir, "--timeout", "2s", "health", "--json"}, classUnreachable, 1},
@@ -273,6 +317,9 @@ func TestJSONFailureCarriesAMachineClass(t *testing.T) {
 		{"--dir", fixture.dir, "ent", "ls", "--bogus"},
 		{"--dir", fixture.dir, "ent", "ls", "--bogus", "--json=false"},
 		{"--dir", empty, "ent", "ls"},
+		// --json swallowed as --pattern's value is no request for JSON: the
+		// parsed flag is what decides, not the word (#285 review).
+		{"--dir", deadDir, "--timeout", "2s", "ent", "ls", "--pattern", "--json"},
 	} {
 		out, err := runArgs(t, append([]string{"hactl"}, args...))
 		if err == nil || out != "" {
@@ -284,7 +331,6 @@ func TestJSONFailureCarriesAMachineClass(t *testing.T) {
 // TestJSONRequestedReadsTheCommandLineAsPflagWould covers the raw scan that
 // answers a refusal pflag issued before it reached --json.
 func TestJSONRequestedReadsTheCommandLineAsPflagWould(t *testing.T) {
-	setFlagForTest(t, &flagJSON, false)
 	for _, tc := range []struct {
 		args []string
 		want bool

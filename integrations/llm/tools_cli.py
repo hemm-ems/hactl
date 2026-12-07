@@ -32,7 +32,7 @@ _MANUAL_MODE = os.environ.get("HACTL_MANUAL_MODE", "progressive")
 def hactl(command: str) -> str:
     """Run a hactl command. hactl is a Home Assistant analysis and management CLI tuned for LLM use: output is plain text capped at ~500 tokens by default. Use --tokens to add a compact [~N tok] size header.
 
-    Pass the command line without the binary name, e.g. 'ent ls --domain light' or 'auto show <id>'. Useful global flags: --json (structured output), --tokens (compact token estimate), --tokensmax N (raise/remove the output cap, 0 = uncapped), --since 7d, --top N, --full.
+    Pass the command line without the binary name, e.g. 'ent ls --domain light' or 'auto show <id>'. Useful global flags: --json (structured output; refused as a usage error by the commands that print a document or prose instead — rtfm, auto|script|helper|tpl cat, auto|script diff, config file|block, cache refresh|clear — and the refusal says where the fields are), --tokens (compact token estimate), --tokensmax N (raise/remove the output cap, 0 = uncapped), --full. On the commands that read a time window: --since 7d; on the commands that print a table: --top N.
 
     The manual is delivered together with your first results — read it before interpreting anything; it documents every command, flag, and workflow. (Also available on demand via 'rtfm'.)
 

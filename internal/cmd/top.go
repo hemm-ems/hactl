@@ -6,7 +6,7 @@ import "github.com/spf13/cobra"
 // --top.
 const defaultTop = 10
 
-// topCommands is every command that caps a table by --top — which, since
+// topCommands is every command that caps a table (or a preview's list) by --top — which, since
 // D-385, is also every command that DECLARES the flag.
 //
 // `--top` used to be a root persistent flag: every command offered it, and on
@@ -28,7 +28,7 @@ const defaultTop = 10
 func topCommands() []*cobra.Command {
 	return []*cobra.Command{
 		areaLsCmd, autoLsCmd, ccLogsCmd, ccLsCmd, changesCmd, companionLogsCmd,
-		configEntriesCmd, configFilesCmd, configRmCmd, configTrashLsCmd,
+		configEntriesCmd, configFilesCmd, configRmCmd, configTrashLsCmd, configTrashRestoreCmd,
 		dashGrepCmd, dashLsCmd, dashResourcesCmd, deviceLsCmd, deviceShowCmd,
 		energyShowCmd, entAnomaliesCmd, entHistCmd, entLsCmd, entRelatedCmd,
 		entWhoCmd, floorLsCmd, grepCmd, helperLsCmd, issuesCmd, labelLsCmd,

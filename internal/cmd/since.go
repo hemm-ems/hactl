@@ -72,7 +72,7 @@ func parseSince(s string) (time.Duration, error) {
 		return 0, err
 	}
 	if d < 0 {
-		return 0, fmt.Errorf("invalid duration: %s (--since is a look-back window; it cannot be negative)", s)
+		return 0, &flagContractError{fmt.Sprintf("invalid duration: %s (--since is a look-back window; it cannot be negative)", s)}
 	}
 	return d, nil
 }
@@ -116,17 +116,20 @@ func validWindowName(s string) bool {
 	return true
 }
 
+// parseSinceRaw's refusals are the flag contract's (D-383): a --since value
+// the command cannot read is the same mistake as one pflag cannot, so a
+// --json caller reads `usage`.
 func parseSinceRaw(s string) (time.Duration, error) {
 	if after, found := strings.CutSuffix(s, "d"); found {
 		days, err := strconv.Atoi(after)
 		if err != nil {
-			return 0, fmt.Errorf("invalid duration: %s", s)
+			return 0, &flagContractError{"invalid duration: " + s}
 		}
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil {
-		return 0, fmt.Errorf("invalid duration: %s", s)
+		return 0, &flagContractError{"invalid duration: " + s}
 	}
 	return d, nil
 }

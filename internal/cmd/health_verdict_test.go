@@ -170,3 +170,32 @@ func TestHealthIgnoresACompanionThatIsNotThere(t *testing.T) {
 		t.Errorf("the report does not say the companion was not found:\n%s", out)
 	}
 }
+
+// TestHealthRetriesACompanionBeforeCallingItUnreachable — D-384 (revised after
+// the #285 review): "a companion that does not answer" is the verdict only
+// after the shared retry policy (internal/httpretry, through the companion
+// client) has given up. A companion that answers 502 once — the add-on's
+// ingress during a restart — and then ok is healthy; one that keeps answering
+// 502 is not.
+func TestHealthRetriesACompanionBeforeCallingItUnreachable(t *testing.T) {
+	flaky := func(failures int) http.HandlerFunc {
+		ok := companionAnswering("", 0)
+		var seen int
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/health" && seen < failures {
+				seen++
+				http.Error(w, "bad gateway", http.StatusBadGateway)
+				return
+			}
+			ok(w, r)
+		}
+	}
+	if out, err := (healthRig{companion: flaky(1)}).run(t); err != nil {
+		t.Errorf("a companion that answered 502 once, then ok: %v\n%s", err, out)
+	}
+	out, err := (healthRig{companion: flaky(100)}).run(t)
+	var v *healthVerdictError
+	if !errors.As(err, &v) || !slices.Contains(v.problems, problemCompanionUnreachable) {
+		t.Errorf("a companion that keeps answering 502: %v, want the companion_unreachable verdict\n%s", err, out)
+	}
+}

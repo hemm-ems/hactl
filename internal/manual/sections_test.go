@@ -142,7 +142,7 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // core line of codes and classes (a caller branches on them before it reads
 // anything else; the full table is the non-core `## Exit codes`), and the list
 // of commands that refuse --json, which grew because they now refuse it rather
-// than ignore it. The core sat at 10221 bytes after that.
+// than ignore it. The core sat at 10230 bytes after that.
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
 	t.Logf("CoreText() is %d bytes", n)

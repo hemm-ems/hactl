@@ -158,6 +158,7 @@ func checkGlobalFlagDomains() error {
 // The original message stays as the first line either way: it is what a caller
 // matching on hactl's output already sees, and the addition is an addition.
 func flagErrorHelp(cmd *cobra.Command, err error) error {
+	flagParseFailed = true
 	name, short := unknownFlagName(err)
 	if name == "" && short == "" {
 		// A value pflag could not parse (`--top x`), a flag without its

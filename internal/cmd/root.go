@@ -436,6 +436,7 @@ func Execute() error {
 	defer rootCmd.SetOut(nil)
 
 	executed, err := rootCmd.ExecuteC()
+	err = refuseJSONHelp(executed, &capBuf, err)
 	err = finishPolicySession(err)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, os.Args[1:])
@@ -557,6 +558,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	// could read it. TestEveryCommandDeclaringSinceReadsIt is that caller.
 	sinceWasRead = false
 	topWasRead = false
+	flagParseFailed = false
 
 	// Set the context on the target command explicitly: cobra only
 	// propagates the root context to a subcommand whose ctx is still nil,
@@ -566,6 +568,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		target.SetContext(ctx)
 	}
 	executed, execErr := rootCmd.ExecuteContextC(ctx)
+	execErr = refuseJSONHelp(executed, &capBuf, execErr)
 	err := finishPolicySession(execErr)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, args[1:])

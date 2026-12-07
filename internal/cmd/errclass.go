@@ -116,7 +116,7 @@ func writeErrorObject(out interface {
 	Len() int
 }, err error, args []string,
 ) {
-	if err == nil || out.Len() > 0 || !jsonRequested(args) {
+	if err == nil || out.Len() > 0 || !jsonAskedFor(err, args) {
 		return
 	}
 	markStructuredOutput()
@@ -125,13 +125,28 @@ func writeErrorObject(out interface {
 	_ = enc.Encode(errorObject{OK: false, Error: errorClass(err), Message: err.Error()})
 }
 
-// jsonRequested reports whether the caller asked for --json: the parsed flag,
-// or — when the command line was refused before pflag reached it — the word on
-// the command line, up to a `--` terminator. `--json=false` asks for nothing.
-func jsonRequested(args []string) bool {
+// flagParseFailed records that pflag refused the command line (flagErrorHelp),
+// so flagJSON may never have been reached. Reset per run.
+var flagParseFailed bool
+
+// jsonAskedFor reports whether the caller asked for --json. The parsed flag
+// decides whenever the command line was parsed: `ent ls --pattern --json`
+// hands "--json" to --pattern as its value and asks for no JSON (#285
+// review). Only when parsing never finished — pflag refused a flag, or cobra
+// found no command — is the word on the command line the evidence.
+func jsonAskedFor(err error, args []string) bool {
 	if flagJSON {
 		return true
 	}
+	if !flagParseFailed && !strings.HasPrefix(err.Error(), "unknown command ") {
+		return false
+	}
+	return jsonRequested(args)
+}
+
+// jsonRequested scans the command line for --json, up to a `--` terminator,
+// as pflag would read it: `--json=false` asks for nothing, the last one wins.
+func jsonRequested(args []string) bool {
 	asked := false
 	for _, a := range args {
 		if a == "--" {

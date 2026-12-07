@@ -52,8 +52,8 @@ func TestTopIsDeclaredOnlyOnTheCommandsThatReadIt(t *testing.T) {
 
 // topReaderRigs is how to drive the two readers the shared contract fixture
 // cannot: `ent anomalies` renders its table only when there is an anomaly to
-// list (the fixture's light has none), and `config rm` is a write whose
-// preview lists the paths it would move.
+// list (the fixture's light has none), and `config rm` and `config trash
+// restore` are writes whose previews list the paths they would move.
 func topReaderRigs(t *testing.T) map[string]func() []string {
 	t.Helper()
 	return map[string]func() []string{
@@ -75,6 +75,12 @@ func topReaderRigs(t *testing.T) map[string]func() []string {
 		"config rm": func() []string {
 			r := newRmRig(t, map[string]rmAnswer{"notebooks": {kind: "dir", moved: nestedPaths(), bytes: 1592118}})
 			return []string{"hactl", "--dir", r.ts.dir, "config", "rm", "notebooks"}
+		},
+		"config trash restore": func() []string {
+			r := newTrashRig(t, map[string]trashAnswer{
+				trashA: {path: "appdaemon", kind: "dir", restored: appdaemonFiles(23), bytes: 4096},
+			})
+			return []string{"hactl", "--dir", r.ts.dir, "config", "trash", "restore", trashA}
 		},
 	}
 }

@@ -256,6 +256,7 @@
 --top (hactl config files) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl config rm) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl config trash ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl config trash restore) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl dash grep) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl dash ls) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl dash resources) = proven: TestEveryCommandDeclaringTopReadsIt
