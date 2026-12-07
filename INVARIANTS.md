@@ -1404,7 +1404,13 @@ id, an alias, or a live entity_id but never the bare object id — the one
 identifier `auto ls` prints — so the preview succeeded (the live entity
 resolves) and `--confirm` 404'd, H-2's contract inverted. Both are why the set
 of resolver sites is now derived from the source rather than remembered: every
-entrypoint taking an automation reference must reach `resolveAutomation`.
+entrypoint taking an automation reference must reach the automation resolver.
+
+**One resolver per family, in one place (D-395, D-396).** Automation, script
+and template references resolve through `internal/resolve`'s `Resolver` —
+`AutomationRef`, `ScriptRef`, `TemplateRef`, one signature, over the
+invocation's own clients — and nowhere else: the command layer may not declare
+a resolver of its own for these families, and the match itself is unexported.
 
 Two bounds keep the rule from degrading into "match anything":
 
@@ -1483,7 +1489,10 @@ second copy of it.
 - Quantified by: `internal/surfaceaudit`
   (`TestAutomationRefSurfaceIsClosed`, `make test-surface`) — the set of
   entrypoints taking an automation reference is derived from the source, and
-  one that bypasses `resolveAutomation` fails the build the day it appears;
+  one that bypasses `resolve.Resolver.AutomationRef` fails the build the day it
+  appears (the scriptref and tplref surfaces do the same for `ScriptRef` and
+  `TemplateRef`); `TestObjectResolutionLivesInResolve` fails the build when
+  `internal/cmd` grows a resolver of its own (D-396);
   and `TestTargetSurfaceIsClosed` for the wider any-resource half;
   `internal/cmd/surface_filter_test.go`
   (`TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints` — over the live
@@ -1713,7 +1722,8 @@ entity, and the instance is a third party's that this project cannot reach. An
 error that names the record means the next report arrives with its diagnosis
 inside it.
 
-**A fetch that failed is not an empty answer.** `resolveAutomation` used to
+**A fetch that failed is not an empty answer.** `resolveAutomation` (now
+`resolve.Resolver.AutomationRef`) used to
 discard `fetchAutomations`' error and return "no match", so an unreadable
 `/api/states` made every automation reference resolve as unknown with nothing
 printed: `auto show` fell back to its `"automation." + id` guess and 404'd as if

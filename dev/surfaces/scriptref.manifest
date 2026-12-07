@@ -1,4 +1,4 @@
-# scriptref — a script reference reaches resolveScriptRef, so every command
+# scriptref — a script reference reaches resolve.Resolver.ScriptRef, so every command
 # accepts every identifier form the family prints: the config key,
 # script.<key>, the entity_id (also one renamed in the UI), its object id and
 # the name (docs/decisions.md D-295, D-298).

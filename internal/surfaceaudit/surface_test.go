@@ -357,7 +357,7 @@ func TestSharedStateSurfaceIsClosed(t *testing.T) {
 //
 // D-1 (docs/decisions.md): an automation is addressed by its config `id:`, its
 // alias, or its entity_id, everywhere; the config id is the canonical printed
-// form. The resolver that makes all forms equivalent is resolveAutomation, and
+// form. The resolver that makes all forms equivalent is resolve.Resolver.AutomationRef, and
 // a command that looks its target up some narrower way is the mechanism behind
 // both prior half-fixes: `auto diff`/`auto apply` refusing the id `auto ls`
 // prints (issue #94), and `auto rollback` matching the raw reference against
@@ -369,7 +369,7 @@ func TestAutomationRefSurfaceIsClosed(t *testing.T) {
 }
 
 // TestScriptRefSurfaceIsClosed — every command entrypoint that takes a script
-// reference hands it to resolveScriptRef (D-295, D-298). `script cat` and
+// reference hands it to resolve.Resolver.ScriptRef (D-295, D-298). `script cat` and
 // `script delete` took only the bare config key, `script show` and `script
 // run` only script.<key>, so the entity_id a UI rename leaves and the form
 // `ref scan` prints each failed somewhere (#227).
@@ -379,7 +379,7 @@ func TestScriptRefSurfaceIsClosed(t *testing.T) {
 }
 
 // TestTemplateRefSurfaceIsClosed — every command entrypoint that takes a
-// template reference hands it to resolveTemplateRef (D-296, D-298): `tpl
+// template reference hands it to resolve.Resolver.TemplateRef (D-296, D-298): `tpl
 // delete <entity_id>` used to 404 on the companion as an unknown unique_id
 // (#220).
 func TestTemplateRefSurfaceIsClosed(t *testing.T) {

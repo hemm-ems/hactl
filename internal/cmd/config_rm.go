@@ -18,6 +18,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/resolve"
 )
 
 // configRmCmd moves a file, a symlink or a directory of the config directory
@@ -205,7 +206,7 @@ type configRmFailedError struct {
 func (f *configRmFailedError) Error() string { return f.text }
 func (f *configRmFailedError) Unwrap() []error {
 	if f.miss {
-		return []error{f.err, errObjectRefNotFound}
+		return []error{f.err, resolve.ErrNotFound}
 	}
 	return []error{f.err}
 }

@@ -706,6 +706,44 @@ func callsNamedFunc(fn *ast.FuncDecl, name string) bool {
 	return found
 }
 
+// reachesMethod is reachesFunc for a method: fn calls a method of that name
+// (x.Name(…)), directly or through one package function that does.
+func reachesMethod(fn *ast.FuncDecl, name string, pkg map[string]*ast.FuncDecl) bool {
+	if callsNamedMethod(fn, name) {
+		return true
+	}
+	reached := false
+	ast.Inspect(fn, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || reached {
+			return !reached
+		}
+		if id, isID := call.Fun.(*ast.Ident); isID {
+			if helper, known := pkg[id.Name]; known && callsNamedMethod(helper, name) {
+				reached = true
+			}
+		}
+		return !reached
+	})
+	return reached
+}
+
+// callsNamedMethod reports whether a function calls a method of that name.
+func callsNamedMethod(fn *ast.FuncDecl, name string) bool {
+	found := false
+	ast.Inspect(fn, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if sel, isSel := call.Fun.(*ast.SelectorExpr); isSel && sel.Sel.Name == name {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
 // ---------------------------------------------------------------------------
 // Result surface
 // ---------------------------------------------------------------------------
@@ -1115,8 +1153,11 @@ func blockTerminates(b *ast.BlockStmt) bool {
 type objectRefFamily struct {
 	// surface is the manifest name under dev/surfaces.
 	surface string
-	// resolver is the one function that accepts every identifier form the
-	// family prints.
+	// resolver is the one method that accepts every identifier form the
+	// family prints: a method of internal/resolve's Resolver, matched by its
+	// name at the call (r.AutomationRef(…)). Its home is held by
+	// ObjectResolutionViolations, so a function of the same name declared
+	// anywhere else is not the resolver.
 	resolver string
 	// claim is the bold lead-in of the docs/manual.md sentence that makes the
 	// promise, e.g. "**Automation identifiers:**".
@@ -1129,36 +1170,36 @@ type objectRefFamily struct {
 }
 
 var (
-	// automationRefFamily: resolveAutomation is the one function that turns any identifier hactl
+	// automationRefFamily: Resolver.AutomationRef is the one method that turns any identifier hactl
 	// prints for an automation — config `id:`, alias, entity_id, or the
 	// entity's object id — into the live automation. Every wrapper
 	// (resolveAutomationConfigID, automationConfigIDFor, automationEntityIDFor)
-	// is a one-hop caller of it, which is what reachesFunc follows.
+	// is a one-hop caller of it, which is what reachesMethod follows.
 	automationRefFamily = objectRefFamily{
 		surface:  "autoref",
-		resolver: "resolveAutomation",
+		resolver: "AutomationRef",
 		claim:    "**Automation identifiers:**",
 		param:    automationTargetParam,
-		rule:     "an automation reference reaches resolveAutomation, so every command accepts every identifier form the family prints",
+		rule:     "an automation reference reaches resolve.Resolver.AutomationRef, so every command accepts every identifier form the family prints",
 		noun:     "automation",
 	}
 	// scriptRefFamily: config key, script.<key>, entity_id (renamed or not),
 	// object id, name (D-295).
 	scriptRefFamily = objectRefFamily{
 		surface:  "scriptref",
-		resolver: "resolveScriptRef",
+		resolver: "ScriptRef",
 		claim:    "**Script identifiers:**",
 		param:    func(name string) bool { return strings.Contains(strings.ToLower(name), "script") },
-		rule:     "a script reference reaches resolveScriptRef, so every command accepts every identifier form the family prints",
+		rule:     "a script reference reaches resolve.Resolver.ScriptRef, so every command accepts every identifier form the family prints",
 		noun:     "script",
 	}
 	// templateRefFamily: unique_id (file or registry form), entity_id (D-296).
 	templateRefFamily = objectRefFamily{
 		surface:  "tplref",
-		resolver: "resolveTemplateRef",
+		resolver: "TemplateRef",
 		claim:    "**Template identifiers:**",
 		param:    func(name string) bool { return strings.Contains(strings.ToLower(name), "tpl") },
-		rule:     "a template reference reaches resolveTemplateRef, so every command accepts every identifier form the family prints",
+		rule:     "a template reference reaches resolve.Resolver.TemplateRef, so every command accepts every identifier form the family prints",
 		noun:     "template",
 	}
 )
@@ -1252,7 +1293,7 @@ func title(s string) string {
 // Rule (docs/decisions.md D-1, INVARIANTS.md H-17): every command that takes an
 // automation identifier accepts every form the family prints — config `id:`,
 // alias, entity_id, object id — which in this codebase means exactly one thing:
-// the reference passes through resolveAutomation. A parallel, narrower lookup
+// the reference passes through resolve.Resolver.AutomationRef. A parallel, narrower lookup
 // is how the past half-fixes happened twice — `auto diff`/`auto apply` still
 // refused the id `auto ls` prints after the resolver existed and its own doc
 // comment named them as callers, and `auto rollback` matched the raw reference
@@ -1267,7 +1308,7 @@ func AutomationRefSurface(root string) (Surface, error) {
 }
 
 // ScriptRefSurface is AutomationRefSurface for the `script` family: every
-// entrypoint taking a script reference reaches resolveScriptRef (D-295).
+// entrypoint taking a script reference reaches resolve.Resolver.ScriptRef (D-295).
 // `script cat` and `script delete` handed the reference to the companion as
 // typed, and `script show`/`run` prefixed "script." — so `script.<key>` failed
 // in one half and a renamed entity_id in the other (#227).
@@ -1276,7 +1317,7 @@ func ScriptRefSurface(root string) (Surface, error) {
 }
 
 // TemplateRefSurface is the same for `tpl`: every entrypoint taking a template
-// reference reaches resolveTemplateRef (D-296). `tpl delete <entity_id>` sent
+// reference reaches resolve.Resolver.TemplateRef (D-296). `tpl delete <entity_id>` sent
 // the entity_id to the companion as a unique_id and reported its 404 (#220).
 func TemplateRefSurface(root string) (Surface, error) {
 	return objectRefSurface(root, templateRefFamily)
@@ -1318,12 +1359,12 @@ func objectRefSurface(root string, fam objectRefFamily) (Surface, error) {
 			if !byName && !byClaim {
 				continue
 			}
-			if reachesFunc(fn, fam.resolver, cmdFuncs) {
+			if reachesMethod(fn, fam.resolver, cmdFuncs) {
 				continue
 			}
-			why := "takes " + target + " and never passes it through " + fam.resolver
+			why := "takes " + target + " and never passes it through resolve.Resolver." + fam.resolver
 			if byClaim {
-				why = "docs/manual.md promises this command accepts every " + fam.noun + " identifier, and it never reaches " + fam.resolver
+				why = "docs/manual.md promises this command accepts every " + fam.noun + " identifier, and it never reaches resolve.Resolver." + fam.resolver
 			}
 			s.Sites = append(s.Sites, Site{
 				Key:  f.rel + ":" + fn.Name.Name,

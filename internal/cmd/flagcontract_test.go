@@ -360,28 +360,6 @@ func TestUnknownFlagNameReadsPflagsOwnErrors(t *testing.T) {
 	}
 }
 
-// TestEditDistance pins the measure the suggestions are built on, including the
-// two shapes the reported typos take: a transposition (`tpo`) and a truncation
-// (`jso`).
-func TestEditDistance(t *testing.T) {
-	for _, tc := range []struct {
-		a, b string
-		want int
-	}{
-		{"top", "top", 0},
-		{"tpo", "top", 2},
-		{"jso", "json", 1},
-		{"", "json", 4},
-		{"json", "", 4},
-		{"pattern", "patern", 1},
-		{"füll", "full", 1}, // runes, not bytes
-	} {
-		if got := editDistance(tc.a, tc.b); got != tc.want {
-			t.Errorf("editDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
-		}
-	}
-}
-
 // TestVersionFlagAndVersionCommandAgreeInBothModes is #13: two spellings of one
 // question, one answer.
 //

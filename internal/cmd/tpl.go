@@ -120,14 +120,14 @@ func runTplCat(ctx context.Context, w io.Writer, tplRef string) error {
 	if err != nil {
 		return err
 	}
-	target, err := resolveTemplateRef(ctx, cfg, cc, "cat", tplRef)
+	target, err := sessionOf(ctx).resolver(cfg, cc).TemplateRef(ctx, "cat", tplRef)
 	if err != nil {
 		return err
 	}
-	resp, err := cc.GetTemplate(ctx, target.UniqueID)
+	resp, err := cc.GetTemplate(ctx, target.Key)
 	if err != nil {
 		if isNotFound(err) {
-			return target.notFound(err)
+			return target.NotFound(err)
 		}
 		return fmt.Errorf("fetching template: %w", err)
 	}
@@ -179,7 +179,7 @@ var tplDeleteCmd = &cobra.Command{
 }
 
 func runTplEval(ctx context.Context, w io.Writer, args []string) error {
-	tpl, err := resolveTemplate(args)
+	tpl, err := templateSource(args)
 	if err != nil {
 		return err
 	}
@@ -214,7 +214,7 @@ func runTplEval(ctx context.Context, w io.Writer, args []string) error {
 	return nil
 }
 
-// resolveTemplate picks the template to render from the two places a caller may
+// templateSource picks the template to render from the two places a caller may
 // put one.
 //
 // Both at once is refused. `tpl eval "{{ 1+1 }}" -f file.jinja` used to evaluate
@@ -225,7 +225,7 @@ func runTplEval(ctx context.Context, w io.Writer, args []string) error {
 // the winner in the output is not available under `--json`. This is the only
 // place in the tree where a positional and a flag name the same input; every
 // other `-f` sits beside a positional that names the OBJECT being written.
-func resolveTemplate(args []string) (string, error) {
+func templateSource(args []string) (string, error) {
 	if flagTplFile != "" && len(args) > 0 {
 		return "", &flagContractError{fmt.Sprintf(
 			"the template argument %q and -f %s each name a template to evaluate and only one can be honoured; pass one",
@@ -360,15 +360,15 @@ func runTplDelete(ctx context.Context, w io.Writer, tplRef string) error {
 
 	// Resolve before planning, so the dry run fails exactly where the
 	// confirmed run would rather than describing a delete that cannot happen.
-	target, err := resolveTemplateRef(ctx, cfg, cc, "delete", tplRef)
+	target, err := sessionOf(ctx).resolver(cfg, cc).TemplateRef(ctx, "delete", tplRef)
 	if err != nil {
 		return err
 	}
-	uniqueID := target.UniqueID
+	uniqueID := target.Key
 	remote, err := cc.GetTemplate(ctx, uniqueID)
 	if err != nil {
 		if isNotFound(err) {
-			return target.notFound(err)
+			return target.NotFound(err)
 		}
 		return fmt.Errorf("fetching template %q: %w", uniqueID, err)
 	}

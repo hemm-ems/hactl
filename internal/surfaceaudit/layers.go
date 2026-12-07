@@ -68,7 +68,8 @@ var ImportLayers = []Layer{
 		"internal/policy", "internal/policy/reqmap",
 	}},
 	{"domain", 4, "what the commands share above the wire", []string{
-		"internal/analyze", "internal/dashdiff", "internal/mcpserver", "internal/policy/enforce", "internal/writer",
+		"internal/analyze", "internal/dashdiff", "internal/mcpserver", "internal/policy/enforce", "internal/resolve",
+		"internal/writer",
 	}},
 	{"command", 5, "the cobra tree", []string{"internal/cmd"}},
 	{"entry", 6, "main", []string{"cmd/hactl"}},

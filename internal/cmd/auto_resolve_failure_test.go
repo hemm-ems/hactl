@@ -16,7 +16,7 @@ import (
 // ============================================================================
 // The silent half of the /api/states defect (SPEC §2a, acceptance criterion 7).
 //
-// `resolveAutomation` used to discard fetchAutomations' error and return
+// The automation resolver (then `resolveAutomation`, now resolve.Resolver.AutomationRef) used to discard fetchAutomations' error and return
 // (automationEntity{}, false) — its own doc comment stated the conflation: "if
 // no live automation matches OR the states fetch fails". On an instance whose
 // /api/states cannot be read, every automation reference therefore resolved as
@@ -125,24 +125,24 @@ func TestAutomationReferenceCommandsReportAFailedStatesFetch(t *testing.T) {
 func TestResolveAutomationDistinguishesNoMatchFromNoAnswer(t *testing.T) {
 	t.Run("readable instance, no match", func(t *testing.T) {
 		srv := statesOnlyServer(t, []byte(`[{"entity_id":"automation.other","state":"on","attributes":{"id":"1"}}]`))
-		_, ok, err := resolveAutomation(context.Background(), haapi.New(srv, "tok"), "climate_schedule")
+		_, ok, err := resolveAutoForTest(haapi.New(srv, "tok"), "climate_schedule")
 		if err != nil {
-			t.Fatalf("resolveAutomation errored on a perfectly readable payload: %v", err)
+			t.Fatalf("the automation resolver errored on a perfectly readable payload: %v", err)
 		}
 		if ok {
-			t.Error("resolveAutomation matched an automation that is not in the payload")
+			t.Error("the automation resolver matched an automation that is not in the payload")
 		}
 	})
 
 	t.Run("unreadable instance", func(t *testing.T) {
 		srv := statesOnlyServer(t, []byte(`{"message":"not a states array"}`))
-		_, ok, err := resolveAutomation(context.Background(), haapi.New(srv, "tok"), "climate_schedule")
+		_, ok, err := resolveAutoForTest(haapi.New(srv, "tok"), "climate_schedule")
 		if err == nil {
-			t.Fatal("resolveAutomation swallowed the states failure — the caller cannot tell " +
+			t.Fatal("the automation resolver swallowed the states failure — the caller cannot tell " +
 				"\"no automation matches\" from \"hactl could not read the instance\"")
 		}
 		if ok {
-			t.Error("resolveAutomation reported a match alongside an error")
+			t.Error("the automation resolver reported a match alongside an error")
 		}
 	})
 }
