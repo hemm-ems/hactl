@@ -28,7 +28,7 @@ func TestEntLs(t *testing.T) {
 func TestEntLsPattern(t *testing.T) {
 	const domain = "person." // HA creates person.* during onboarding
 
-	all := runHactlJSON[[]map[string]string](t, "ent", "ls")
+	all := runHactlJSON[[]jsonRow](t, "ent", "ls")
 	var wantMatches, wantExcluded int
 	for _, e := range all {
 		if strings.HasPrefix(e["entity_id"], domain) {
@@ -42,7 +42,7 @@ func TestEntLsPattern(t *testing.T) {
 			domain, domain, wantMatches, wantExcluded)
 	}
 
-	got := runHactlJSON[[]map[string]string](t, "ent", "ls", "--pattern", domain+"*")
+	got := runHactlJSON[[]jsonRow](t, "ent", "ls", "--pattern", domain+"*")
 	if len(got) != wantMatches {
 		t.Errorf("ent ls --pattern %s* returned %d rows, HA has %d matching entities",
 			domain, len(got), wantMatches)
@@ -63,7 +63,7 @@ func TestEntLsJSON(t *testing.T) {
 }
 
 func TestEntLsJSONSchema(t *testing.T) {
-	entries := runHactlJSON[[]map[string]string](t, "ent", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "ent", "ls")
 	if len(entries) == 0 {
 		t.Fatal("ent ls returned no entities")
 	}
@@ -285,7 +285,7 @@ func TestEntLsDomainPerson(t *testing.T) {
 }
 
 func TestEntLsDomainJSON(t *testing.T) {
-	entries := runHactlJSON[[]map[string]string](t, "ent", "ls", "--domain", "sun")
+	entries := runHactlJSON[[]jsonRow](t, "ent", "ls", "--domain", "sun")
 	if len(entries) == 0 {
 		t.Fatal("ent ls --domain sun returned no entities")
 	}

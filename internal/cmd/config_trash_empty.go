@@ -43,7 +43,7 @@ var configTrashEmptyCmd = &cobra.Command{
 }
 
 func init() {
-	configTrashEmptyCmd.Flags().StringVar(&flagTrashOlder, "older", "", "delete what is at least this old: 90m, 12h, 30d; 0 for everything (required)")
+	durationStringVar(configTrashEmptyCmd.Flags(), &flagTrashOlder, "older", "", "delete what is at least this old: 90m, 12h, 30d; 0 for everything (required)")
 	configTrashEmptyCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually delete them for good (default is dry-run)")
 	configTrashCmd.AddCommand(configTrashEmptyCmd)
 }
@@ -57,7 +57,7 @@ const trashEmptyRaise = reqmap.TrashEmptyHeadroom + 1
 // parseTrashOlder is --older in whole seconds, rounded up (D-323): --since's
 // spelling, 0 allowed, a negative value refused.
 func parseTrashOlder(s string) (int64, error) {
-	d, err := parseSinceRaw(strings.TrimSpace(s))
+	d, err := parseDuration(strings.TrimSpace(s))
 	if err != nil {
 		return 0, fmt.Errorf("config trash empty: --older %q: %w (use 90m, 12h, 30d; 0 for everything)", s, err)
 	}

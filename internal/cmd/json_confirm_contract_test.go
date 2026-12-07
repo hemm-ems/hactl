@@ -479,6 +479,8 @@ func assertWriteJSONContract(t *testing.T, dir string, cmdArgs, extra []string) 
 		// not by remembering which flags it passed. This is the clause the
 		// defect broke: with --confirm the answer was prose, so there was
 		// nothing to read at all.
+		// H-10 (8): every key is in the manual's glossary (D-386).
+		assertKeysInGlossary(t, cmdArgs, any(doc))
 		dryRun, ok := doc["dry_run"].(bool)
 		if !ok {
 			t.Errorf("%s: --json output carries no boolean `dry_run` field, so a plan is indistinguishable from a result: %s", tc.name, out)

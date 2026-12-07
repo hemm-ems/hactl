@@ -35,7 +35,7 @@ func lsIDsMatching(t *testing.T, dir, column, pattern string, args ...string) []
 	t.Helper()
 	full := append(append([]string(nil), args...), "--pattern", pattern, "--json", "--top", "1000")
 	raw := runHactlDir(t, dir, full...)
-	var rows []map[string]string
+	var rows []jsonRow
 	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
 		t.Fatalf("hactl %v did not emit parseable JSON: %v\noutput:\n%s", full, err, raw)
 	}

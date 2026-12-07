@@ -61,7 +61,7 @@ func TestEntRenameDryRunRefusesUnresolvable(t *testing.T) {
 		{"a trailing underscore", "sensor.old", "sensor.pg_w5_", "not one Home Assistant accepts"},
 		{"across domains", "sensor.old", "switch.old", "same domain"},
 		{"identical ids", "sensor.old", "sensor.old", "identical"},
-		{"unknown old id", "sensor.ghost", "sensor.new", `"sensor.ghost" not found in the registry`},
+		{"unknown old id", "sensor.ghost", "sensor.new", `no entity matches "sensor.ghost"`},
 		{"collision with existing id", "sensor.old", "sensor.taken", `"sensor.taken" already exists`},
 	}
 	for _, tc := range cases {

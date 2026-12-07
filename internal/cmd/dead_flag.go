@@ -28,6 +28,9 @@ func (w *deadWindow) Set(v string) error {
 
 func (w *deadWindow) Type() string { return "duration" }
 
+// usesTheOneDurationGrammar: parseDeadWindow parses with parseDuration (D-388).
+func (w *deadWindow) usesTheOneDurationGrammar() {}
+
 // set reports whether the caller asked for --dead.
 func (w *deadWindow) set() bool { return w.d > 0 }
 

@@ -310,6 +310,11 @@ func runConfigEntries(cmd *cobra.Command, w io.Writer) error {
 		}
 		tbl.SetMachine(i, "entities", countMachine(ents))
 		tbl.SetMachine(i, "devices", countMachine(devs))
+		// The canonical keys (D-386), JSON-only; `entities`, `devices` and
+		// `options` are deprecated.
+		tbl.SetMachine(i, "entity_count", countMachine(ents))
+		tbl.SetMachine(i, "device_count", countMachine(devs))
+		tbl.SetMachine(i, "supports_options", e.SupportsOptions)
 		// Both cells above are renderings for a person; the machine gets what
 		// HA sent (finding #22). `config show --json` already emits the raw
 		// field for disabled_by, and these two were the pair that disagreed.
@@ -434,7 +439,7 @@ func runConfigShow(ctx context.Context, w io.Writer, entryID string) error {
 	}
 	entry, ok := findConfigEntry(entries, entryID)
 	if !ok {
-		return fmt.Errorf("unknown config entry %q (list them with 'hactl config entries')", entryID)
+		return configEntryMiss(entries, entryID)
 	}
 
 	result := &configShowResult{Entry: entry, ConfigSource: "unavailable"}
@@ -507,7 +512,7 @@ func resolveConfigEntry(ctx context.Context, client *haapi.Client, entryID strin
 	}
 	entry, ok := findConfigEntry(entries, entryID)
 	if !ok {
-		return nil, fmt.Errorf("unknown config entry %q (list them with 'hactl config entries')", entryID)
+		return nil, configEntryMiss(entries, entryID)
 	}
 	return entry, nil
 }
@@ -911,8 +916,8 @@ func flowLookupError(flowID string, options bool, err error) error {
 	if options {
 		endpoint, other, flag = "options flow", "config flow", "drop --options"
 	}
-	return fmt.Errorf("no in-progress %s with id %q — it never existed, it expired or was aborted, "+
-		"or it belongs to the %s (%s): %w", endpoint, flowID, other, flag, err)
+	return fmt.Errorf("%w — it never existed, it expired or was aborted, or it belongs to the %s (%s): %w",
+		refMiss("in-progress "+endpoint, flowID, ""), other, flag, err)
 }
 
 func runConfigFiles(ctx context.Context, w io.Writer) error {

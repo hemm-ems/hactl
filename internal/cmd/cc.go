@@ -248,8 +248,14 @@ func findCustomComponent(components []ccInfo, name string) (*ccInfo, error) {
 			return &components[i], nil
 		}
 	}
-	return nil, fmt.Errorf("custom component %q not found among the %d installed "+
-		"(hactl cc ls lists them)", name, len(components))
+	r := objectResolution{
+		kind: refKind{noun: "custom component", compared: fmt.Sprintf("the domains of the %d installed", len(components)), listHint: "hactl cc ls"},
+		ref:  name,
+	}
+	for _, c := range components {
+		r.cands = append(r.cands, objectRef{Key: c.Domain})
+	}
+	return nil, r.notFound(nil)
 }
 
 // fetchCustomComponents returns the custom (non-built-in) integrations HA

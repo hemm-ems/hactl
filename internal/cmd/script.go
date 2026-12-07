@@ -283,6 +283,7 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 		}
 	}
 
+	window := runWindow(cutoff, time.Now())
 	tbl := &format.Table{
 		Headers: []string{"id", "state", "area", "labels", runsColumn(sinceWindow()), "errors", "last_err", lastTriggeredColumn, "name"},
 		Rows:    make([][]string, len(rows)),
@@ -301,6 +302,12 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 			r.name,
 		}
 		tbl.SetMachine(i, lastTriggeredColumn, machineLastTriggered(r.lastTriggered))
+		// The canonical keys (D-386), JSON-only beside the columns they retire.
+		areaID, areaName := rc.areaKeys("script." + r.id)
+		labelIDs, labelNames := rc.labelKeys("script." + r.id)
+		setAreaLabelKeys(tbl, i, areaID, areaName, labelIDs, labelNames)
+		setRunKeys(tbl, i, r.runs, window)
+		tbl.SetMachine(i, "error_count", r.errors)
 	}
 
 	return tbl.Render(w, format.RenderOpts{

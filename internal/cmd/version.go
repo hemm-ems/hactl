@@ -46,17 +46,20 @@ type versionInfo struct {
 	TestedHA string `json:"tested_ha,omitempty"`
 	Project  string `json:"project"`
 	Issues   string `json:"issues"`
+	// IssuesURL is the canonical key (D-386); `issues` is deprecated.
+	IssuesURL string `json:"issues_url"`
 }
 
 func printVersion(w io.Writer) {
 	if flagJSON {
 		info := versionInfo{
-			Version:  version,
-			Commit:   commit,
-			Date:     date,
-			TestedHA: testedHA,
-			Project:  projectURL,
-			Issues:   issuesURL,
+			Version:   version,
+			Commit:    commit,
+			Date:      date,
+			TestedHA:  testedHA,
+			Project:   projectURL,
+			Issues:    issuesURL,
+			IssuesURL: issuesURL,
 		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")

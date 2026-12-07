@@ -208,7 +208,7 @@ func TestFaultyScriptLs(t *testing.T) {
 
 func TestFaultyScriptLsHasFixtures(t *testing.T) {
 	inst := getFaultyHA(t)
-	entries := make([]map[string]string, 0)
+	entries := make([]jsonRow, 0)
 	out := runHactlDir(t, inst.Dir(), "script", "ls", "--json")
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("script ls --json invalid: %v", err)

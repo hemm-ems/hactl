@@ -166,6 +166,10 @@ var unidentifiedWireStructs = map[string]string{
 // deliberately does not call degeneracy.Check, keyed "<path>:<func>:<target>".
 // Keyed by name rather than by line so the table survives edits above it.
 var uncheckedDecodeSites = map[string]string{ //nolint:gosec // decode-site keys and reasons, no credential
+	// The run's own --json document re-read to add the run's warnings
+	// (D-387): hactl's own output, already rendered; a document that is not
+	// one object with a string-list `warnings` is left exactly as it was.
+	"internal/cmd/runwarn.go:mergeWarnings:all": "hactl's own rendered `warnings` list, re-read to append to it; anything but a string list leaves the document untouched",
 	// The companion's error envelope on a non-2xx answer (#201, D-330): a body
 	// that is not exactly the envelope is printed as it came, so no zero value
 	// is ever rendered as an answer — it is an error's text either way.

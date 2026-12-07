@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +37,7 @@ func sinceCommands() []*cobra.Command {
 
 func init() {
 	for _, c := range sinceCommands() {
-		c.Flags().StringVar(&flagSince, "since", defaultSinceWindow, "time range for queries (e.g. 24h, 7d)")
+		durationStringVar(c.Flags(), &flagSince, "since", defaultSinceWindow, "time range for queries (e.g. 24h, 7d)")
 	}
 }
 
@@ -67,7 +66,7 @@ func sinceWindow() string {
 // Under the manual's "stop at the first miss" rule that reads as a confident
 // negative answer, so this rejects rather than guessing at the intent.
 func parseSince(s string) (time.Duration, error) {
-	d, err := parseSinceRaw(s)
+	d, err := parseDuration(s)
 	if err != nil {
 		return 0, err
 	}
@@ -114,22 +113,4 @@ func validWindowName(s string) bool {
 		}
 	}
 	return true
-}
-
-// parseSinceRaw's refusals are the flag contract's (D-383): a --since value
-// the command cannot read is the same mistake as one pflag cannot, so a
-// --json caller reads `usage`.
-func parseSinceRaw(s string) (time.Duration, error) {
-	if after, found := strings.CutSuffix(s, "d"); found {
-		days, err := strconv.Atoi(after)
-		if err != nil {
-			return 0, &flagContractError{"invalid duration: " + s}
-		}
-		return time.Duration(days) * 24 * time.Hour, nil
-	}
-	d, err := time.ParseDuration(s)
-	if err != nil {
-		return 0, &flagContractError{"invalid duration: " + s}
-	}
-	return d, nil
 }

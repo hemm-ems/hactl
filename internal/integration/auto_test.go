@@ -34,7 +34,7 @@ func TestAutoLsJSON(t *testing.T) {
 }
 
 func TestAutoLsJSONSchema(t *testing.T) {
-	entries := runHactlJSON[[]map[string]string](t, "auto", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "auto", "ls")
 	if len(entries) == 0 {
 		t.Skip("no automations loaded in HA")
 	}
@@ -90,7 +90,7 @@ func TestAutoLsFailing(t *testing.T) {
 func TestAutoShow(t *testing.T) {
 	// auto show needs an automation to exist
 	out := runHactl(t, "auto", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil || len(entries) == 0 {
 		t.Skip("no automations available for auto show test")
 	}
@@ -135,7 +135,7 @@ func TestAutoLsPattern(t *testing.T) {
 
 func TestAutoLsPatternMatch(t *testing.T) {
 	// First get all automations to find one that exists
-	entries := runHactlJSON[[]map[string]string](t, "auto", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "auto", "ls")
 	if len(entries) == 0 {
 		t.Skip("no automations loaded in HA")
 	}
@@ -154,13 +154,13 @@ func TestAutoLsPatternWildcard(t *testing.T) {
 
 func TestAutoLsPatternJSON(t *testing.T) {
 	// --pattern + --json should work together
-	entries := runHactlJSON[[]map[string]string](t, "auto", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "auto", "ls")
 	if len(entries) == 0 {
 		t.Skip("no automations loaded in HA")
 	}
 	autoID := entries[0]["id"]
 
-	filtered := runHactlJSON[[]map[string]string](t, "auto", "ls", "--pattern", autoID)
+	filtered := runHactlJSON[[]jsonRow](t, "auto", "ls", "--pattern", autoID)
 	if len(filtered) != 1 {
 		t.Errorf("auto ls --pattern %s --json returned %d items, want 1", autoID, len(filtered))
 	}
@@ -168,7 +168,7 @@ func TestAutoLsPatternJSON(t *testing.T) {
 
 func TestAutoLsPatternSubstring(t *testing.T) {
 	// Bare substring (no glob chars) should match
-	entries := runHactlJSON[[]map[string]string](t, "auto", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "auto", "ls")
 	if len(entries) == 0 {
 		t.Skip("no automations loaded in HA")
 	}
@@ -183,7 +183,7 @@ func TestAutoLsLabelNoMatch(t *testing.T) {
 	out := runHactl(t, "auto", "ls", "--label", "nonexistent_label_xyz")
 	assertContains(t, out, "--label")
 	assertContains(t, out, "nonexistent_label_xyz")
-	entries := runHactlJSON[[]map[string]string](t, "auto", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "auto", "ls")
 	for _, e := range entries {
 		assertNotContains(t, out, e["id"])
 	}

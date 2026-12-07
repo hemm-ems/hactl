@@ -368,7 +368,7 @@ func TestStatsMergeCLIRefusals(t *testing.T) {
 		{"decrease at the splice", p + "pendulum", p + "target", "is no clean restart"},
 		{"current hour", p + "current", p + "target", "hactl never writes into it"},
 		{"same id", p + "target", p + "target", "named as both"},
-		{"unknown id", p + "never", p + "target", "no such statistic: " + p + "never"},
+		{"unknown id", p + "never", p + "target", `no statistic matches "` + p + `never"`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			wantOld, wantNew := mergeSums(t, ws, c.oldID, base), mergeSums(t, ws, c.newID, base)

@@ -24,6 +24,7 @@ internal/policy/load.go:parse = proven: TestBrokenFileProblemsNameTheirLine
 # --- the user's own input files: a parse failure aborts, empty is refused ------
 internal/cmd/auto.go:validateAutoCreateCandidate = exempt: parses the user's own local YAML create input; a parse failure aborts before any output, and content is judged by HA's validate_config
 internal/cmd/helper.go:helperCreateID = exempt: parses the user's own create input; empty input and anything but one top-level key are refused explicitly
+internal/cmd/runwarn.go:mergeWarnings = exempt: re-reads hactl's own rendered --json document to add the run's warnings; anything but one object is left byte for byte as it was
 internal/cmd/script.go:normalizeScriptYAML = exempt: parses the user's own script YAML; an empty mapping is refused explicitly before any request is made
 internal/cmd/script.go:normalizeScriptCreateYAML = exempt: parses the user's own create input; refuses empty input and anything but one top-level key
 internal/cmd/tpl.go:classifyTemplate = exempt: parses the user's own template YAML; an empty document is refused explicitly ("template file is empty")

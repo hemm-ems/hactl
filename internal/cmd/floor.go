@@ -200,7 +200,9 @@ func runFloorDelete(ctx context.Context, w io.Writer, floorID string) error {
 		return f.FloorID, f.Name
 	})
 	if !ok {
-		return fmt.Errorf("floor %q not found (use 'floor ls' to see available floors)", floorID)
+		return registryResolution("floor", "floor", floorID, len(floors), func(i int) (string, string) {
+			return floors[i].FloorID, floors[i].Name
+		}).notFound(nil)
 	}
 
 	// The plan (H-29): the floor, and every area on it — the cascade as a

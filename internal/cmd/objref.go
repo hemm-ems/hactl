@@ -148,7 +148,10 @@ func (e *objectRefNotFoundError) Unwrap() []error {
 // statement about the caller's reference.
 func (r objectResolution) notFound(cause error) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "no %s matches %q (compared with: %s)", r.kind.noun, r.ref, r.kind.compared)
+	fmt.Fprintf(&b, "no %s matches %q", r.kind.noun, r.ref)
+	if r.kind.compared != "" {
+		fmt.Fprintf(&b, " (compared with: %s)", r.kind.compared)
+	}
 	if near := nearObjectRefs(r.cands, r.ref); len(near) > 0 {
 		fmt.Fprintf(&b, "; did you mean %s?", strings.Join(near, ", "))
 	}
@@ -167,8 +170,59 @@ func (r objectResolution) ambiguous(matches []objectRef) error {
 	for i, m := range matches {
 		labels[i] = m.label()
 	}
-	return fmt.Errorf("%q names %d %ss: %s — none was picked; pass the canonical id of the one you mean",
-		r.ref, len(matches), r.kind.noun, strings.Join(labels, "; "))
+	return ambiguousRef(r.kind.noun, r.ref, labels)
+}
+
+// The one shape of a miss and of an ambiguous reference (D-389).
+//
+// An identifier that named nothing used to be reported in five shapes —
+// `area %q not found (use 'area ls' …)`, `unknown config entry %q`, `no such
+// statistic: %s`, `unknown log ID: %s`, and the objectResolution shape above —
+// and only the last carried the `not_found` class (D-383) or a near spelling.
+// Every miss in this package is built here now: objectResolution.notFound for a
+// family whose candidates are in hand (the near spellings come from them),
+// refMiss for one whose are not. TestEveryIdentifierMissUsesTheSharedShape
+// fails on a miss worded anywhere else.
+
+// registryResolution is the objectResolution of a registry family — area,
+// floor, label, device, entity — whose candidates are an id and a name each.
+func registryResolution(noun, family, ref string, n int, idName func(i int) (id, name string)) objectResolution {
+	cands := make([]objectRef, 0, n)
+	for i := range n {
+		id, name := idName(i)
+		var names []string
+		if name != "" && name != id {
+			names = []string{name}
+		}
+		cands = append(cands, objectRef{Key: id, Names: names})
+	}
+	return objectResolution{
+		kind:  refKind{noun: noun, compared: noun + " ids and names", listHint: "hactl " + family + " ls"},
+		ref:   ref,
+		cands: cands,
+	}
+}
+
+// refMiss is a miss in a family whose candidates are not in hand: the shape of
+// notFound without the near spellings.
+func refMiss(noun, ref, listHint string) error {
+	return objectResolution{kind: refKind{noun: noun, listHint: listHint}, ref: ref}.notFound(nil)
+}
+
+// errAmbiguousRef is what errors.Is matches an ambiguous reference with.
+var errAmbiguousRef = errors.New("ambiguous reference")
+
+// ambiguousRefError is a reference that names more than one object.
+type ambiguousRefError struct{ msg string }
+
+func (e *ambiguousRefError) Error() string { return e.msg }
+
+func (e *ambiguousRefError) Unwrap() error { return errAmbiguousRef }
+
+// ambiguousRef is the refusal for a reference that names every one of labels.
+func ambiguousRef(noun, ref string, labels []string) error {
+	return &ambiguousRefError{msg: fmt.Sprintf("%q names %d %ss: %s — none was picked; pass the canonical id of the one you mean",
+		ref, len(labels), noun, strings.Join(labels, "; "))}
 }
 
 // nearObjectRefs returns up to three close spellings of ref among the
@@ -548,4 +602,41 @@ func orList(items []string) string {
 		q[i] = fmt.Sprintf("%q", s)
 	}
 	return strings.Join(q, " or ")
+}
+
+// areaMiss, labelMiss, entityRegistryMiss and configEntryMiss are the misses
+// of the families more than one command resolves.
+func areaMiss(areas []haapi.AreaEntry, ref string) error {
+	return registryResolution("area", "area", ref, len(areas), func(i int) (string, string) {
+		return areas[i].AreaID, areas[i].Name
+	}).notFound(nil)
+}
+
+func labelMiss(labels []haapi.LabelEntry, ref string) error {
+	return registryResolution("label", "label", ref, len(labels), func(i int) (string, string) {
+		return labels[i].LabelID, labels[i].Name
+	}).notFound(nil)
+}
+
+func entityRegistryMiss(entries []haapi.EntityRegistryEntry, ref string) error {
+	r := registryResolution("entity", "ent", ref, len(entries), func(i int) (string, string) {
+		return entries[i].EntityID, ""
+	})
+	r.kind.compared = "entity_ids in the entity registry"
+	return r.notFound(nil)
+}
+
+func configEntryMiss(entries []configEntry, ref string) error {
+	r := objectResolution{
+		kind: refKind{noun: "config entry", compared: "entry ids and titles", listHint: "hactl config entries"},
+		ref:  ref,
+	}
+	for _, e := range entries {
+		var names []string
+		if e.Title != "" {
+			names = []string{e.Title}
+		}
+		r.cands = append(r.cands, objectRef{Key: e.EntryID, Names: names})
+	}
+	return r.notFound(nil)
 }

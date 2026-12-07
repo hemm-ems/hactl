@@ -143,7 +143,7 @@ func init() {
 	entLsCmd.Flags().StringVar(&flagEntDevice, "device", "", "filter by device: its ID exactly, or a substring of its name")
 	entLsCmd.Flags().Var(&flagEntDead, "dead", "show only entities with no valid state for this long, plus those the recorder cannot decide (e.g. 7d, at most 30d)")
 	entLsCmd.Flags().BoolVar(&flagEntRestored, "restored", false, "show only restored 'ghost' entities (state resurrected from the registry with no live entity — deleted or re-authored)")
-	entHistCmd.Flags().StringVar(&flagEntResample, "resample", "", "resample bucket duration (e.g. 5m, 1h)")
+	durationStringVar(entHistCmd.Flags(), &flagEntResample, "resample", "", "resample bucket duration (e.g. 5m, 1h)")
 	entHistCmd.Flags().StringVar(&flagEntAttr, "attr", "", "track a specific attribute instead of state (e.g. brightness)")
 	entSetLabelCmd.Flags().BoolVar(&flagEntConfirm, "confirm", false, "actually set labels (default is dry-run)")
 	entSetLabelCmd.Flags().StringArrayVar(&flagEntRemoveLabel, "remove", nil,
@@ -331,6 +331,10 @@ func runEntLs(cmd *cobra.Command, w io.Writer) error {
 		// is a program, and the text table keeps the readable pair.
 		tbl.SetMachine(i, "device_id", own.deviceID)
 		tbl.SetMachine(i, "config_entry_id", own.configEntryID)
+		// The canonical keys (D-386), JSON-only beside the columns they retire.
+		areaID, areaNameKey := rc.areaKeys(s.EntityID)
+		labelIDs, labelNamesKey := rc.labelKeys(s.EntityID)
+		setAreaLabelKeys(tbl, i, areaID, areaNameKey, labelIDs, labelNamesKey)
 		if anyRestored {
 			row = append(row, boolCell(isRestoredAttr(s.Attributes)))
 			// boolCell is a rendering for a person — see its doc comment. The
@@ -398,6 +402,10 @@ func writeEntShowJSON(
 		if labelNames := rc.labelNames(entityID); labelNames != "" {
 			result["labels"] = labelNames
 		}
+		// The canonical keys (D-386): present whenever the registry was read,
+		// "" and [] for none — `area` and `labels` above are deprecated.
+		result["area_id"], result["area_name"] = rc.areaKeys(entityID)
+		result["label_ids"], result["label_names"] = rc.labelKeys(entityID)
 		// Ownership: which integration/config entry this entity belongs to —
 		// the join a caller otherwise has to leave hactl for (issue #110).
 		// Omit-when-empty like area/labels: a YAML-configured platform has no
@@ -627,7 +635,7 @@ func errUnknownEntity(ctx context.Context, client *haapi.Client, entityID string
 // produce ordinary default-resampled output with no indication the flag had
 // been ignored — the caller cannot tell an honoured value from a discarded one.
 func parseResampleDuration(s string) (time.Duration, error) {
-	d, err := time.ParseDuration(s)
+	d, err := parseDuration(s)
 	if err != nil {
 		return 0, fmt.Errorf("invalid resample duration %q: %w", s, err)
 	}
@@ -1619,8 +1627,8 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 	}
 	entry, ok := findEntityRegistryEntry(entries, oldID)
 	if !ok {
-		return fmt.Errorf("entity %q not found in the registry — only registry entities can be renamed; "+
-			"a state-only entity has no registry entry (use 'ent ls' to see entities, 'ent show' for detail)", oldID)
+		return fmt.Errorf("%w — only registry entities can be renamed; a state-only entity has no registry entry "+
+			"('ent show' tells the two apart)", entityRegistryMiss(entries, oldID))
 	}
 	// Collision pre-check; HA also refuses on a race ("Entity with this ID is
 	// already registered", oracle-verified), so this is the friendlier first
@@ -1681,8 +1689,8 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 			withIf(scope.partial(), "unread", renameScopeDetail(scope)).
 			withIf(len(scope.configRuledOut) > 0, "unread_without_id", strings.Join(scope.ruledOutClauses(), "; ")).
 			withPolicy(note).
-			withHint("use --confirm to rename the registry entry and rewrite every reference "+
-				"(reference detail: hactl ref scan "+oldID+")").
+			withHint("use --confirm to rename the registry entry and rewrite every reference " +
+				"(reference detail: hactl ref scan " + oldID + ")").
 			render(w); err != nil {
 			return err
 		}
@@ -1848,7 +1856,7 @@ func runEntSetLabel(ctx context.Context, w io.Writer, entityID string, labels []
 	}
 	entry, ok := findEntityRegistryEntry(entries, entityID)
 	if !ok {
-		return fmt.Errorf("entity %q not found in registry (use 'ent ls' to see available entities)", entityID)
+		return entityRegistryMiss(entries, entityID)
 	}
 	currentLabels := entry.Labels
 	final, removed := applyLabelDelta(currentLabels, toAdd, toRemove)
@@ -1881,6 +1889,8 @@ func runEntSetLabel(ctx context.Context, w io.Writer, entityID string, labels []
 	return done("set entity labels").
 		with("entity_id", entityID).
 		with("labels", nonNil(final)).
+		with("label_ids", nonNil(final)).
+		with("label_names", index.namesOf(final)).
 		withIf(len(removed) > 0, "removed_labels", removed).
 		text("%s: labels set to %v", entityID, final).
 		render(w)
@@ -1892,6 +1902,8 @@ func dryRunEntSetLabelSummary(entityID string, current, final, removed []string)
 		with("entity_id", entityID).
 		with("current_labels", nonNil(current)).
 		with("new_labels", nonNil(final)).
+		withJSONOnly("current_label_ids", nonNil(current)).
+		withJSONOnly("new_label_ids", nonNil(final)).
 		withIf(len(removed) > 0, "removed_labels", removed)
 }
 
@@ -1935,7 +1947,7 @@ func runEntSetArea(ctx context.Context, w io.Writer, entityID, area string) erro
 		var ok bool
 		areaEntry, ok = resolveAreaEntry(areas, area)
 		if !ok {
-			return fmt.Errorf("area %q not found (use 'area ls' to see available areas)", area)
+			return areaMiss(areas, area)
 		}
 	}
 
@@ -1945,7 +1957,7 @@ func runEntSetArea(ctx context.Context, w io.Writer, entityID, area string) erro
 	}
 	entityEntry, ok := findEntityRegistryEntry(entries, entityID)
 	if !ok {
-		return fmt.Errorf("entity %q not found in registry (use 'ent ls' to see available entities)", entityID)
+		return entityRegistryMiss(entries, entityID)
 	}
 
 	// The plan (H-29): the entity's own area_id field, for a set and a
@@ -1976,6 +1988,7 @@ func runEntSetArea(ctx context.Context, w io.Writer, entityID, area string) erro
 		return done("clear entity area").
 			with("entity_id", entityID).
 			with("area_id", nil).
+			with("area_name", nil).
 			text("%s: area cleared", entityID).
 			render(w)
 	}
@@ -2058,7 +2071,8 @@ func dryRunEntSetAreaSummary(entity haapi.EntityRegistryEntry, area haapi.AreaEn
 	return dryRun("set entity area").
 		with("entity_id", entity.EntityID).
 		withIf(currentArea != "", "current_area", currentArea).
-		with("new_area", fmt.Sprintf("%s (%s)", area.Name, area.AreaID))
+		with("new_area", fmt.Sprintf("%s (%s)", area.Name, area.AreaID)).
+		withAreaChange(areas, entity.AreaID, &area)
 }
 
 // dryRunEntClearAreaSummary mirrors dryRunEntSetAreaSummary for --clear: same
@@ -2075,7 +2089,8 @@ func dryRunEntClearAreaSummary(entity haapi.EntityRegistryEntry, areas []haapi.A
 	return dryRun("clear entity area").
 		with("entity_id", entity.EntityID).
 		withIf(currentArea != "", "current_area", currentArea).
-		with("new_area", nil)
+		with("new_area", nil).
+		withAreaChange(areas, entity.AreaID, nil)
 }
 
 // relatedEntry holds one edge in the entity relationship graph.

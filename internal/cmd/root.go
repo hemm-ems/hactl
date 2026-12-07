@@ -214,7 +214,7 @@ func init() {
 	// --timeout 1s` returned after 1.01s. The wording is unchanged because it was
 	// never wrong — H-23 is the code catching up with it — and the parenthesis
 	// names the set, which is what a caller bounding worst-case latency needs.
-	rootCmd.PersistentFlags().DurationVar(&flagTimeout, "timeout", defaultTimeout,
+	durationVar(rootCmd.PersistentFlags(), &flagTimeout, "timeout", defaultTimeout,
 		"per-request timeout for HA/companion API calls (bounds every connection: REST, WebSocket, companion; must be positive)")
 
 	// Cobra's built-in help output must never go through the --tokensmax cap
@@ -439,12 +439,15 @@ func Execute() error {
 	var capBuf bytes.Buffer
 	rootCmd.SetOut(&capBuf)
 	defer rootCmd.SetOut(nil)
+	endWarnings := beginRunWarnings(nil)
+	defer endWarnings()
 
 	executed, err := rootCmd.ExecuteC()
 	err = refuseJSONHelp(executed, &capBuf, err)
 	err = finishPolicySession(err)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, os.Args[1:])
+	attachRunWarnings(&capBuf, endWarnings())
 	markGeneratedScript(executed)
 	if err == nil {
 		// A preview that ran and succeeded is what authorizes the matching
@@ -527,6 +530,8 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	var capBuf bytes.Buffer
 	rootCmd.SetOut(&capBuf)
 	rootCmd.SetArgs(args[1:]) // skip "hactl" binary name
+	endWarnings := beginRunWarnings(mcpserver.Stderr(ctx))
+	defer endWarnings()
 	defer func() {
 		// A confirmed write taken through this entry point holds the same
 		// instance lock the CLI does; it has to be given back here too, or the
@@ -577,6 +582,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	err := finishPolicySession(execErr)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, args[1:])
+	attachRunWarnings(&capBuf, endWarnings())
 	if err == nil && executed != nil {
 		// A preview that succeeded authorizes the matching --confirm here
 		// exactly as in Execute(): an MCP tool call runs through this entry

@@ -30,6 +30,7 @@ const (
 	classUsage            = "usage"
 	classConfigMissing    = "config_missing"
 	classNotFound         = "not_found"
+	classAmbiguous        = "ambiguous"
 	classAuth             = "auth"
 	classUnreachable      = "unreachable"
 	classCompanionMissing = "companion_missing"
@@ -44,7 +45,7 @@ var policyClasses = []string{enforce.ClassDenied, enforce.ClassBroken, enforce.C
 // manual's table lists them. TestErrorClassTableMatchesTheCode holds the two
 // to one set.
 var errorClasses = append([]string{
-	classUsage, classConfigMissing, classNotFound, classAuth,
+	classUsage, classConfigMissing, classNotFound, classAmbiguous, classAuth,
 	classUnreachable, classCompanionMissing, classFailed,
 }, policyClasses...)
 
@@ -74,6 +75,8 @@ func errorClass(err error) string {
 		return classConfigMissing
 	case errors.Is(err, errObjectRefNotFound):
 		return classNotFound
+	case errors.Is(err, errAmbiguousRef):
+		return classAmbiguous
 	case errors.As(err, &auth),
 		errors.As(err, &status) && status.Status == http.StatusUnauthorized:
 		return classAuth

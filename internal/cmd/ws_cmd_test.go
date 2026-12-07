@@ -962,8 +962,8 @@ func TestRunConfigShow_UnknownEntry(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown entry")
 	}
-	if !strings.Contains(err.Error(), "unknown config entry") {
-		t.Errorf("error = %q, want 'unknown config entry'", err.Error())
+	if !strings.Contains(err.Error(), `no config entry matches "nope"`) {
+		t.Errorf("error = %q, want the config-entry miss", err.Error())
 	}
 }
 
@@ -1924,8 +1924,8 @@ func TestRunCCShow_NotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for not-found component, got nil")
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Errorf("error = %q, want 'not found'", err.Error())
+	if !strings.Contains(err.Error(), "no custom component matches") {
+		t.Errorf("error = %q, want the custom-component miss", err.Error())
 	}
 }
 
@@ -3665,8 +3665,8 @@ func TestResolveTraceID_TrcPrefix_NotFound(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for unknown trc: ID, got nil")
 	}
-	if !strings.Contains(err.Error(), "unknown trace ID") {
-		t.Errorf("error = %q, want 'unknown trace ID'", err.Error())
+	if !strings.Contains(err.Error(), `no trace id matches "trc:unknown"`) {
+		t.Errorf("error = %q, want the trace-id miss", err.Error())
 	}
 }
 
@@ -5085,8 +5085,8 @@ func TestRunCCShow_RejectsBuiltInDomain(t *testing.T) {
 	if err == nil {
 		t.Fatalf("runCCShow found a built-in domain as a custom component: %q", buf.String())
 	}
-	if !strings.Contains(err.Error(), "not found") {
-		t.Errorf("error = %q, want 'not found'", err.Error())
+	if !strings.Contains(err.Error(), "no custom component matches") {
+		t.Errorf("error = %q, want the custom-component miss", err.Error())
 	}
 }
 

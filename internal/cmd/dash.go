@@ -562,8 +562,7 @@ func selectDashboardViewRaw(raw json.RawMessage, view string) (json.RawMessage, 
 // a selector, where an absent view is a caller error rather than a dashboard
 // with nothing in it (live-fire #8).
 func viewNotFound(view string) error {
-	return fmt.Errorf("no view matches --view %q in this dashboard "+
-		"(run `hactl dash show <url_path>` for its views summary)", view)
+	return fmt.Errorf("--view: %w", refMiss("view in this dashboard", view, "hactl dash show <url_path> (its views summary)"))
 }
 
 func viewType(t string) string {
@@ -874,13 +873,13 @@ func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
 }
 
 // readbackDashboardSave reads a save back and compares it with what was sent
-// (H-12, D-302): `readback: ok` and the new base, or a warning that says what
+// (H-12, D-302): `read_back: ok` (and the deprecated `readback`, D-386) and the new base, or a warning that says what
 // is not known. A warning and not an error: the save was sent and HA said yes,
 // so exit 1 would read as "nothing happened".
 func readbackDashboardSave(ctx context.Context, ws *haapi.WSClient, urlPath string, sent []byte, res *writeResult) {
 	back, err := ws.DashboardConfigRaw(ctx, urlPath)
 	if err != nil {
-		res.with("readback", "failed").
+		res.with("readback", "failed").with("read_back", "failed").
 			warn("the save was sent and Home Assistant accepted it, but reading it back failed (%v): "+
 				"check it with `hactl dash show %s --raw`", err, dashShowArg(urlPath))
 		return
@@ -890,13 +889,13 @@ func readbackDashboardSave(ctx context.Context, ws *haapi.WSClient, urlPath stri
 		defer res.text("  base:        %s", h)
 	}
 	if !dashdiff.Equal(back, sent) {
-		res.with("readback", "mismatch").
+		res.with("readback", "mismatch").with("read_back", "mismatch").
 			warn("Home Assistant holds a config different from the one sent: something changed it in the "+
 				"moment after the save, or HA altered it on the way in. Compare with `hactl dash show %s --raw`",
 				dashShowArg(urlPath))
 		return
 	}
-	res.with("readback", "ok").text("  readback:    ok (Home Assistant holds exactly the config sent)")
+	res.with("readback", "ok").with("read_back", "ok").text("  readback:    ok (Home Assistant holds exactly the config sent)")
 }
 
 // indentLines indents each line by two spaces.
@@ -1416,8 +1415,14 @@ func findDashboardIn(dashboards []haapi.LovelaceDashboard, urlPath string) (haap
 			return d, nil
 		}
 	}
-	return haapi.LovelaceDashboard{}, fmt.Errorf(
-		"dashboard %q not found (use 'dash ls' to see available dashboards)", dashDisplayPath(urlPath))
+	r := objectResolution{
+		kind: refKind{noun: "dashboard", compared: "url_paths", listHint: "hactl dash ls"},
+		ref:  dashDisplayPath(urlPath),
+	}
+	for _, d := range dashboards {
+		r.cands = append(r.cands, objectRef{Key: d.URLPath})
+	}
+	return haapi.LovelaceDashboard{}, r.notFound(nil)
 }
 
 // refuseYamlModeDashboardWrite refuses a write aimed at a YAML-mode dashboard

@@ -185,7 +185,7 @@ func runLabelDelete(ctx context.Context, w io.Writer, labelID string) error {
 		return l.LabelID, l.Name
 	})
 	if !ok {
-		return fmt.Errorf("label %q not found (use 'label ls' to see available labels)", labelID)
+		return labelMiss(labels, labelID)
 	}
 	labelID = entry.LabelID
 
@@ -419,24 +419,31 @@ type resolvedLabel struct {
 
 // labelIndex builds the name/ID → label_id lookup runEntSetLabel and
 // runDeviceSetLabel both need, exactly as each built it inline before.
-func labelIndex(labels []haapi.LabelEntry) map[string]string {
+func labelIndex(labels []haapi.LabelEntry) labelLookup {
 	index := make(map[string]string, len(labels))
 	for _, l := range labels {
 		index[strings.ToLower(l.Name)] = l.LabelID
 		index[l.LabelID] = l.LabelID
 	}
-	return index
+	return labelLookup{index: index, labels: labels}
+}
+
+// labelLookup is the index and the labels it was built from, which a miss
+// names its near spellings from (D-389).
+type labelLookup struct {
+	index  map[string]string
+	labels []haapi.LabelEntry
 }
 
 // resolveLabelRefs resolves each caller-given label against the index,
 // case-insensitively by name or exactly by ID, or refuses on the first one
 // that matches neither.
-func resolveLabelRefs(index map[string]string, names []string) ([]resolvedLabel, error) {
+func resolveLabelRefs(lookup labelLookup, names []string) ([]resolvedLabel, error) {
 	out := make([]resolvedLabel, 0, len(names))
 	for _, name := range names {
-		id, ok := index[strings.ToLower(name)]
+		id, ok := lookup.index[strings.ToLower(name)]
 		if !ok {
-			return nil, fmt.Errorf("label %q not found (use 'label ls' to see available labels)", name)
+			return nil, labelMiss(lookup.labels, name)
 		}
 		out = append(out, resolvedLabel{name: name, id: id})
 	}

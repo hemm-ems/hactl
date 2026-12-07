@@ -34,7 +34,7 @@ func TestDeviceSetAreaDryRunRefusesUnresolvable(t *testing.T) {
 
 	var buf bytes.Buffer
 	err := runDeviceSetArea(context.Background(), &buf, "no_such_device", "wohnzimmer")
-	if err == nil || !strings.Contains(err.Error(), `device "no_such_device" not found`) {
+	if err == nil || !strings.Contains(err.Error(), `no device matches "no_such_device"`) {
 		t.Errorf("unknown device: err = %v, want a device-not-found refusal", err)
 	}
 	if buf.Len() > 0 {
@@ -43,7 +43,7 @@ func TestDeviceSetAreaDryRunRefusesUnresolvable(t *testing.T) {
 
 	buf.Reset()
 	err = runDeviceSetArea(context.Background(), &buf, "dev1", "no_such_area")
-	if err == nil || !strings.Contains(err.Error(), `area "no_such_area" not found`) {
+	if err == nil || !strings.Contains(err.Error(), `no area matches "no_such_area"`) {
 		t.Errorf("unknown area: err = %v, want an area-not-found refusal", err)
 	}
 	if buf.Len() > 0 {
@@ -59,7 +59,7 @@ func TestDeviceSetLabelDryRunRefusesUnresolvable(t *testing.T) {
 
 	var buf bytes.Buffer
 	err := runDeviceSetLabel(context.Background(), &buf, "dev1", []string{"no_such_label"})
-	if err == nil || !strings.Contains(err.Error(), `label "no_such_label" not found`) {
+	if err == nil || !strings.Contains(err.Error(), `no label matches "no_such_label"`) {
 		t.Errorf("unknown label: err = %v, want a label-not-found refusal", err)
 	}
 	if buf.Len() > 0 {
@@ -68,7 +68,7 @@ func TestDeviceSetLabelDryRunRefusesUnresolvable(t *testing.T) {
 
 	buf.Reset()
 	err = runDeviceSetLabel(context.Background(), &buf, "no_such_device", []string{"Energy"})
-	if err == nil || !strings.Contains(err.Error(), `device "no_such_device" not found`) {
+	if err == nil || !strings.Contains(err.Error(), `no device matches "no_such_device"`) {
 		t.Errorf("unknown device: err = %v, want a device-not-found refusal", err)
 	}
 }

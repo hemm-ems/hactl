@@ -315,8 +315,8 @@ func (s *helperStorageSession) resolveStorageHelper(ctx context.Context, entityI
 		}
 		return target, nil
 	}
-	return helperStorageTarget{}, fmt.Errorf("%s is not a storage helper: the entity registry has no such entity and Home "+
-		"Assistant's %s storage collection no item %q", entityID, domain, obj)
+	return helperStorageTarget{}, fmt.Errorf("%w: the entity registry has no entity for it, and Home Assistant's %s "+
+		"storage collection no item %q", refMiss("storage helper", entityID, "hactl helper ls"), domain, obj)
 }
 
 // helperStorageBackup writes the item as a `-f` file for `helper create

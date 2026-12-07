@@ -55,7 +55,7 @@ const (
 func autoLsRuns24h(t *testing.T, dir string) map[string]int {
 	t.Helper()
 	raw := runHactlDir(t, dir, "auto", "ls", "--json", "--top", "1000")
-	var rows []map[string]string
+	var rows []jsonRow
 	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
 		t.Fatalf("auto ls --json did not parse: %v\noutput:\n%s", err, raw)
 	}
