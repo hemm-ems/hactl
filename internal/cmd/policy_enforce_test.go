@@ -44,7 +44,7 @@ func writePolicyFile(t *testing.T, dir, body string) {
 }
 
 // policyIDOf is the witness id of the policy file in dir: its active
-// profile and content hash, as startPolicySession records it (D-215).
+// profile and content hash, as startPolicy records it (D-215).
 func policyIDOf(t *testing.T, dir string) string {
 	t.Helper()
 	pol, err := policy.Load(dir)
@@ -217,7 +217,9 @@ func TestNoProfileIsByteIdentical(t *testing.T) {
 		if _, statErr := os.Stat(filepath.Join(dir, "cache", enforce.AuditFileName)); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("%s: an audit log was written", name)
 		}
-		if reqgate.Current() != nil || policySession != nil {
+		// The policy session is the invocation's own (D-391); the gate it
+		// installs is the process's, and is what could outlive it.
+		if reqgate.Current() != nil {
 			t.Errorf("%s: a session outlived the invocation", name)
 		}
 	}
@@ -498,14 +500,14 @@ func TestRequestLayerRefusalEndsTheInvocation(t *testing.T) {
 	if refusal == nil {
 		t.Fatal("the denied request was allowed")
 	}
-	policySession = sess
-	if got := finishPolicySession(nil); !errors.Is(got, refusal) {
+	inv := &Session{policy: policyState{sess: sess}}
+	if got := inv.finishPolicy(nil); !errors.Is(got, refusal) {
 		t.Errorf("a swallowed request-layer refusal ended the invocation with %v", got)
 	}
-	if policySession != nil {
+	if inv.policy.sess != nil {
 		t.Error("the session outlived the invocation")
 	}
-	if got := finishPolicySession(nil); got != nil {
+	if got := inv.finishPolicy(nil); got != nil {
 		t.Errorf("no session: %v", got)
 	}
 }
@@ -621,9 +623,7 @@ func TestEveryConfirmedRequestIsInThePlan(t *testing.T) {
 			}
 			writePolicyFile(t, dir, policyAllowEverything)
 			rec := &coverageRecorder{}
-			policyRecorder = rec
-			defer func() { policyRecorder = nil }()
-			out, err := runPolicyCLI(t, dir, args...)
+			out, err := runPolicyCLIRecorded(t, rec, dir, args...)
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -674,13 +674,12 @@ func TestWritePlanRefusesAnAddressTheGrammarRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policySession = sess
-	defer func() { policySession = nil }()
+	ctx := withSession(context.Background(), &Session{policy: policyState{sess: sess}})
 	var out strings.Builder
 	plan := newWritePlan("delete automation").
 		add(policy.Delete, policy.KindAutomation, "heating", "").
 		add(policy.Edit, policy.KindEntity, "light. x", "registry/labels")
-	note, err := checkWritePlan(&out, true, plan)
+	note, err := checkWritePlan(ctx, &out, true, plan)
 	var ref *enforce.DeniedError
 	if note != nil || !errors.As(err, &ref) {
 		t.Fatalf("checkWritePlan = %v, %v; want a refusal", note, err)
@@ -692,7 +691,7 @@ func TestWritePlanRefusesAnAddressTheGrammarRefuses(t *testing.T) {
 		t.Errorf("report:\n%s", out.String())
 	}
 
-	note, err = checkWritePlan(&out, true, newWritePlan("delete automation").add(policy.Delete, policy.KindAutomation, "heating", ""))
+	note, err = checkWritePlan(ctx, &out, true, newWritePlan("delete automation").add(policy.Delete, policy.KindAutomation, "heating", ""))
 	if err != nil || note == nil || note.String() != "1 checked, allowed (profile agent)" {
 		t.Errorf("an addressable plan: %v, %v", note, err)
 	}
@@ -731,9 +730,9 @@ func TestAddServiceCallPlansTheReach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policySession = sess
-	defer func() { policySession = nil; sess.Close() }()
-	plan = newWritePlan("call service").addServiceCall(context.Background(), "light", "turn_on", map[string]any{"area_id": "hall"})
+	defer sess.Close()
+	ctx := withSession(context.Background(), &Session{policy: policyState{sess: sess}})
+	plan = newWritePlan("call service").addServiceCall(ctx, "light", "turn_on", map[string]any{"area_id": "hall"})
 	got := reqmap.Result{Checks: plan.checks}.Strings()
 	// The rig answers no entity registry: which reached entity is a template
 	// cannot be read, so the typed check is kind-wide, denies only (D-107).
@@ -741,7 +740,7 @@ func TestAddServiceCallPlansTheReach(t *testing.T) {
 		t.Errorf("plan = %q (an entity service: the lock outside its domain is not reached)", got)
 	}
 	var out strings.Builder
-	_, err = checkWritePlan(&out, true, plan)
+	_, err = checkWritePlan(ctx, &out, true, plan)
 	var ref *enforce.DeniedError
 	if !errors.As(err, &ref) || ref.Denied[0].Resource != "entity:light.a" {
 		t.Errorf("a deny on an entity in the reach did not refuse the plan: %v", err)

@@ -120,7 +120,7 @@ func runEntHistStats(ctx context.Context, w, errW io.Writer, cfg *config.Config,
 
 	meta, err := statisticMetadata(ctx, ws, id)
 	if errors.Is(err, errNoStatisticMetadata) {
-		return errNoStatistic(ctx, haapi.New(cfg.URL, cfg.Token), ws, id)
+		return errNoStatistic(ctx, sessionOf(ctx).restFor(cfg), ws, id)
 	}
 	if err != nil {
 		return err

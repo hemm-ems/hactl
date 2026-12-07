@@ -9,6 +9,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hemm-ems/hactl/internal/policy"
+	"github.com/hemm-ems/hactl/internal/policy/enforce"
 )
 
 // policyManualExample is the manual's "Policy file format" example, verbatim.
@@ -113,6 +115,17 @@ func runPolicyCLI(t *testing.T, dir string, args ...string) (string, error) {
 	full = append(full, "--dir", dir, "--timeout", "3s", "--tokensmax", "0")
 	var buf bytes.Buffer
 	err := RunWithOutput(full, &buf)
+	return buf.String(), err
+}
+
+// runPolicyCLIRecorded is runPolicyCLI with rec seeing every check the
+// invocation's policy session makes (R-12's coverage harness).
+func runPolicyCLIRecorded(t *testing.T, rec enforce.Recorder, dir string, args ...string) (string, error) {
+	t.Helper()
+	full := append([]string{"hactl"}, args...)
+	full = append(full, "--dir", dir, "--timeout", "3s", "--tokensmax", "0")
+	var buf bytes.Buffer
+	err := RunWithOutputContext(withPolicyRecorder(context.Background(), rec), full, &buf)
 	return buf.String(), err
 }
 

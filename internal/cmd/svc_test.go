@@ -15,7 +15,7 @@ import (
 
 func TestSvcCallCmd_InvalidFormat(t *testing.T) {
 	rootCmd.SetArgs([]string{"svc", "call", "badformat"})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error for invalid service format")
 	}
@@ -52,7 +52,7 @@ func TestSvcCallAgreesWithItselfOnAMissingInstance(t *testing.T) {
 func TestSvcCallCmd_InvalidJSON(t *testing.T) {
 	flagSvcData = "not json"
 	rootCmd.SetArgs([]string{"svc", "call", "test.service", "--dir", t.TempDir(), "--data", "not json"})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error for invalid JSON data")
 	}

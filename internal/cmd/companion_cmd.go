@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hemm-ems/hactl/internal/companion"
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
 
@@ -107,7 +106,7 @@ func (e *companionUnreachableError) Error() string {
 func (e *companionUnreachableError) ExitCode() int { return 1 }
 
 func runCompanionStatus(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}

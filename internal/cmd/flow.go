@@ -260,11 +260,11 @@ func filterConfigEntriesByDomain(entries []configEntry, domain string) []configE
 
 func runConfigEntries(cmd *cobra.Command, w io.Writer) error {
 	ctx := cmd.Context()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	data, err := client.GetConfigEntries(ctx)
 	if err != nil {
 		return fmt.Errorf("fetching config entries: %w", err)
@@ -420,11 +420,11 @@ type configShowResult struct {
 }
 
 func runConfigShow(ctx context.Context, w io.Writer, entryID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	data, err := client.GetConfigEntries(ctx)
 	if err != nil {
@@ -467,7 +467,7 @@ func runConfigShow(ctx context.Context, w io.Writer, entryID string) error {
 			// config_entry:<id>/options before it is sent. Denied, it is
 			// skipped with a note — config show itself is a read and is never
 			// refused for it (D-79).
-			refused := checkProbePlan(newWritePlan("probe the options flow of config entry").
+			refused := checkProbePlan(ctx, newWritePlan("probe the options flow of config entry").
 				add(policy.Edit, policy.KindConfigEntry, entryID, "options"))
 			if refused != nil {
 				result.Note = joinNote(reason, "options-flow probe skipped: "+refused.FirstDenial())
@@ -718,12 +718,12 @@ func sortedKeys[V any](m map[string]V) []string {
 }
 
 func runConfigOptions(ctx context.Context, w io.Writer, entryID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Resolve before planning. `supports_options` is part of it: HA rejects an
 	// options flow for an entry that has none, and the preview should say so
@@ -740,7 +740,7 @@ func runConfigOptions(ctx context.Context, w io.Writer, entryID string) error {
 	// so it is edit config_entry:<id>/options (D-83: the flow's handler is
 	// the entry_id).
 	plan := newWritePlan("start an options flow for config entry").add(policy.Edit, policy.KindConfigEntry, entryID, "options")
-	note, err := checkWritePlan(w, !flagConfigConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, plan)
 	if err != nil {
 		return err
 	}
@@ -763,12 +763,12 @@ func runConfigOptions(ctx context.Context, w io.Writer, entryID string) error {
 }
 
 func runConfigFlowStart(ctx context.Context, w io.Writer, domain string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Resolve before planning: a domain that has no config flow is the whole
 	// failure mode here, and the preview must refuse exactly what --confirm
@@ -787,7 +787,7 @@ func runConfigFlowStart(ctx context.Context, w io.Writer, domain string) error {
 	// alike: a new entry has no id until Home Assistant answers, so create on
 	// every config entry id (D-75).
 	plan := newWritePlan("start a config flow for integration").addKindWide(policy.Create, policy.KindConfigEntry, "")
-	note, err := checkWritePlan(w, !flagConfigConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, plan)
 	if err != nil {
 		return err
 	}
@@ -825,11 +825,11 @@ func ensureConfigFlowHandler(ctx context.Context, client *haapi.Client, domain s
 }
 
 func runConfigFlowStep(ctx context.Context, w io.Writer, flowID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	var rawData json.RawMessage
 	if jsonErr := json.Unmarshal([]byte(flagFlowData), &rawData); jsonErr != nil {
@@ -839,7 +839,7 @@ func runConfigFlowStep(ctx context.Context, w io.Writer, flowID string) error {
 	// The plan (H-29), checked before anything is sent — the preview's own
 	// lookup below is a GET of the flow, which runs its current step (D-74,
 	// R-5), so it is that same write.
-	note, err := checkWritePlan(w, !flagConfigConfirm, configFlowPlan("submit data to advance the flow", flagFlowOptions))
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, configFlowPlan("submit data to advance the flow", flagFlowOptions))
 	if err != nil {
 		return err
 	}
@@ -872,15 +872,15 @@ func runConfigFlowStep(ctx context.Context, w io.Writer, flowID string) error {
 }
 
 func runConfigFlowInspect(ctx context.Context, w io.Writer, flowID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	// Asking Home Assistant for a flow runs its current step — it can finish
 	// the flow (D-74, R-5) — so this command without --confirm checks the
 	// step's plan before the GET; refused, it has nothing else to do (D-80).
-	if _, perr := checkWritePlan(w, false, configFlowPlan("inspect the flow (which runs its current step)", flagFlowOptions)); perr != nil {
+	if _, perr := checkWritePlan(ctx, w, false, configFlowPlan("inspect the flow (which runs its current step)", flagFlowOptions)); perr != nil {
 		return perr
 	}
 	data, err := client.InspectFlow(ctx, flowID, flagFlowOptions)

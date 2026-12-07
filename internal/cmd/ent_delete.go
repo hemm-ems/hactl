@@ -107,7 +107,7 @@ type entDeleteSession struct {
 }
 
 func openEntDelete(ctx context.Context) (*entDeleteSession, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func openEntDelete(ctx context.Context) (*entDeleteSession, error) {
 	if connErr := ws.Connect(ctx); connErr != nil {
 		return nil, fmt.Errorf("connecting to HA: %w", connErr)
 	}
-	s := &entDeleteSession{cfg: cfg, ws: ws, rest: haapi.New(cfg.URL, cfg.Token)}
+	s := &entDeleteSession{cfg: cfg, ws: ws, rest: sessionOf(ctx).restFor(cfg)}
 	s.cc, s.ccErr = discoverOptionalCompanion(ctx, cfg, ws)
 	return s, nil
 }
@@ -599,7 +599,7 @@ func runEntDelete(ctx context.Context, w io.Writer, args []string) error {
 	// verdicts, and asks then.
 	var note *planPolicyNote
 	if !bulk {
-		if note, err = checkWritePlan(w, !flagEntConfirm, entDeletePlan(selected)); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagEntConfirm, entDeletePlan(selected)); err != nil {
 			return err
 		}
 	}
@@ -618,7 +618,7 @@ func runEntDelete(ctx context.Context, w io.Writer, args []string) error {
 	}
 
 	if bulk {
-		if note, err = checkWritePlan(w, !flagEntConfirm, entDeletePlan(deleting)); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagEntConfirm, entDeletePlan(deleting)); err != nil {
 			return err
 		}
 	}

@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 )
@@ -87,7 +86,7 @@ func runPolicyActivate(ctx context.Context, in io.Reader, out io.Writer, arg str
 	if !ownerTerminalCheck() {
 		return &ownerOnlyError{what: "policy activate"}
 	}
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}

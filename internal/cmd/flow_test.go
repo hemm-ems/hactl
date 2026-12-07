@@ -15,7 +15,7 @@ func TestConfigCommand_NoEnv(t *testing.T) {
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"config", "flow-start", "--options", "some-entry-id", "--dir", dir})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -29,7 +29,7 @@ func TestConfigFlowStep_InvalidJSON(t *testing.T) {
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"config", "flow-step", "abc", "--data", "not-json", "--dir", dir})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error for invalid JSON")
 	}
@@ -127,7 +127,7 @@ func TestConfigEntries_NoEnv(t *testing.T) {
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"config", "entries", "--dir", dir})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -142,7 +142,7 @@ func TestConfigEntries_IntegrationFilter(t *testing.T) {
 	buf := new(bytes.Buffer)
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"config", "entries", "--integration", "mqtt", "--dir", dir})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error (no .env), got nil")
 	}

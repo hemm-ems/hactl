@@ -228,7 +228,7 @@ func runWireguardConfig(ctx context.Context, w io.Writer) error {
 	// config push is edit system:wireguard. Checked in the preview, which
 	// contacts nothing, and again under --confirm before the push; nothing
 	// with no profile in effect (D-58).
-	note, err := checkWritePlan(w, !flagWGConfirm, wireguardPlan("push config to tunnel "+flagWGTunnel, policy.Edit))
+	note, err := checkWritePlan(ctx, w, !flagWGConfirm, wireguardPlan("push config to tunnel "+flagWGTunnel, policy.Edit))
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func runWireguardConfig(ctx context.Context, w io.Writer) error {
 
 func runWireguardUp(ctx context.Context, w io.Writer) error {
 	// control system:wireguard, checked like config's plan (above).
-	note, err := checkWritePlan(w, !flagWGConfirm, wireguardPlan("start tunnel "+flagWGTunnel, policy.Control))
+	note, err := checkWritePlan(ctx, w, !flagWGConfirm, wireguardPlan("start tunnel "+flagWGTunnel, policy.Control))
 	if err != nil {
 		return err
 	}
@@ -273,7 +273,7 @@ func runWireguardUp(ctx context.Context, w io.Writer) error {
 
 func runWireguardDown(ctx context.Context, w io.Writer) error {
 	// control system:wireguard, checked like config's plan (above).
-	note, err := checkWritePlan(w, !flagWGConfirm, wireguardPlan("stop tunnel "+flagWGTunnel, policy.Control))
+	note, err := checkWritePlan(ctx, w, !flagWGConfirm, wireguardPlan("stop tunnel "+flagWGTunnel, policy.Control))
 	if err != nil {
 		return err
 	}

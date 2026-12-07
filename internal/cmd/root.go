@@ -92,10 +92,13 @@ func rootPreRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	haapi.DefaultTimeout = flagTimeout
+	// The invocation's state — configuration, clients, policy session, write
+	// lock — lives on its Session, carried by the command's context (D-391).
+	s := beginSession(cmd)
 	// The policy is read once per invocation, before anything is checked or
 	// sent: a broken file refuses here (D-60), and while a profile is in
 	// effect every request of this invocation passes its gate (H-29).
-	if err := startPolicySession(cmd, args); err != nil {
+	if err := s.startPolicy(cmd, args); err != nil {
 		return err
 	}
 	// Both of these need the command cobra RESOLVED and the flags it PARSED —
@@ -108,7 +111,7 @@ func rootPreRun(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	return acquireWriteLock(cmd)
+	return s.acquireWriteLock(cmd)
 }
 
 // cliEntry is true while Execute() is running — i.e. this process is a plain
@@ -123,25 +126,6 @@ func rootPreRun(cmd *cobra.Command, args []string) error {
 // instance directory are exactly the concurrency it exists for.
 var cliEntry bool
 
-// heldWriteLock is the instance write lock this process holds, and
-// heldWriteLockDir the instance it belongs to. They are package variables for
-// the same reason flagDir is: cobra's hooks and the entry point are different
-// scopes and one has to hand the other something.
-//
-// The invariant is "this process holds at most one instance write lock, and it
-// is the one for the instance it is currently writing" — NOT "every acquire is
-// paired with a release". Pairing is what a lock spanning a cobra Run cannot
-// promise: an entry point can be bypassed (the unit tier calls rootCmd.Execute
-// directly), and flock is per open file description, so a second acquire from
-// the same process on a second descriptor blocks against the first. Making the
-// hold idempotent per instance is what turns that from a deadlock into a
-// no-op; the kernel releases on exit, which is the only release the CLI has
-// ever actually needed.
-var (
-	heldWriteLock    *instancelock.Lock
-	heldWriteLockDir string
-)
-
 // acquireWriteLock takes the instance's exclusive write lock for a confirmed
 // write, so that two hactl processes writing to one instance do not interleave
 // their read-modify-write (H-26). Everything else — reads, previews, help —
@@ -151,7 +135,16 @@ var (
 // wait hactl performs (H-23). A caller that wants to queue behind a long write
 // raises it; a caller that wants to fail fast lowers it, and either way the
 // answer names the lock file rather than hanging.
-func acquireWriteLock(cmd *cobra.Command) error {
+//
+// The lock is the invocation's: its Session holds it, and the entry point
+// that created the session releases it when the invocation ends (D-391). Two
+// invocations in one process that write to one instance therefore serialize
+// on it exactly as two processes do — flock is per open file description. An
+// invocation the unit tier executes without an entry point is not released by
+// anybody but the kernel, at exit; a second confirmed write to the same
+// instance in that process then waits out its --timeout and names the lock.
+// Taken again by the same session, the lock is a no-op.
+func (s *Session) acquireWriteLock(cmd *cobra.Command) error {
 	if cmd == nil || cmd.Flags().Lookup("confirm") == nil {
 		return nil
 	}
@@ -159,39 +152,39 @@ func acquireWriteLock(cmd *cobra.Command) error {
 		//nolint:nilerr // a --confirm that does not parse is cobra's error to report
 		return nil
 	}
-	cacheDir := writeLockDir(flagDir)
-	if heldWriteLock.Held() && heldWriteLockDir == cacheDir {
+	cacheDir := s.writeLockDir()
+	if s.lock.Held() && s.lockDir == cacheDir {
 		return nil // already holding this instance's lock
 	}
-	releaseWriteLock()
+	s.releaseWriteLock()
 	lock, err := instancelock.Acquire(cmd.Context(), cacheDir, flagTimeout)
 	if err != nil {
 		return err
 	}
-	heldWriteLock, heldWriteLockDir = lock, cacheDir
+	s.lock, s.lockDir = lock, cacheDir
 	return nil
 }
 
-// writeLockDir is where the write lock of the instance at dirFlag lives: one
+// writeLockDir is where the write lock of the session's instance lives: one
 // lock per Home Assistant, keyed by the instance's HA_URL, in the user's cache
 // directory (D-152, D-168) — so two agents' directories on one Home Assistant
 // serialize their writes. Without a loadable HA_URL or a user cache directory
 // it is the instance's own cache directory, the per-directory lock H-26 had
 // before: such a command cannot write to Home Assistant anyway.
-func writeLockDir(dirFlag string) string {
-	if cfg, err := config.Load(dirFlag); err == nil {
+func (s *Session) writeLockDir() string {
+	if cfg, err := s.Config(); err == nil {
 		if d, keyErr := instancelock.DirForURL(cfg.URL); keyErr == nil {
 			return d
 		}
 	}
-	return stateCacheDir(dirFlag)
+	return stateCacheDir(s.dir)
 }
 
 // releaseWriteLock gives back whatever acquireWriteLock took. Safe when
-// nothing was taken, so both entry points can defer it unconditionally.
-func releaseWriteLock() {
-	heldWriteLock.Release()
-	heldWriteLock, heldWriteLockDir = nil, ""
+// nothing was taken, so both entry points can end a session unconditionally.
+func (s *Session) releaseWriteLock() {
+	s.lock.Release()
+	s.lock, s.lockDir = nil, ""
 }
 
 func init() {
@@ -448,9 +441,10 @@ func Execute() error {
 	// PersistentPreRunE, which is the first hook that knows which command this
 	// is and what it was told to write.
 	cliEntry = true
+	sess := newSession(context.Background())
 	defer func() {
 		cliEntry = false
-		releaseWriteLock()
+		sess.end()
 	}()
 
 	var capBuf bytes.Buffer
@@ -459,9 +453,9 @@ func Execute() error {
 	endWarnings := beginRunWarnings(nil)
 	defer endWarnings()
 
-	executed, err := rootCmd.ExecuteC()
+	executed, err := rootCmd.ExecuteContextC(withSession(context.Background(), sess))
 	err = refuseJSONHelp(executed, &capBuf, err)
-	err = finishPolicySession(err)
+	err = sess.finishPolicy(err)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, os.Args[1:])
 	attachRunWarnings(&capBuf, endWarnings())
@@ -472,7 +466,7 @@ func Execute() error {
 		// the reason the surfaces exist: there are dozens of write commands
 		// and one entry point, and an enumeration is a list somebody forgets
 		// to extend.
-		noteDryRun(executed, executed.Flags().Args())
+		noteDryRun(executed, executed.Flags().Args(), sess.policy.witnessID)
 	}
 	// Manual delivery goes to stderr first, so a merged capture reads
 	// manual → marker → result/error (the layout the tuning evals measured);
@@ -516,7 +510,7 @@ func Execute() error {
 	}
 	// What the reads hid and masked, once, after the answer (D-139),
 	// counting the masks the shown output holds (D-216).
-	writePolicyTrailer(os.Stdout, os.Stderr, shown)
+	sess.writePolicyTrailer(os.Stdout, os.Stderr, shown)
 
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -544,6 +538,8 @@ func RunWithOutput(args []string, w io.Writer) error {
 // MCP server uses it so that a client cancelling a tool call aborts the
 // in-flight HA requests instead of leaving the command running.
 func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error {
+	sess := newSession(ctx)
+	ctx = withSession(ctx, sess)
 	var capBuf bytes.Buffer
 	rootCmd.SetOut(&capBuf)
 	rootCmd.SetArgs(args[1:]) // skip "hactl" binary name
@@ -553,7 +549,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		// A confirmed write taken through this entry point holds the same
 		// instance lock the CLI does; it has to be given back here too, or the
 		// MCP server keeps it for the life of the server process.
-		releaseWriteLock()
+		sess.end()
 		rootCmd.SetOut(nil)
 		rootCmd.SetArgs(nil)
 		// Reset flags to defaults for next invocation
@@ -597,7 +593,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	}
 	executed, execErr := rootCmd.ExecuteContextC(ctx)
 	execErr = refuseJSONHelp(executed, &capBuf, execErr)
-	err := finishPolicySession(execErr)
+	err := sess.finishPolicy(execErr)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, args[1:])
 	attachRunWarnings(&capBuf, endWarnings())
@@ -608,7 +604,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		// active for it, and without the witness every --confirm a client
 		// sent after its dry run was refused (the manual: "the dry-run +
 		// --confirm write path still applies").
-		noteDryRun(executed, executed.Flags().Args())
+		noteDryRun(executed, executed.Flags().Args(), sess.policy.witnessID)
 	}
 
 	// After, not before: cobra adds the `completion` subtree lazily during
@@ -624,7 +620,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	// What the reads hid and masked, once, after the answer (D-139),
 	// counting the masks the shown output holds (D-216); stderr is the
 	// caller's (mcpserver.WithStderr) or the process's.
-	writePolicyTrailer(w, mcpserver.Stderr(ctx), shown)
+	sess.writePolicyTrailer(w, mcpserver.Stderr(ctx), shown)
 
 	if flagStats {
 		writeStats(w, int64(capBuf.Len()))

@@ -60,7 +60,7 @@ func TestConfigDeleteDryRunRefusesUnknownEntry(t *testing.T) {
 	rootCmd.SetErr(buf)
 	rootCmd.SetArgs([]string{"config", "delete", "no_such_entry", "--dir", dir})
 
-	if err := rootCmd.Execute(); err == nil {
+	if err := executeRoot(); err == nil {
 		t.Fatalf("dry-run planned a delete for an entry HA does not have:\n%s", buf.String())
 	}
 	if len(*writes) != 0 {

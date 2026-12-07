@@ -39,6 +39,70 @@ func TestTransportLinksNoPolicyModel(t *testing.T) {
 	}
 }
 
+// TestRequestSeamIsALeaf — #289 review (P3): internal/policy/request, the
+// value the transports build and the policy model decides (D-390), imports
+// nothing from the module. The rank table alone would let it import a
+// primitive, and every transport would then link it.
+func TestRequestSeamIsALeaf(t *testing.T) {
+	v, err := surfaceaudit.LeafViolations(repoRoot(t), surfaceaudit.ModuleLeaves)
+	if err != nil {
+		t.Fatalf("checking the module leaves: %v", err)
+	}
+	for _, s := range v {
+		t.Error(s)
+	}
+}
+
+// TestLeafGateGoesRed — a leaf importing a module package is reported,
+// whatever rank the import has and under any build constraint; its test files
+// may import anything; a leaf naming no package is stale; the baseline, where
+// the leaf imports only the standard library, is green.
+func TestLeafGateGoesRed(t *testing.T) {
+	base := map[string]string{
+		"internal/policy/request/request.go":      "package request\n\nimport _ \"net/url\"\n",
+		"internal/policy/request/request_test.go": "package request\n\nimport _ \"example.com/fx/internal/glob\"\n",
+		"internal/glob/glob.go":                   "package glob\n",
+		"internal/config/config.go":               "package config\n",
+	}
+	leaves := []surfaceaudit.ModuleLeaf{{Package: "internal/policy/request", Why: "fixture"}}
+	check := func(extra map[string]string, leaves []surfaceaudit.ModuleLeaf) []string {
+		t.Helper()
+		files := maps.Clone(base)
+		maps.Copy(files, extra)
+		v, err := surfaceaudit.LeafViolations(writeModule(t, files), leaves)
+		if err != nil {
+			t.Fatalf("checking the fixture: %v", err)
+		}
+		return v
+	}
+	if v := check(nil, leaves); len(v) != 0 {
+		t.Fatalf("the baseline fixture is red: %q", v)
+	}
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		want  string
+	}{
+		{"the leaf imports a primitive", map[string]string{
+			"internal/policy/request/match.go": "package request\n\nimport _ \"example.com/fx/internal/glob\"\n",
+		}, "internal/policy/request imports internal/glob (internal/policy/request/match.go)"},
+		{"a file for another OS imports config", map[string]string{
+			"internal/policy/request/env_plan9.go": "package request\n\nimport _ \"example.com/fx/internal/config\"\n",
+		}, "internal/policy/request imports internal/config (internal/policy/request/env_plan9.go)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := check(tc.extra, leaves)
+			if len(v) != 1 || !strings.HasPrefix(v[0], tc.want) {
+				t.Errorf("want exactly %q, got %q", tc.want, v)
+			}
+		})
+	}
+	stale := []surfaceaudit.ModuleLeaf{{Package: "internal/gone", Why: "fixture"}}
+	if v := check(nil, stale); len(v) != 1 || !strings.Contains(v[0], "internal/gone") {
+		t.Errorf("a leaf naming no package was not reported: %q", v)
+	}
+}
+
 // TestLinkBanGateGoesRed — a banned package is reported whether the
 // transport imports it directly or links it through a chain, with the chain;
 // a ban naming no package is stale; the baseline, where the transport imports

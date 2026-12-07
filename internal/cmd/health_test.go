@@ -50,7 +50,7 @@ func TestHealthCommand_NoEnv(t *testing.T) {
 	dir := t.TempDir() // no .env file
 
 	rootCmd.SetArgs([]string{"health", "--dir", dir})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

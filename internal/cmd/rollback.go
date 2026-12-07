@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/writer"
 )
@@ -52,12 +51,12 @@ func init() {
 }
 
 func runRollback(ctx context.Context, w io.Writer, automationID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	backupDir := filepath.Join(cfg.Dir, "backups")
 
 	// Backups are keyed by config id — `auto apply` resolves its target before
@@ -82,12 +81,12 @@ func runRollback(ctx context.Context, w io.Writer, automationID string) error {
 	// the backup's own id when it differs (E-5, D-78). The backup is found
 	// locally, as the preview always found it; under --confirm only while a
 	// profile is in effect, so a run without one asks nothing new (D-58).
-	if !flagRollbackConfirm || policyInEffect() {
+	if !flagRollbackConfirm || policyInEffect(ctx) {
 		plan, planErr := writer.New(client, nil, nil, backupDir).PlanRollback(automationID)
 		if planErr != nil {
 			return planErr
 		}
-		note, checkErr := checkWritePlan(w, !flagRollbackConfirm, autoRollbackPlan(ctx, plan.AutomationID, plan.BackupPath))
+		note, checkErr := checkWritePlan(ctx, w, !flagRollbackConfirm, autoRollbackPlan(ctx, plan.AutomationID, plan.BackupPath))
 		if checkErr != nil {
 			return checkErr
 		}

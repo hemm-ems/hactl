@@ -213,12 +213,69 @@ type LinkBan struct {
 }
 
 // LinkBans is the declared set.
+//
+// Of the transport's ban, the internal/policy and internal/policy/reqmap
+// entries say again what the rank rule already says one edge at a time — the
+// policy model (rank 3) is above the transport (rank 2), so neither can be
+// imported directly or through a product package between them. Only
+// internal/glob, a rank-0 primitive the rank rule lets any package import,
+// gets its force from the ban; the other two are kept so the ban reads as the
+// whole statement and still holds if the ranks are ever renumbered (#289
+// review, P3).
 var LinkBans = []LinkBan{{
 	From:   []string{"internal/haapi", "internal/companion"},
 	Banned: []string{"internal/policy", "internal/policy/reqmap", "internal/glob"},
 	Why: "the transport carries a request value (internal/policy/request) through the reqgate seam; " +
 		"the classifier and the policy model decide it from above",
 }}
+
+// ModuleLeaf is a package that may import nothing from the module at all.
+type ModuleLeaf struct {
+	Package string // module-relative directory
+	Why     string
+}
+
+// ModuleLeaves is the declared set. internal/policy/request is the value both
+// sides of the reqgate seam share: the transports build it and the policy
+// model decides it (D-390). The rank table puts it at 1 and would let it
+// import a primitive; one import from it — of glob, of config — and every
+// transport links that package, the exact coupling D-390 removed (#289
+// review, P3).
+var ModuleLeaves = []ModuleLeaf{{
+	Package: "internal/policy/request",
+	Why:     "the request value the transports and the policy model share links nothing of the module (D-390)",
+}}
+
+// LeafViolations checks root's module against leaves and returns every module
+// import a leaf's non-test files make, and every leaf that names no package.
+func LeafViolations(root string, leaves []ModuleLeaf) ([]string, error) {
+	module, err := modulePath(root)
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := packageDirs(root)
+	if err != nil {
+		return nil, err
+	}
+	edges, err := moduleImports(root, module)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range leaves {
+		if !slices.Contains(dirs, l.Package) {
+			out = append(out, fmt.Sprintf("stale: a leaf names %s, which is no longer a package — delete it from ModuleLeaves", l.Package))
+			continue
+		}
+		for _, e := range edges {
+			if e.from == l.Package {
+				out = append(out, fmt.Sprintf("%s imports %s (%s) — %s", l.Package, e.to, e.file, l.Why))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
 
 // LinkBanViolations checks root's module against bans and returns every
 // banned package a From package links, with the import chain that links it,

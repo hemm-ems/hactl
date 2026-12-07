@@ -45,9 +45,24 @@ type Options struct {
 	Experimental []string
 }
 
-// runMu serializes tool calls: the CLI runner mutates package-global flag
-// state in internal/cmd (see resetSubcommandFlags), so concurrent
-// invocations would leak flags between commands.
+// runMu serializes tool calls. Each call is one invocation of the CLI runner,
+// and invocations in one process still share state (D-391): its Session holds
+// the configuration, REST client, policy session and write lock, but not yet
+//
+//   - the flag values cobra parses into internal/cmd package variables, and the
+//     command tree's own per-parse state (Changed bits, the leaf's context);
+//   - the output marks the entry points read after a run (helpRendered,
+//     structuredOutput, passthroughOutput, capTrailer, experimentalRun,
+//     sinceWasRead, topWasRead, flagParseFailed, runWarn, cliEntry);
+//   - rootCmd's writer and arguments (SetOut/SetArgs), haapi.DefaultTimeout,
+//     the process-wide reqgate gate, config's resolved directory;
+//   - manualDelivered below.
+//
+// The internal/cmd half is counted, row by row, in
+// dev/surfaces/cmdglobals.manifest. The lock can go when that ledger holds no
+// debt and the rest of this list is per invocation too;
+// TestMCPParallelToolCallsMatchSerial (internal/cmd) is the proof it has to
+// pass without it.
 var runMu sync.Mutex
 
 // Run serves the MCP protocol on stdio until the client disconnects or ctx
@@ -203,6 +218,13 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 			tokens = append([]string{"--dir", opts.Dir}, tokens...)
 		}
 
+		// Resolving walks the same cobra tree a running call mutates (cobra's
+		// Find records the name a command was called as; ExecuteC adds and
+		// removes its __complete command), so it runs under runMu too: taken
+		// after it, two calls raced (D-391, TestMCPParallelToolCallsMatchSerial
+		// under -race).
+		runMu.Lock()
+		defer runMu.Unlock()
 		resolved, err := opts.Resolve(tokens)
 		if err != nil {
 			return nil, nil, fmt.Errorf("unknown command %q: %w", in.Command, err)
@@ -212,8 +234,6 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 			return nil, nil, fmt.Errorf("%s", reason)
 		}
 
-		runMu.Lock()
-		defer runMu.Unlock()
 		var buf, errBuf bytes.Buffer
 		runErr := opts.Runner(WithStderr(ctx, &errBuf), append([]string{"hactl"}, tokens...), &buf)
 		out := buf.String()

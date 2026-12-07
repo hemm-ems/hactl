@@ -44,7 +44,8 @@ func TestWriteLockIsKeyedByTheHAURL(t *testing.T) {
 	other := instanceAt(t, "http://127.0.0.1:8124")
 	bare := t.TempDir()
 
-	la, lb, lo := writeLockDir(a), writeLockDir(b), writeLockDir(other)
+	lockDir := func(dir string) string { return (&Session{dir: dir}).writeLockDir() }
+	la, lb, lo := lockDir(a), lockDir(b), lockDir(other)
 	if la != lb {
 		t.Errorf("two directories on one Home Assistant take two locks: %s and %s", la, lb)
 	}
@@ -54,7 +55,7 @@ func TestWriteLockIsKeyedByTheHAURL(t *testing.T) {
 	if strings.HasPrefix(la, a) || !strings.HasPrefix(la, home) {
 		t.Errorf("the lock %s is not in the user's cache directory (%s)", la, home)
 	}
-	if got, want := writeLockDir(bare), filepath.Join(bare, "cache"); got != want {
+	if got, want := lockDir(bare), filepath.Join(bare, "cache"); got != want {
 		t.Errorf("a directory without .env locks %s, want its own cache dir %s", got, want)
 	}
 

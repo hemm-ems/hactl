@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
@@ -87,11 +86,11 @@ type configDeletePlan struct {
 // the policy plan, a reference to an entity the delete removes, a search that
 // could not read everything.
 func runConfigDelete(ctx context.Context, w io.Writer, entryID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Resolve before planning: deleting a config entry removes every entity
 	// it owns, so a preview naming an entry HA does not have is a plan for a
@@ -107,7 +106,7 @@ func runConfigDelete(ctx context.Context, w io.Writer, entryID string) error {
 	// request layer maps the delete; a device list that does not say which
 	// entries a device belongs to makes it every device and entity (D-76,
 	// D-88).
-	note, err := checkWritePlan(w, !flagConfigConfirm,
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm,
 		newWritePlan("delete config entry").addRequestMapping(ctx, configEntryDeleteRequest(entryID)))
 	if err != nil {
 		return err

@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
@@ -84,7 +83,7 @@ type entWhoWindowJSON struct {
 }
 
 func runEntWho(ctx context.Context, w io.Writer, entityID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -96,7 +95,7 @@ func runEntWho(ctx context.Context, w io.Writer, entityID string) error {
 	now := time.Now()
 	start := now.Add(-sinceDur)
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	entries, err := fetchLogbookEntries(ctx, client, start, now, entityID)
 	if err != nil {
 		return err

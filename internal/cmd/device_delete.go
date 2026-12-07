@@ -11,7 +11,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 	"github.com/hemm-ems/hactl/internal/policy/request"
@@ -95,7 +94,7 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 		window = d
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -104,7 +103,7 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 		return fmt.Errorf("connecting to HA: %w", connErr)
 	}
 	defer func() { _ = ws.Close() }()
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	plan, err := planDeviceDelete(ctx, ws, ref)
 	if err != nil {
@@ -131,7 +130,7 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 	} else {
 		wp.addRequestMapping(ctx, deviceRemoveRequest(plan.device.ID))
 	}
-	note, err := checkWritePlan(w, !flagDeviceConfirm, wp)
+	note, err := checkWritePlan(ctx, w, !flagDeviceConfirm, wp)
 	if err != nil {
 		return err
 	}
@@ -271,6 +270,18 @@ func deviceRemoveAlternative(entry *configEntry) string {
 
 // deviceRemoveRegistries hands the registries this command read to the
 // cascade the policy row computes, so preview and plan agree by construction.
+//
+// The rows go across whole, as haapi decoded them (D-390): the cascade reads
+// ConfigEntryID, ConfigSubentryID and ParentDeviceID of a device and the
+// device and entry of an entity, and a copy narrowed to those fields is the
+// hand conversion D-390 deleted — one more place for a field the cascade
+// starts reading to be left out. ConfigEntries on these rows is the raw
+// deprecated list haapi decoded from config/device_registry/list, NOT the
+// DeviceConfigEntries read the policy's own fetcher (enforce/hafetch.go)
+// overwrites it with and whose completeness it reports. That is safe only
+// because reqmap.DeviceRemoveCascade never reads the list (it keys on
+// ConfigEntryID and ConfigSubentryID); ConfigEntryRemoveCascade does, as its
+// pre-2026.10 fallback — hand it these rows and the difference matters.
 func deviceRemoveRegistries(rc *deviceRegistryContext) *reqmap.Registries {
 	reg := &reqmap.Registries{Devices: rc.devices}
 	// Only an entity on a device can go with one: walk the devices, in the

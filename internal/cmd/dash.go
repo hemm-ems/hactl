@@ -14,7 +14,6 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/dashdiff"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
@@ -178,7 +177,7 @@ func init() {
 }
 
 func connectWS(ctx context.Context) (*haapi.WSClient, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +250,7 @@ func classifyDashboardConfig(ctx context.Context, ws *haapi.WSClient, urlPath st
 // so the plan sees a view the profile may not read (D-153) and the snapshot
 // backs up all of it. With no profile it is classifyDashboardConfig (D-58).
 func storedDashboardConfig(ctx context.Context, ws *haapi.WSClient, urlPath string) (dashboardConfigState, json.RawMessage, error) {
-	sess := policySession
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return classifyDashboardConfig(ctx, ws, urlPath)
 	}
@@ -582,7 +581,7 @@ func viewType(t string) string {
 // comes from the session's read (W-2); when that read fails, no base is printed
 // rather than a wrong one.
 func printDashboardBase(ctx context.Context, urlPath string, raw json.RawMessage) {
-	if sess := policySession; sess != nil {
+	if sess := policySessionOf(ctx); sess != nil {
 		whole, found, err := sess.StoredDashboard(ctx, urlPath)
 		if err != nil || !found {
 			return
@@ -729,7 +728,7 @@ func readDashSaveInput() (data []byte, proposed any, err error) {
 // diffDashSave is the structural diff of a save (D-301), or nil when the
 // stored config could not be read. A view the profile may not read is named by
 // index alone (D-302).
-func diffDashSave(urlPath string, state dashboardConfigState, stored json.RawMessage, proposed any) (*dashdiff.Result, error) {
+func diffDashSave(ctx context.Context, urlPath string, state dashboardConfigState, stored json.RawMessage, proposed any) (*dashdiff.Result, error) {
 	if state == dashConfigUnclassifiable {
 		return nil, nil //nolint:nilnil // unreadable: the preview says the diff is unavailable
 	}
@@ -741,7 +740,7 @@ func diffDashSave(urlPath string, state dashboardConfigState, stored json.RawMes
 		}
 	}
 	var opts dashdiff.Options
-	if sess := policySession; sess != nil {
+	if sess := policySessionOf(ctx); sess != nil {
 		opts.Opaque = func(v map[string]any) bool { return !sess.DashboardViewReadable(urlPath, v) }
 	}
 	r := dashdiff.Compare(storedDoc, proposed, opts)
@@ -830,18 +829,18 @@ func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
 	// for all of it when the config cannot be read. With no profile nothing
 	// is checked (D-58).
 	var note *planPolicyNote
-	if policySession != nil {
+	if policySessionOf(ctx) != nil {
 		planStored := stored // unreadable: nil, checked whole
 		if state == dashConfigAbsent {
 			planStored = reqmap.EmptyDashboard
 		}
 		plan := newWritePlan("save dashboard config").addDashboardSave(urlPath, planStored, data)
-		if note, err = checkWritePlan(w, !flagDashConfirm, plan); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagDashConfirm, plan); err != nil {
 			return err
 		}
 	}
 
-	diff, err := diffDashSave(urlPath, state, stored, proposed)
+	diff, err := diffDashSave(ctx, urlPath, state, stored, proposed)
 	if err != nil {
 		return err
 	}
@@ -1221,7 +1220,7 @@ func runDashReplace(ctx context.Context, w io.Writer, oldVal, newVal, urlPath st
 	// config it was made from, checked in the preview and again before the
 	// save. With no profile nothing is checked (D-58).
 	var note *planPolicyNote
-	if policySession != nil {
+	if policySessionOf(ctx) != nil {
 		// Diffed against the stored config as the request layer sees it, not
 		// the read the rewrite was made from: a view the profile may not read
 		// was dropped from that one (D-140), and saving without it deletes it
@@ -1230,7 +1229,7 @@ func runDashReplace(ctx context.Context, w io.Writer, oldVal, newVal, urlPath st
 			stored = raw
 		}
 		plan := newWritePlan("replace in dashboard "+dashDisplayPath(urlPath)).addDashboardSave(urlPath, stored, out)
-		if note, err = checkWritePlan(w, !flagDashConfirm, plan); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagDashConfirm, plan); err != nil {
 			return err
 		}
 	}
@@ -1294,7 +1293,7 @@ func runDashCreate(ctx context.Context, w io.Writer) error {
 	// The plan, checked in the preview and again before the create; nothing
 	// with no profile (D-58).
 	plan := newWritePlan("create dashboard").add(policy.Create, policy.KindDashboard, policyDashboardID(flagDashURLPath), "")
-	note, err := checkWritePlan(w, !flagDashConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagDashConfirm, plan)
 	if err != nil {
 		return err
 	}
@@ -1355,7 +1354,7 @@ func runDashDelete(ctx context.Context, w io.Writer, urlPath string) error {
 	// default dashboard is `dashboard:` however it is named. Nothing with no
 	// profile (D-58).
 	plan := newWritePlan("delete dashboard").add(policy.Delete, policy.KindDashboard, policyDashboardID(urlPath), "")
-	note, err := checkWritePlan(w, !flagDashConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagDashConfirm, plan)
 	if err != nil {
 		return err
 	}

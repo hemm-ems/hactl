@@ -168,9 +168,7 @@ func svcPolicy(lines ...string) string {
 func planOf(t *testing.T, dir string, args ...string) ([]string, string, error) {
 	t.Helper()
 	rec := &coverageRecorder{}
-	policyRecorder = rec
-	defer func() { policyRecorder = nil }()
-	out, err := runPolicyCLI(t, dir, args...)
+	out, err := runPolicyCLIRecorded(t, rec, dir, args...)
 	got := make([]string, 0, len(rec.plan))
 	for _, c := range rec.plan {
 		s := c.String()

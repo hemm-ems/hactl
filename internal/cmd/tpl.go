@@ -12,8 +12,6 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/hemm-ems/hactl/internal/config"
-	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 )
 
@@ -114,7 +112,7 @@ func init() {
 // companion returns the definition as YAML text in resp.Content.
 func runTplCat(ctx context.Context, w io.Writer, tplRef string) error {
 	markStructuredOutput()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -186,12 +184,12 @@ func runTplEval(ctx context.Context, w io.Writer, args []string) error {
 		return err
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	result, err := client.RenderTemplate(ctx, tpl)
 	if err != nil {
 		return fmt.Errorf("rendering template: %w", err)
@@ -272,7 +270,7 @@ func runTplCreate(ctx context.Context, w io.Writer) error {
 
 	// The plan: create on every unique_id the file declares; an entity
 	// without one has no address, so the create is refused (D-78).
-	note, err := checkWritePlan(w, !flagTplConfirm, tplCreatePlan(content).addCandidate(ctx, "template", []byte(content)))
+	note, err := checkWritePlan(ctx, w, !flagTplConfirm, tplCreatePlan(content).addCandidate(ctx, "template", []byte(content)))
 	if err != nil {
 		return err
 	}
@@ -350,7 +348,7 @@ func templateShape(kind tplKind) string {
 }
 
 func runTplDelete(ctx context.Context, w io.Writer, tplRef string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -384,7 +382,7 @@ func runTplDelete(ctx context.Context, w io.Writer, tplRef string) error {
 	orphans := target.EntityIDs
 
 	// The plan: delete on the template + the registry cleanup that follows it.
-	note, err := checkWritePlan(w, !flagTplConfirm, deletePlan("delete template", policy.KindTemplate, uniqueID, orphans...))
+	note, err := checkWritePlan(ctx, w, !flagTplConfirm, deletePlan("delete template", policy.KindTemplate, uniqueID, orphans...))
 	if err != nil {
 		return err
 	}

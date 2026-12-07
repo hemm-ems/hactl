@@ -24,7 +24,7 @@ import (
 // the plan as a fail-closed denial. With no profile in effect it asks nothing
 // and adds nothing (D-58).
 func (p *writePlan) addRequestMapping(ctx context.Context, req request.Request) *writePlan {
-	sess := policySession
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return p
 	}
@@ -79,8 +79,8 @@ func configFlowPlan(action string, options bool) *writePlan {
 // quote, or nil when the probe may run (or no profile is in effect, D-58). The
 // decision is audited like any plan check. Any other failure to decide skips
 // the probe too — it never runs unchecked.
-func checkProbePlan(p *writePlan) *enforce.DeniedError {
-	sess := policySession
+func checkProbePlan(ctx context.Context, p *writePlan) *enforce.DeniedError {
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return nil
 	}

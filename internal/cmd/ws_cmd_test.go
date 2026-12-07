@@ -1863,7 +1863,7 @@ func TestRunTplEval_Basic(t *testing.T) {
 	buf.Reset()
 	rootCmd.SetOut(&buf)
 	rootCmd.SetArgs([]string{"tpl", "eval", "{{ states('sensor.x') }}", "--dir", ts.dir})
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("tpl eval failed: %v", err)
 	}
 	out := buf.String()

@@ -361,9 +361,7 @@ func TestRegistryFamilyPlansAreTheManualsTable(t *testing.T) {
 			}
 			for _, args := range runs {
 				rec := &coverageRecorder{}
-				policyRecorder = rec
-				out, err := runPolicyCLI(t, rig.dir, args...)
-				policyRecorder = nil
+				out, err := runPolicyCLIRecorded(t, rec, rig.dir, args...)
 				if err != nil {
 					t.Fatalf("%v: %v\n%s", args, err, out)
 				}

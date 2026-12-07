@@ -81,7 +81,7 @@ func runConfigTrashEmpty(ctx context.Context, w io.Writer, older string) error {
 	if err != nil {
 		return trashEmptyError(err, false)
 	}
-	note, err := checkWritePlan(w, !flagConfigConfirm, trashEmptyPlan(dry))
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, trashEmptyPlan(dry))
 	if err != nil {
 		return err
 	}

@@ -55,7 +55,7 @@ var policyShowCmd = &cobra.Command{
 		"profiles. A broken file is reported problem by problem (exit 1). --as <profile> is a read-only what-if.",
 	Args: takesNone(),
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return runPolicyShow(cmd.OutOrStdout(), flagPolicyAs, cmd.Flags().Changed("as"), flagPolicyFile)
+		return runPolicyShow(cmd.Context(), cmd.OutOrStdout(), flagPolicyAs, cmd.Flags().Changed("as"), flagPolicyFile)
 	},
 }
 
@@ -104,8 +104,8 @@ func init() {
 
 // policyInstanceDir resolves the instance the same way every other command
 // does — the policy belongs to the instance whose .env hactl would use.
-func policyInstanceDir() (*config.Config, error) {
-	return config.Load(flagDir)
+func policyInstanceDir(ctx context.Context) (*config.Config, error) {
+	return sessionOf(ctx).Config()
 }
 
 // loadPolicyView loads the policy — the draft at file when one is named
@@ -221,8 +221,8 @@ type policyShowDoc struct {
 	Draft bool `json:"draft"`
 }
 
-func runPolicyShow(w io.Writer, as string, asSet bool, file string) error {
-	cfg, err := policyInstanceDir()
+func runPolicyShow(ctx context.Context, w io.Writer, as string, asSet bool, file string) error {
+	cfg, err := policyInstanceDir(ctx)
 	if err != nil {
 		return err
 	}
@@ -512,7 +512,7 @@ func runPolicyCheck(ctx context.Context, w io.Writer, resource, verb, as string,
 		}
 		verbs = []policy.Verb{v}
 	}
-	cfg, err := policyInstanceDir()
+	cfg, err := policyInstanceDir(ctx)
 	if err != nil {
 		return err
 	}
@@ -792,11 +792,11 @@ const (
 // session filters the reads); nothing when the instance requires a profile
 // and has none, or its policy.yaml is broken — lint cannot know what the
 // caller may read, so it names nothing from the instance.
-func lintInventoryMode(dir string) string {
+func lintInventoryMode(ctx context.Context, dir string) string {
 	if ownerTerminalCheck() {
 		return lintInventoryInstance
 	}
-	if policySession != nil {
+	if policySessionOf(ctx) != nil {
 		return lintInventoryReadable
 	}
 	active, err := policy.Load(dir)
@@ -820,7 +820,7 @@ func (e *policyLintError) Error() string {
 func (e *policyLintError) ExitCode() int { return 1 }
 
 func runPolicyLint(ctx context.Context, w io.Writer, allowPartial bool, file string) error {
-	cfg, err := policyInstanceDir()
+	cfg, err := policyInstanceDir(ctx)
 	if err != nil {
 		return err
 	}
@@ -837,7 +837,7 @@ func runPolicyLint(ctx context.Context, w io.Writer, allowPartial bool, file str
 		return err
 	default:
 		doc.File, doc.Exists, doc.Valid = pol.Source(), pol.Exists(), true
-		doc.Inventory = lintInventoryMode(cfg.Dir)
+		doc.Inventory = lintInventoryMode(ctx, cfg.Dir)
 		var inv policy.Inventory
 		if pol.Exists() && doc.Inventory != lintInventoryNotChecked {
 			hi := &haInventory{ctx: ctx, cfg: cfg}

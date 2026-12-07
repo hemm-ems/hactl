@@ -238,6 +238,16 @@ func runRootCapture(t *testing.T, args ...string) (string, error) {
 		rootCmd.SetErr(nil)
 		resetSubcommandFlags()
 	})
-	err := rootCmd.Execute()
+	err := executeRoot()
 	return buf.String(), err
+}
+
+// executeRoot runs rootCmd as an entry point runs it — around a session it
+// ends afterwards — for tests that drive cobra directly rather than through
+// Execute or RunWithOutputContext. A session nobody ends keeps its write lock
+// and its policy gate until the process exits (D-391).
+func executeRoot() error {
+	s := newSession(context.Background())
+	defer s.end()
+	return rootCmd.ExecuteContext(withSession(context.Background(), s))
 }

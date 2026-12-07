@@ -83,7 +83,7 @@ type helperStorageSession struct {
 }
 
 func openHelperStorage(ctx context.Context) (*helperStorageSession, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func openHelperStorage(ctx context.Context) (*helperStorageSession, error) {
 	if err := ws.Connect(ctx); err != nil {
 		return nil, fmt.Errorf("connecting to HA: %w", err)
 	}
-	return &helperStorageSession{ws: ws, client: haapi.New(cfg.URL, cfg.Token), cfg: cfg}, nil
+	return &helperStorageSession{ws: ws, client: sessionOf(ctx).restFor(cfg), cfg: cfg}, nil
 }
 
 func (s *helperStorageSession) close() { _ = s.ws.Close() }
@@ -181,7 +181,7 @@ func (s *helperStorageSession) registeredHelperEntity(ctx context.Context, domai
 // The input has been read and its key checked; body is the mapping under it.
 func runHelperCreateStorage(ctx context.Context, w io.Writer, domain, key string, body map[string]any, size int) error {
 	rename := helperStorageNeedsRename(key, body)
-	note, err := checkWritePlan(w, !flagHelperConfirm, helperStorageCreatePlan(domain, key, rename))
+	note, err := checkWritePlan(ctx, w, !flagHelperConfirm, helperStorageCreatePlan(domain, key, rename))
 	if err != nil {
 		return err
 	}
@@ -340,7 +340,7 @@ func helperStorageBackup(dir string, t helperStorageTarget) (string, error) {
 // state went with it. Home Assistant removes both itself, so there is no
 // registry cleanup to send.
 func runHelperDeleteStorage(ctx context.Context, w io.Writer, s *helperStorageSession, t helperStorageTarget) error {
-	note, err := checkWritePlan(w, !flagHelperConfirm,
+	note, err := checkWritePlan(ctx, w, !flagHelperConfirm,
 		deletePlan("delete helper", policy.KindHelper, t.domain+"/"+t.itemID, t.entityID))
 	if err != nil {
 		return err

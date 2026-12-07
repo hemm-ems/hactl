@@ -93,7 +93,7 @@ func runConfigRm(ctx context.Context, w io.Writer, arg string) error {
 	if err != nil {
 		return configRmError(path, err, false)
 	}
-	note, err := checkWritePlan(w, !flagConfigConfirm, configRmPlan(path, plan))
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, configRmPlan(path, plan))
 	if err != nil {
 		return err
 	}

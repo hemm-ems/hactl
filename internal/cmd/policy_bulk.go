@@ -94,7 +94,7 @@ type refCheckedPlan struct {
 // effect it reads nothing and returns nil.
 func addRefReplace(ctx context.Context, p *writePlan, cc *companion.Client, oldVal, newVal string,
 	changes []companion.RefChange, dashboards []dashReplacePlan) *refCheckedPlan {
-	sess := policySession
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return nil
 	}
@@ -252,12 +252,12 @@ func (r *refPlacer) owners(ctx context.Context, ch companion.RefChange, oldVal, 
 // answer. With no profile it checks nothing and returns nil.
 func checkRefReplacePlan(ctx context.Context, w io.Writer, cc *companion.Client, oldVal, newVal string,
 	changes []companion.RefChange, dashboards []dashReplacePlan, dryRun bool) (*refCheckedPlan, error) {
-	if policySession == nil {
+	if policySessionOf(ctx) == nil {
 		return nil, nil //nolint:nilnil // no profile in effect: nothing is checked (D-58)
 	}
 	plan := newWritePlan(refReplaceAction(oldVal, newVal))
 	checked := addRefReplace(ctx, plan, cc, oldVal, newVal, changes, dashboards)
-	note, err := checkWritePlan(w, dryRun, plan)
+	note, err := checkWritePlan(ctx, w, dryRun, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -272,8 +272,8 @@ func checkRefReplacePlan(ctx context.Context, w io.Writer, cc *companion.Client,
 // policy_denied, each such file denied with `fail-closed: written outside the
 // checked plan` and listed in `written` — or nil when everything written was
 // checked (and always with no profile, or no checked plan).
-func writtenOutsidePlan(action string, checked *refCheckedPlan, written []companion.RefChange) *enforce.DeniedError {
-	sess := policySession
+func writtenOutsidePlan(ctx context.Context, action string, checked *refCheckedPlan, written []companion.RefChange) *enforce.DeniedError {
+	sess := policySessionOf(ctx)
 	if sess == nil || checked == nil {
 		return nil
 	}

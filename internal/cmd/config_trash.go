@@ -144,7 +144,7 @@ func runConfigTrashRestore(ctx context.Context, w io.Writer, trashID string) err
 	if err != nil {
 		return configTrashError(action, err, "")
 	}
-	note, err := checkWritePlan(w, !flagConfigConfirm, trashRestorePlan(dry))
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, trashRestorePlan(dry))
 	if err != nil {
 		return err
 	}

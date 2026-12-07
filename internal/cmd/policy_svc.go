@@ -46,7 +46,7 @@ func scriptApplyPlan(ctx context.Context, scriptID string) *writePlan {
 // script entity whose config key could be read). With no profile in effect it
 // adds nothing (D-58).
 func (p *writePlan) addScriptRun(ctx context.Context, entityID string) *writePlan {
-	if policySession == nil {
+	if policySessionOf(ctx) == nil {
 		return p
 	}
 	p.addServiceCall(ctx, "script", "turn_on", scriptRunData(entityID))

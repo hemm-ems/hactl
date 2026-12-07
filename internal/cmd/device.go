@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
@@ -116,7 +115,7 @@ func runDeviceSetArea(ctx context.Context, w io.Writer, deviceRef, area string) 
 		return err
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -156,7 +155,7 @@ func runDeviceSetArea(ctx context.Context, w io.Writer, deviceRef, area string) 
 	if flagDeviceAreaClear {
 		action = "clear device area"
 	}
-	note, err := checkWritePlan(w, !flagDeviceConfirm, newWritePlan(action).add(policy.Edit, policy.KindDevice, device.ID, "registry/area_id").
+	note, err := checkWritePlan(ctx, w, !flagDeviceConfirm, newWritePlan(action).add(policy.Edit, policy.KindDevice, device.ID, "registry/area_id").
 		addRegistryReach(ctx, enforce.RegistryChange{DeviceID: device.ID, AreaSet: true, AreaID: areaEntry.AreaID}))
 	if err != nil {
 		return err
@@ -237,7 +236,7 @@ func runDeviceSetLabel(ctx context.Context, w io.Writer, deviceRef string, label
 			"(use 'label ls' to see available labels)")
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -279,7 +278,7 @@ func runDeviceSetLabel(ctx context.Context, w io.Writer, deviceRef string, label
 	// The plan (H-29): the device's labels field (--remove writes it too).
 	plan := newWritePlan("set device labels").add(policy.Edit, policy.KindDevice, device.ID, "registry/labels").
 		addRegistryReach(ctx, enforce.RegistryChange{DeviceID: device.ID, Labels: &final})
-	note, err := checkWritePlan(w, !flagDeviceConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagDeviceConfirm, plan)
 	if err != nil {
 		return err
 	}
@@ -329,7 +328,7 @@ type deviceRegistryContext struct {
 
 func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 	ctx := cmd.Context()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -394,7 +393,7 @@ func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 }
 
 func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}

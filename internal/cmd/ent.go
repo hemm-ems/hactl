@@ -208,12 +208,12 @@ type entityState struct {
 
 func runEntLs(cmd *cobra.Command, w io.Writer) error {
 	ctx := cmd.Context()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	data, err := client.GetStates(ctx)
 	if err != nil {
 		return fmt.Errorf("fetching states: %w", err)
@@ -501,12 +501,12 @@ func writeEntShowRegistryLines(w io.Writer, rc *registryContext, entityID string
 }
 
 func runEntShow(ctx context.Context, w io.Writer, entityID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	ent, err := fetchEntityState(ctx, client, entityID)
 	if err != nil {
 		return err
@@ -669,7 +669,7 @@ func runEntHist(ctx context.Context, w, errW io.Writer, entityID string) error {
 		return err
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -696,7 +696,7 @@ func runEntHist(ctx context.Context, w, errW io.Writer, entityID string) error {
 		return runEntHistStats(ctx, w, errW, cfg, entityID, startTime, now, sinceDur)
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// If --attr is set, fetch attribute history instead of state history
 	if flagEntAttr != "" {
@@ -833,7 +833,7 @@ func runEntHistAttr(ctx context.Context, w io.Writer, client *haapi.Client, enti
 }
 
 func runEntAnomalies(ctx context.Context, w io.Writer, entityID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -846,7 +846,7 @@ func runEntAnomalies(ctx context.Context, w io.Writer, entityID string) error {
 	now := time.Now()
 	startTime := now.Add(-sinceDur)
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	points, err := fetchHistoryPoints(ctx, client, entityID, startTime, now)
 	if err != nil {
 		return err
@@ -1666,7 +1666,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 	// is asked or checked (D-58).
 	var note *planPolicyNote
 	var checked *refCheckedPlan
-	if policySession != nil {
+	if policySessionOf(ctx) != nil {
 		plan := newWritePlan("rename entity").
 			add(policy.Edit, policy.KindEntity, oldID, "registry/entity_id").
 			add(policy.Create, policy.KindEntity, newID, "").
@@ -1674,7 +1674,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 		if checked, err = addRenameReferences(ctx, plan, src, oldID, newID); err != nil {
 			return err
 		}
-		if note, err = checkWritePlan(w, !flagEntConfirm, plan); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagEntConfirm, plan); err != nil {
 			return err
 		}
 	}
@@ -1824,7 +1824,7 @@ func runEntSetLabel(ctx context.Context, w io.Writer, entityID string, labels []
 			"(use 'label ls' to see available labels)")
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -1876,7 +1876,7 @@ func runEntSetLabel(ctx context.Context, w io.Writer, entityID string, labels []
 	// (assigning a label does not edit it). --remove writes the same field.
 	plan := newWritePlan("set entity labels").add(policy.Edit, policy.KindEntity, entityID, "registry/labels").
 		addRegistryReach(ctx, enforce.RegistryChange{EntityID: entityID, Labels: &final})
-	note, err := checkWritePlan(w, !flagEntConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagEntConfirm, plan)
 	if err != nil {
 		return err
 	}
@@ -1935,7 +1935,7 @@ func runEntSetArea(ctx context.Context, w io.Writer, entityID, area string) erro
 		return err
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -1976,7 +1976,7 @@ func runEntSetArea(ctx context.Context, w io.Writer, entityID, area string) erro
 	if flagEntAreaClear {
 		action = "clear entity area"
 	}
-	note, err := checkWritePlan(w, !flagEntConfirm, newWritePlan(action).add(policy.Edit, policy.KindEntity, entityID, "registry/area_id").
+	note, err := checkWritePlan(ctx, w, !flagEntConfirm, newWritePlan(action).add(policy.Edit, policy.KindEntity, entityID, "registry/area_id").
 		addRegistryReach(ctx, enforce.RegistryChange{EntityID: entityID, AreaSet: true, AreaID: areaEntry.AreaID}))
 	if err != nil {
 		return err
@@ -2111,12 +2111,12 @@ type relatedEntry struct {
 }
 
 func runEntRelated(ctx context.Context, w io.Writer, entityID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Fetch all states for automation scanning
 	statesData, err := client.GetStates(ctx)

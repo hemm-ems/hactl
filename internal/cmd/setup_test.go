@@ -273,7 +273,7 @@ func TestSetup_PromptsNotBuffered(t *testing.T) {
 	_, _ = fmt.Fprintf(pw, "%s\ntest-token-abc\n", srv.URL)
 	_ = pw.Close()
 
-	_ = rootCmd.Execute()
+	_ = executeRoot()
 
 	// setup must not have written to the cobra buffer — it writes to os.Stdout
 	// directly so prompts are visible immediately in interactive use.

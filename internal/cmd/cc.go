@@ -78,12 +78,12 @@ type ccInfo struct {
 }
 
 func runCCLs(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	components, err := fetchCustomComponents(ctx, cfg, client)
 	if err != nil {
 		return err
@@ -113,12 +113,12 @@ func runCCLs(ctx context.Context, w io.Writer) error {
 }
 
 func runCCShow(ctx context.Context, w io.Writer, name string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	components, err := fetchCustomComponents(ctx, cfg, client)
 	if err != nil {
 		return err
@@ -184,7 +184,7 @@ func runCCShow(ctx context.Context, w io.Writer, name string) error {
 }
 
 func runCCLogs(ctx context.Context, w io.Writer, name string, sinceSet bool) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func runCCLogs(ctx context.Context, w io.Writer, name string, sinceSet bool) err
 	// (finding #18), which is H-22's rule at the boundary and D-19 in
 	// docs/decisions.md: within a family that resolves a name, every member
 	// resolves it.
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	components, err := fetchCustomComponents(ctx, cfg, client)
 	if err != nil {
 		return err
