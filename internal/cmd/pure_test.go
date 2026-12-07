@@ -751,8 +751,8 @@ func TestRenderStateAnomalies_AnomalyDetected(t *testing.T) {
 
 func TestTruncationHint_LogCmd(t *testing.T) {
 	got := truncationHint("hactl log")
-	if !strings.Contains(got, "--errors") {
-		t.Errorf("truncationHint(log) = %q, want hint with --errors", got)
+	if !strings.Contains(got, "--level") {
+		t.Errorf("truncationHint(log) = %q, want hint with --level", got)
 	}
 }
 

@@ -34,7 +34,7 @@ var flagScriptConfirm bool
 
 var scriptCmd = family(&cobra.Command{
 	Use:   "script",
-	Short: "Inspect HA scripts",
+	Short: "Manage, inspect and run HA scripts",
 	Long:  "List, inspect, diff, apply, and run Home Assistant scripts.",
 })
 

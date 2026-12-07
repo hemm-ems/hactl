@@ -42,7 +42,7 @@ func TestConfigEntries_JSON(t *testing.T) {
 // TestConfigEntries_DomainFilter verifies --domain filter works.
 func TestConfigEntries_DomainFilter(t *testing.T) {
 	// "sun" is a default integration, should have a config entry
-	out, err := runHactlErr(t, "config", "entries", "--domain", "sun")
+	out, err := runHactlErr(t, "config", "entries", "--integration", "sun")
 	if err != nil {
 		t.Skipf("config entries --domain sun failed: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestConfigEntries_DomainFilter(t *testing.T) {
 
 // TestConfigEntries_DomainFilter_NoMatch verifies --domain with no match.
 func TestConfigEntries_DomainFilter_NoMatch(t *testing.T) {
-	out := runHactl(t, "config", "entries", "--domain", "nonexistent_integration_xyz")
+	out := runHactl(t, "config", "entries", "--integration", "nonexistent_integration_xyz")
 	assertContains(t, out, "no config entries")
 }
 
@@ -100,7 +100,7 @@ func TestConfigFlowStartRejectsUnknownDomain(t *testing.T) {
 
 // TestConfigOptions_InvalidEntry tests options flow with invalid entry ID.
 func TestConfigOptions_InvalidEntry(t *testing.T) {
-	_, err := runHactlErr(t, "config", "options", "invalid_entry_that_does_not_exist", "--confirm")
+	_, err := runHactlErr(t, "config", "flow-start", "--options", "invalid_entry_that_does_not_exist", "--confirm")
 	if err == nil {
 		t.Error("expected error for invalid entry_id, got nil")
 	}

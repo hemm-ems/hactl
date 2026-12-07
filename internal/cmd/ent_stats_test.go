@@ -50,10 +50,10 @@ func statsRigState(entityID string) map[string]http.HandlerFunc {
 
 func withEntHistFlags(t *testing.T, since string, stats bool, period string) {
 	t.Helper()
-	oldSince, oldStats, oldPeriod, oldJSON := flagSince, flagEntStats, flagEntPeriod, flagJSON
-	flagSince, flagEntStats, flagEntPeriod = since, stats, period
+	oldSince, oldStats, oldPeriod, oldJSON := flagSince, flagEntLongTerm, flagEntPeriod, flagJSON
+	flagSince, flagEntLongTerm, flagEntPeriod = since, stats, period
 	t.Cleanup(func() {
-		flagSince, flagEntStats, flagEntPeriod, flagJSON = oldSince, oldStats, oldPeriod, oldJSON
+		flagSince, flagEntLongTerm, flagEntPeriod, flagJSON = oldSince, oldStats, oldPeriod, oldJSON
 	})
 }
 
@@ -89,9 +89,9 @@ func TestEntHistStatsFlagContract(t *testing.T) {
 		id     string
 		want   string
 	}{
-		{"period without stats", false, "day", "sensor.x", "add --stats"},
+		{"period without stats", false, "day", "sensor.x", "add --long-term"},
 		{"unknown period", true, "fortnight", "sensor.x", "invalid --period"},
-		{"external id without stats", false, "", "tibber:energy_x", "--stats"},
+		{"external id without stats", false, "", "tibber:energy_x", "--long-term"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withEntHistFlags(t, "24h", tc.stats, tc.period)
@@ -109,11 +109,11 @@ func TestEntHistStatsFlagContract(t *testing.T) {
 // exclusion is cobra's, so it only exists there.
 func TestEntHistStatsRefusesAttrAndResample(t *testing.T) {
 	for _, extra := range [][]string{{"--attr", "brightness"}, {"--resample", "1h"}} {
-		args := append([]string{"hactl", "ent", "hist", "sensor.x", "--stats"}, extra...)
+		args := append([]string{"hactl", "ent", "hist", "sensor.x", "--long-term"}, extra...)
 		var buf bytes.Buffer
 		err := RunWithOutputContext(context.Background(), args, &buf)
-		if err == nil || !strings.Contains(err.Error(), "stats") {
-			t.Errorf("%v: err = %v, want a refusal naming --stats", args, err)
+		if err == nil || !strings.Contains(err.Error(), "long-term") {
+			t.Errorf("%v: err = %v, want a refusal naming --long-term", args, err)
 		}
 	}
 }
@@ -132,7 +132,7 @@ func TestEntHistStatsRendersMeanStatistic(t *testing.T) {
 
 	var buf bytes.Buffer
 	if err := runEntHist(context.Background(), &buf, io.Discard, "sensor.temp"); err != nil {
-		t.Fatalf("runEntHist --stats: %v", err)
+		t.Fatalf("runEntHist --long-term: %v", err)
 	}
 	out := buf.String()
 	for _, want := range []string{"long-term statistics (mean), period day, 2 rows (°C)", "mean", "min", "max", "21.50", "19.00", "24.25"} {
@@ -166,7 +166,7 @@ func TestEntHistStatsRendersSumStatisticAsJSON(t *testing.T) {
 
 	var buf bytes.Buffer
 	if err := runEntHist(context.Background(), &buf, io.Discard, "sensor.meter"); err != nil {
-		t.Fatalf("runEntHist --stats --json: %v", err)
+		t.Fatalf("runEntHist --long-term --json: %v", err)
 	}
 	var rows []map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &rows); err != nil {
@@ -276,7 +276,7 @@ func TestEntHistNotesStatisticsReachingFurther(t *testing.T) {
 		t.Fatalf("runEntHist: %v", err)
 	}
 	for _, want := range []string{"note: recorder history starts", "long-term statistics start ",
-		"hactl ent hist sensor.temp --since 90d --stats"} {
+		"hactl ent hist sensor.temp --since 90d --long-term"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("text output missing %q:\n%s", want, out.String())
 		}
@@ -305,7 +305,7 @@ func TestEntHistNotesStatisticsReachingFurther(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil {
 		t.Errorf("--json stdout is not one JSON document: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(errOut.String(), "--stats") {
+	if !strings.Contains(errOut.String(), "--long-term") {
 		t.Errorf("--json did not carry the note on stderr: %q", errOut.String())
 	}
 }
@@ -357,7 +357,7 @@ func TestEntShowNamesStatistics(t *testing.T) {
 		wantText string
 		wantJSON func(map[string]any) error
 	}{
-		{"mean", meanMetadata("light.kitchen"), "statistics:   mean °C (ent hist --stats)", func(m map[string]any) error {
+		{"mean", meanMetadata("light.kitchen"), "statistics:   mean °C (ent hist --long-term)", func(m map[string]any) error {
 			s, ok := m["statistics"].(map[string]any)
 			if !ok || s["kind"] != "mean" || s["unit"] != "°C" {
 				return fmt.Errorf("statistics = %v", m["statistics"])
@@ -490,7 +490,7 @@ func TestEntHistStatsNamesTheRealCauseOfMissingStatistics(t *testing.T) {
 }
 
 // TestEntHistStatsLowercasesTheID: HA's state API is case-insensitive, its
-// statistics API is not; `SENSOR.X --stats` found the entity and then denied
+// statistics API is not; `SENSOR.X --long-term` found the entity and then denied
 // it had statistics.
 func TestEntHistStatsLowercasesTheID(t *testing.T) {
 	start := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC).UnixMilli()
@@ -538,7 +538,7 @@ func TestEntHistStatsEmptyWindowNamesTheNewestRow(t *testing.T) {
 	t.Cleanup(func() { _ = ws.Close() })
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 	hint := newestStatisticHint(context.Background(), ws, "sensor.old", now)
-	if !strings.Contains(hint, "hactl ent hist sensor.old --stats --since 1459d") {
+	if !strings.Contains(hint, "hactl ent hist sensor.old --long-term --since 1459d") {
 		t.Errorf("hint = %q, want a --since reaching the newest row", hint)
 	}
 	if ts.lastParams("recorder/statistics_during_period")["period"] != "hour" {
@@ -566,7 +566,7 @@ func TestEntHistUnknownEntityPointsAtItsStatistics(t *testing.T) {
 	if err == nil {
 		t.Fatal("unknown entity answered nil")
 	}
-	for _, want := range []string{"no live state", "it has long-term statistics", "hactl ent hist sensor.gone --stats --since 401d"} {
+	for _, want := range []string{"no live state", "it has long-term statistics", "hactl ent hist sensor.gone --long-term --since 401d"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q: %v", want, err)
 		}
@@ -574,7 +574,7 @@ func TestEntHistUnknownEntityPointsAtItsStatistics(t *testing.T) {
 }
 
 // TestEntHistFailedHistoryPointsAtStatistics: a 60d window over a busy sensor
-// answered 504 three times in 272s on the live instance; --stats answered the
+// answered 504 three times in 272s on the live instance; --long-term answered the
 // same window in 0.1s.
 func TestEntHistFailedHistoryPointsAtStatistics(t *testing.T) {
 	start := time.Now().Add(-2 * time.Hour).Truncate(time.Hour)
@@ -592,7 +592,7 @@ func TestEntHistFailedHistoryPointsAtStatistics(t *testing.T) {
 	withEntHistFlags(t, "60d", false, "")
 
 	err := runEntHist(context.Background(), io.Discard, io.Discard, "sensor.busy")
-	if err == nil || !strings.Contains(err.Error(), "hactl ent hist sensor.busy --stats --since 60d") {
-		t.Errorf("err = %v, want a pointer to --stats over the same window", err)
+	if err == nil || !strings.Contains(err.Error(), "hactl ent hist sensor.busy --long-term --since 60d") {
+		t.Errorf("err = %v, want a pointer to --long-term over the same window", err)
 	}
 }

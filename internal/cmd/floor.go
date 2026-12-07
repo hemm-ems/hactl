@@ -36,7 +36,7 @@ var flagFloorConfirm bool
 
 var floorCreateCmd = &cobra.Command{
 	Use:   "create <name>",
-	Short: "Create a new floor",
+	Short: "Create a new floor (dry-run by default)",
 	Long:  "Create a floor in the Home Assistant floor registry.",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

@@ -92,7 +92,7 @@ func TestEntLsOwnershipMatchesTheRegistry(t *testing.T) {
 		}
 	}
 	var narrowed []map[string]any
-	if err := json.Unmarshal([]byte(runHactl(t, "ent", "ls", "--platform", platform, "--json")), &narrowed); err != nil {
+	if err := json.Unmarshal([]byte(runHactl(t, "ent", "ls", "--integration", platform, "--json")), &narrowed); err != nil {
 		t.Fatal(err)
 	}
 	want := 0

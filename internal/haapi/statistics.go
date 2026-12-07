@@ -12,7 +12,7 @@ import (
 )
 
 // Long-term statistics — the hourly (and 5-minute) aggregates HA's recorder
-// keeps after the raw state history is purged, read by `ent hist --stats`
+// keeps after the raw state history is purged, read by `ent hist --long-term`
 // (D-47, SPEC-ent-stats.md).
 // WS commands: recorder/get_statistics_metadata, recorder/statistics_during_period.
 // Source: homeassistant/components/recorder/websocket_api.py.

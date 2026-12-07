@@ -47,7 +47,7 @@ func TestCacheClearAndStatus(t *testing.T) {
 	// silently — leaving the shared cache synced for every test after it.
 	writeSystemLogWarning(t, "hactl cache test: a warning to mint a stable id from")
 	runHactl(t, "cache", "refresh")
-	runHactl(t, "log", "--errors", "--warnings")
+	runHactl(t, "log", "--level", "warning")
 
 	idsPath := filepath.Join(ha.Dir(), "cache", "ids.json")
 	if _, err := os.Stat(idsPath); err != nil {

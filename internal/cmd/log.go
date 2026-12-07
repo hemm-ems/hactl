@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ import (
 var (
 	flagLogErrors    bool
 	flagLogWarnings  bool
+	flagLogLevel     string
 	flagLogUnique    bool
 	flagLogComponent string
 )
@@ -49,7 +51,7 @@ var logCmd = &cobra.Command{
 }
 
 var logShowCmd = &cobra.Command{
-	Use:   "show <log-id>",
+	Use:   "show <log_id>",
 	Short: "Show log entry details",
 	Long:  "Display full details for a specific log entry by stable ID.",
 	Args:  takes(1),
@@ -59,8 +61,14 @@ var logShowCmd = &cobra.Command{
 }
 
 func init() {
-	logCmd.Flags().BoolVar(&flagLogErrors, "errors", false, "show only ERROR-level entries")
-	logCmd.Flags().BoolVar(&flagLogWarnings, "warnings", false, "show only WARNING-level entries (combine with --errors for both)")
+	logCmd.Flags().StringVar(&flagLogLevel, "level", "",
+		"show only entries at or above this level ("+strings.Join(logLevels, ", ")+")")
+	// The old pair said a minimum level two other ways (D-381); one release,
+	// deprecated, filtering exactly as before (D-379).
+	logCmd.Flags().BoolVar(&flagLogErrors, "errors", false, "")
+	logCmd.Flags().BoolVar(&flagLogWarnings, "warnings", false, "")
+	deprecateFlag(logCmd, "errors", "--level error", "it also shows higher levels")
+	deprecateFlag(logCmd, "warnings", "--level warning", "it also shows higher levels")
 	logCmd.Flags().BoolVar(&flagLogUnique, "unique", false, "deduplicate identical messages")
 	logCmd.Flags().StringVar(&flagLogComponent, "component", "", "filter by component name")
 	logCmd.AddCommand(logShowCmd)
@@ -69,6 +77,11 @@ func init() {
 
 func runLog(cmd *cobra.Command, w io.Writer, sinceSet bool) error {
 	ctx := cmd.Context()
+	// A level that names nothing is refused before anything is fetched (H-25).
+	levels, err := logLevelFilter()
+	if err != nil {
+		return err
+	}
 	cfg, err := config.Load(flagDir)
 	if err != nil {
 		return err
@@ -87,16 +100,6 @@ func runLog(cmd *cobra.Command, w io.Writer, sinceSet bool) error {
 	// asking about rather than narrowing an answer within it.
 	total := len(entries)
 
-	// --errors and --warnings are additive: either alone narrows to that
-	// level; together they surface both (the "what went wrong" signal, since
-	// operational warnings like "skipping solve" never reach ERROR).
-	var levels []string
-	if flagLogErrors {
-		levels = append(levels, "ERROR")
-	}
-	if flagLogWarnings {
-		levels = append(levels, "WARNING")
-	}
 	entries = analyze.FilterByLevels(entries, levels...)
 	if flagLogComponent != "" {
 		entries = analyze.FilterByComponent(entries, flagLogComponent)
@@ -111,6 +114,37 @@ func runLog(cmd *cobra.Command, w io.Writer, sinceSet bool) error {
 	}
 
 	return renderLogEntries(w, cfg, entries)
+}
+
+// logLevels are the levels --level takes, lowest first: Home Assistant's
+// (Python's) logging levels, the same words `companion logs --level` takes.
+var logLevels = []string{"debug", "info", "warning", "error", "critical"}
+
+// logLevelFilter is the set of levels to keep. --level is a minimum (D-381):
+// `--level warning` keeps WARNING, ERROR and CRITICAL. The deprecated
+// --errors and --warnings keep exactly their own level, additively, as they
+// always did; --level beside either is refused by noteDeprecated.
+func logLevelFilter() ([]string, error) {
+	if flagLogLevel != "" {
+		i := slices.Index(logLevels, strings.ToLower(flagLogLevel))
+		if i < 0 {
+			return nil, &flagContractError{msg: fmt.Sprintf("invalid --level %q: use one of %s",
+				flagLogLevel, strings.Join(logLevels, ", "))}
+		}
+		var levels []string
+		for _, l := range logLevels[i:] {
+			levels = append(levels, strings.ToUpper(l))
+		}
+		return levels, nil
+	}
+	var levels []string
+	if flagLogErrors {
+		levels = append(levels, "ERROR")
+	}
+	if flagLogWarnings {
+		levels = append(levels, "WARNING")
+	}
+	return levels, nil
 }
 
 func renderDedupedLogs(w io.Writer, cfg *config.Config, entries []analyze.LogEntry) error {

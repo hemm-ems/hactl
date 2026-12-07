@@ -113,7 +113,7 @@ var statsCmd = family(&cobra.Command{
 		"they were compiled from is gone. `stats ls` lists them with the issues HA's own validation reports " +
 		"(Developer Tools → Statistics), `stats ls --orphaned` the ones no entity owns; `stats clear` deletes " +
 		"them and `stats merge` continues an old sensor's under its successor's id (both experimental, dry-run by " +
-		"default). Reading one statistic's rows is `ent hist <id> --stats`.",
+		"default). Reading one statistic's rows is `ent hist <id> --long-term`.",
 })
 
 var statsLsCmd = &cobra.Command{

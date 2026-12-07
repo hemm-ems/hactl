@@ -70,6 +70,11 @@ var rootCmd = family(&cobra.Command{
 // chain up to rootCmd, and Go rejects that as an initialization cycle.
 func rootPreRun(cmd *cobra.Command, args []string) error {
 	noteExperimental(cmd, mcpserver.Stderr(cmd.Context()))
+	// A deprecated spelling says so on stderr — never stdout, which is the
+	// answer (D-379) — and is refused beside its own replacement.
+	if err := noteDeprecated(cmd, mcpserver.Stderr(cmd.Context())); err != nil {
+		return err
+	}
 	// The domain check runs before the value is installed anywhere, so a
 	// duration that cannot bound a connection never reaches one: `--timeout
 	// -1s` used to arrive at net.Dialer as a deadline already in the past and
@@ -399,7 +404,7 @@ func writeEmptyJSONArray(w io.Writer) error {
 func truncationHint(cmdPath string) string {
 	switch {
 	case strings.HasSuffix(cmdPath, " log"):
-		return "try --component <name>, --errors, --warnings, or --unique to reduce output"
+		return "try --component <name>, --level warning, or --unique to reduce output"
 	case strings.HasSuffix(cmdPath, " ent ls"):
 		return "try --domain <d>, --area <a>, --label <l>, or --pattern <glob> to reduce output"
 	case strings.HasSuffix(cmdPath, " auto ls"):
@@ -621,7 +626,7 @@ func resetSubcommandFlags() {
 	flagEntDomain = ""
 	flagEntResample = ""
 	flagEntAttr = ""
-	flagEntStats = false
+	flagEntLongTerm = false
 	flagEntPeriod = ""
 	flagEntArea = ""
 	flagEntLabel = ""

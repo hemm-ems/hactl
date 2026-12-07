@@ -76,7 +76,7 @@ var flagTplDomain string
 var tplCmd = family(&cobra.Command{
 	Use:        "tpl",
 	SuggestFor: []string{"template", "templates"},
-	Short:      "Manage templates (eval, create, delete)",
+	Short:      "Evaluate Jinja templates; create, print and delete template entities",
 	Long:       "Evaluate Jinja2 templates and manage template sensor definitions.",
 })
 
@@ -92,7 +92,7 @@ var tplEvalCmd = &cobra.Command{
 
 var tplCatCmd = &cobra.Command{
 	Use:   "cat <unique_id>",
-	Short: "Print a template sensor's remote config as YAML",
+	Short: "Print a template entity's remote config as YAML",
 	Long:  "Fetch and print the current remote YAML definition of a template sensor (via the companion).",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -172,8 +172,8 @@ alarm_control_panel, event, image, device_tracker, update).`,
 
 var tplDeleteCmd = &cobra.Command{
 	Use:   "delete <unique_id>",
-	Short: "Delete a template sensor (dry-run by default)",
-	Long:  "Delete a template sensor from HA via the companion. Use --confirm to apply.",
+	Short: "Delete a template entity (dry-run by default)",
+	Long:  "Delete a template entity from HA via the companion. Use --confirm to apply.",
 	Args:  takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTplDelete(cmd.Context(), cmd.OutOrStdout(), args[0])

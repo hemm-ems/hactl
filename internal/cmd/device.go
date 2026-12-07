@@ -32,7 +32,7 @@ var flagDeviceConfirm bool
 
 var deviceCmd = family(&cobra.Command{
 	Use:   "device",
-	Short: "Browse, inspect, and place devices",
+	Short: "Browse, inspect, place, label and delete devices",
 	Long:  "List and inspect Home Assistant devices, and assign their area or labels.",
 })
 

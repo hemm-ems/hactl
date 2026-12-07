@@ -46,8 +46,9 @@ var (
 var entCmd = family(&cobra.Command{
 	Use:        "ent",
 	SuggestFor: []string{"entity", "entities", "states", "sensor", "sensors"},
-	Short:      "Browse and inspect entities",
-	Long:       "List, inspect, and analyze Home Assistant entities and their history.",
+	Short:      "Browse, inspect and manage entities (rename, area, labels, ghost delete)",
+	Long: "List, inspect, and analyze Home Assistant entities and their history; rename an entity with every " +
+		"reference, set its area and labels, and delete restored ghosts.",
 })
 
 var entLsCmd = &cobra.Command{
@@ -74,7 +75,7 @@ var entHistCmd = &cobra.Command{
 	Use:   "hist <entity_id>",
 	Short: "Show entity history",
 	Long: "Display entity time series, auto-resampled to ~50 points by default. " +
-		"--stats reads Home Assistant's long-term statistics instead (hourly aggregates kept after the " +
+		"--long-term reads Home Assistant's long-term statistics instead (hourly aggregates kept after the " +
 		"raw history is purged; also external statistic ids such as tibber:…).",
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,7 +137,9 @@ func init() {
 	entLsCmd.Flags().StringVar(&flagEntDomain, "domain", "", "filter entities by domain (e.g. sensor, binary_sensor)")
 	entLsCmd.Flags().StringVar(&flagEntArea, "area", "", "filter entities by area/room name (substring)")
 	entLsCmd.Flags().StringVar(&flagEntLabel, "label", "", "filter entities by label name (substring)")
-	entLsCmd.Flags().StringVar(&flagEntPlatform, "platform", "", "filter by integration platform from the entity registry (exact, e.g. hue, mqtt, template)")
+	entLsCmd.Flags().StringVar(&flagEntPlatform, "integration", "", "filter by integration: the entity registry's platform (exact, e.g. hue, mqtt, template)")
+	entLsCmd.Flags().StringVar(&flagEntPlatform, "platform", "", "")
+	deprecateFlag(entLsCmd, "platform", "--integration", "")
 	entLsCmd.Flags().StringVar(&flagEntDevice, "device", "", "filter by device: its ID exactly, or a substring of its name")
 	entLsCmd.Flags().Var(&flagEntDead, "dead", "show only entities with no valid state for this long, plus those the recorder cannot decide (e.g. 7d, at most 30d)")
 	entLsCmd.Flags().BoolVar(&flagEntRestored, "restored", false, "show only restored 'ghost' entities (state resurrected from the registry with no live entity — deleted or re-authored)")
@@ -348,7 +351,7 @@ func runEntLs(cmd *cobra.Command, w io.Writer) error {
 		Full:     flagFull,
 		JSON:     flagJSON,
 		Compact:  true,
-		MoreHint: "try --pattern '<glob>', --domain <d>, --area <a>, --label <l>, --platform <p>, --device <d>, --restored, --dead <dur>, or --top N",
+		MoreHint: "try --pattern '<glob>', --domain <d>, --area <a>, --label <l>, --integration <i>, --device <d>, --restored, --dead <dur>, or --top N",
 	})
 }
 
@@ -671,7 +674,7 @@ func runEntHist(ctx context.Context, w, errW io.Writer, entityID string) error {
 	now := time.Now()
 	startTime := now.Add(-sinceDur)
 
-	if flagEntStats {
+	if flagEntLongTerm {
 		return runEntHistStats(ctx, w, errW, cfg, entityID, startTime, now, sinceDur)
 	}
 
@@ -1423,7 +1426,7 @@ func entLsRegistry(ctx context.Context, cfg *config.Config) (*registryContext, e
 func registryFiltersAnswerable(rc *registryContext, rcErr error) error {
 	needs := []struct{ flag, value string }{
 		{"--area", flagEntArea}, {"--label", flagEntLabel},
-		{"--platform", flagEntPlatform}, {"--device", flagEntDevice},
+		{"--integration", flagEntPlatform}, {"--device", flagEntDevice},
 	}
 	for _, n := range needs {
 		if n.value == "" {

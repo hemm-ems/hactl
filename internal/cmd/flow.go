@@ -27,8 +27,9 @@ import (
 var configCmd = family(&cobra.Command{
 	Use:        "config",
 	SuggestFor: []string{"integrations", "integration", "entries"},
-	Short:      "Manage config entries and flows",
-	Long:       "List config entries and start, step through, and inspect config entry options flows and config flows.",
+	Short:      "Manage config entries and their flows, config files, and the trash",
+	Long: "List, show and delete config entries; start, step through and inspect config flows and options flows; " +
+		"read config files and blocks, remove them (rm, block-rm) and restore what rm moved into the trash.",
 })
 
 var flagConfigDomain string
@@ -37,7 +38,7 @@ var configEntriesCmd = &cobra.Command{
 	Use:   "entries",
 	Args:  takesNone(),
 	Short: "List config entries",
-	Long:  "List all config entries. Use --domain to filter by integration domain.",
+	Long:  "List all config entries. Use --integration to filter by integration (the entry's domain).",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigEntries(cmd, cmd.OutOrStdout())
 	},
@@ -63,15 +64,17 @@ var configShowCmd = &cobra.Command{
 	},
 }
 
-var configOptionsCmd = &cobra.Command{
-	Use:   "options <entry_id>",
-	Short: "Start an options flow for a config entry (dry-run by default)",
-	Long:  "Start an options flow for an existing config entry. Returns the flow ID and initial step schema. Dry-run by default: previews the intent without starting the flow; use --confirm to start.",
-	Args:  takes(1),
+// configOptionsCmd is the deprecated spelling of `config flow-start --options`
+// (D-380): it read like a getter and started a flow. Same run, same --confirm
+// variable, so the same plan and gates (D-379).
+var configOptionsCmd = deprecatedCommand(&cobra.Command{
+	Use:  "options <entry_id>",
+	Long: "Start an options flow for an existing config entry. Use 'hactl config flow-start --options <entry_id>' instead.",
+	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runConfigOptions(cmd.Context(), cmd.OutOrStdout(), args[0])
 	},
-}
+}, "hactl config flow-start --options")
 
 var flagConfigConfirm bool
 
@@ -91,25 +94,34 @@ var configDeleteCmd = &cobra.Command{
 	},
 }
 
+var flagFlowData string
+var flagFlowOptions bool
+
+// configFlowStartCmd starts every flow (D-380): a config flow for an
+// integration, or with --options an options flow for an existing entry —
+// `--options` names the options flow on all three flow commands.
 var configFlowStartCmd = &cobra.Command{
-	Use:   "flow-start <domain>",
-	Short: "Start a config flow for an integration (dry-run by default)",
-	Long:  "Start a new config flow for a domain/integration. Returns the flow ID and initial step schema. Dry-run by default: previews the intent without starting the flow; use --confirm to start.",
-	Args:  takes(1),
+	Use:   "flow-start <domain> | --options <entry_id>",
+	Short: "Start a config flow for an integration, or an options flow for an entry (dry-run by default)",
+	Long: "Start a new config flow for an integration domain, or with --options an options flow for an existing " +
+		"config entry (the positional is then the entry_id). Returns the flow ID and initial step schema; continue " +
+		"with 'config flow-step' (with --options for an options flow). Dry-run by default: previews the intent " +
+		"without starting the flow; use --confirm to start.",
+	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if flagFlowOptions {
+			return runConfigOptions(cmd.Context(), cmd.OutOrStdout(), args[0])
+		}
 		return runConfigFlowStart(cmd.Context(), cmd.OutOrStdout(), args[0])
 	},
 }
-
-var flagFlowData string
-var flagFlowOptions bool
 
 var configFlowStepCmd = &cobra.Command{
 	Use:   "flow-step <flow_id>",
 	Short: "Submit data to advance a flow (dry-run by default)",
 	Long: `Submit data to advance a config/options flow to the next step.
 
-Use --options when stepping through an options flow (started via 'config options <entry_id>').
+Use --options when stepping through an options flow (started via 'config flow-start --options <entry_id>').
 Without --options, the step is sent to the config flow endpoint
 (/api/config/config_entries/flow/) instead of the options flow endpoint
 (/api/config/config_entries/options/flow/).
@@ -134,7 +146,7 @@ This is no read: Home Assistant answers by running the flow's current step
 again, with no input, which can advance or finish the flow. The policy checks it
 like a step, and a read-only MCP server refuses it.
 
-Use --options when inspecting an options flow (started via 'config options <entry_id>').
+Use --options when inspecting an options flow (started via 'config flow-start --options <entry_id>').
 Without --options, the inspect reads from the config flow endpoint instead of the options flow endpoint.`,
 	Args: takes(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -165,7 +177,7 @@ var configFileCmd = &cobra.Command{
 }
 
 var configBlockCmd = &cobra.Command{
-	Use:   "block <path> <id|[index]>",
+	Use:   "block <file> <id|[index]>",
 	Short: "Print a single config block as YAML, by id, alias, key or position",
 	Long: "Print a single block from a config file: matched by 'id:' or 'alias:' on the direct items " +
 		"of a top-level list (automations.yaml), or by top-level key (scripts.yaml).\n\n" +
@@ -182,7 +194,9 @@ var configBlockCmd = &cobra.Command{
 }
 
 func init() {
-	configEntriesCmd.Flags().StringVar(&flagConfigDomain, "domain", "", "filter entries by integration domain")
+	configEntriesCmd.Flags().StringVar(&flagConfigDomain, "integration", "", "filter entries by integration (the entry's domain, e.g. zha)")
+	configEntriesCmd.Flags().StringVar(&flagConfigDomain, "domain", "", "")
+	deprecateFlag(configEntriesCmd, "domain", "--integration", "")
 	configShowCmd.Flags().BoolVar(&flagConfigProbeOptions, "probe-options-flow", false,
 		"when no diagnostics platform exists, probe a transient options flow to read current values (starts then immediately aborts a flow; requires the entry to support options)")
 	configDeleteCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually delete (default is dry-run)")
@@ -192,7 +206,8 @@ func init() {
 		"delete even when the reference search could not read every source (no companion, an unread "+
 			"config file, dashboard or energy configuration)")
 	configOptionsCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually start the options flow (default is dry-run)")
-	configFlowStartCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually start the config flow (default is dry-run)")
+	configFlowStartCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually start the flow (default is dry-run)")
+	configFlowStartCmd.Flags().BoolVar(&flagFlowOptions, "options", false, "start an options flow for the config entry the positional names (its entry_id)")
 	configFlowStepCmd.Flags().StringVar(&flagFlowData, "data", "{}", "JSON data to submit to the flow step")
 	configFlowStepCmd.Flags().BoolVar(&flagFlowOptions, "options", false, "use options flow endpoint (for existing config entries)")
 	configFlowStepCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually submit the step (default is dry-run)")

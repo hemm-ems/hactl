@@ -297,8 +297,14 @@ func checkFlagToken(c *cobra.Command, tok string) string {
 	dash, name := m[1], m[2]
 	switch {
 	case dash == "--":
-		if lookupFlag(c, name) == nil {
+		f := lookupFlag(c, name)
+		if f == nil {
 			return fmt.Sprintf("`%s` takes no flag --%s", c.CommandPath(), name)
+		}
+		// A deprecated spelling runs for one release; a document teaches the
+		// one that replaces it (D-379).
+		if r := deprecatedFlagReplacement(f); r != "" {
+			return fmt.Sprintf("`%s --%s` is deprecated: use %s", c.CommandPath(), name, r)
 		}
 	case len(name) == 1:
 		if c.Flags().ShorthandLookup(name) == nil && c.InheritedFlags().ShorthandLookup(name) == nil {
@@ -357,18 +363,22 @@ func TestDocCheckersMatchWholeWords(t *testing.T) {
 	}
 
 	for line, want := range map[string]string{
-		"ent ls --domain light":         "",
-		"--dir x ent ls --top 3":        "",
-		"auto apply x -f a.yaml":        "",
-		"ent ls --no-such-flag":         "takes no flag --no-such-flag",
-		"ent ls -q":                     "takes no flag -q",
-		"tpl ls":                        "`ls` is not a subcommand",
-		"doctor --shapes":               "`doctor` is not a command",
-		"rollback":                      "deprecated",
-		"auto apply x [--confirm]":      "",
-		"auto apply x [--confirmed]":    "takes no flag --confirmed",
-		"log show log:ab":               "",
-		"config trash restore 1 --as x": "takes no flag --as",
+		"ent ls --domain light":          "",
+		"--dir x ent ls --top 3":         "",
+		"auto apply x -f a.yaml":         "",
+		"ent ls --no-such-flag":          "takes no flag --no-such-flag",
+		"ent ls -q":                      "takes no flag -q",
+		"tpl ls":                         "`ls` is not a subcommand",
+		"doctor --shapes":                "`doctor` is not a command",
+		"rollback":                       "deprecated",
+		"ent hist x --stats":             "is deprecated: use --long-term",
+		"log --errors --unique":          "is deprecated: use --level error",
+		"config options e1":              "deprecated",
+		"config flow-start --options e1": "",
+		"auto apply x [--confirm]":       "",
+		"auto apply x [--confirmed]":     "takes no flag --confirmed",
+		"log show log:ab":                "",
+		"config trash restore 1 --as x":  "takes no flag --as",
 	} {
 		issues := strings.Join(checkInvocation(rootCmd, strings.Fields(line)), "; ")
 		if (want == "") != (issues == "") || !strings.Contains(issues, want) {

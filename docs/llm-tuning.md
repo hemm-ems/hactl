@@ -65,7 +65,7 @@ Best stable score: **4/8** (prompts e01, e03, e05, e07 pass reliably).
 **Comments in workflow blocks cause unintended tool calls.** The automation failure fallback was written as:
 ```
 # if --failing is empty: check the error log for automation names
-hactl log --errors --unique
+hactl log --level error --unique
 ```
 The comment caused the model to first try `hactl log --component automation` (empty), then fall back to the plain log. Two calls instead of one. Comments in code blocks are interpreted as instructions, not as documentation.
 

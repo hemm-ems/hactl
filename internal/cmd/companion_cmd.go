@@ -35,7 +35,7 @@ type companionStatusResult struct {
 
 var companionCmd = family(&cobra.Command{
 	Use:   "companion",
-	Short: "Diagnose hactl-companion connectivity",
+	Short: "Diagnose the hactl-companion add-on and manage its WireGuard tunnel",
 })
 
 var companionStatusCmd = &cobra.Command{

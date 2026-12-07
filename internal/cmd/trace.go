@@ -25,7 +25,7 @@ var traceCmd = family(&cobra.Command{
 })
 
 var traceShowCmd = &cobra.Command{
-	Use:   "show <trace-id|automation>",
+	Use:   "show <trace_id|automation>",
 	Short: "Show trace details",
 	Long: "Display a condensed or full trace.\n\n" +
 		"Takes a stable trace ID (trc:a7), a composite run key\n" +

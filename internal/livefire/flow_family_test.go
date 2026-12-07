@@ -142,10 +142,10 @@ func TestSweepFlowInspectTypesItsFields(t *testing.T) {
 		// from a non-TTY caller is refused until the family's how-to has reached
 		// the session (confirmGuard). Every write case in this tier opens the
 		// same way, and a case that skipped it would be testing the guard.
-		if plan, planErr := tgt.Read(t, "config", "options", entry, "--tokensmax", "0"); planErr != nil {
+		if plan, planErr := tgt.Read(t, "config", "flow-start", "--options", entry, "--tokensmax", "0"); planErr != nil {
 			t.Fatalf("dry run of `config options %s` failed: %v\n%s", entry, planErr, truncate(plan))
 		}
-		started := readDoc(t, tgt, "config", "options", entry, "--confirm", "--json", "--tokensmax", "0")
+		started := readDoc(t, tgt, "config", "flow-start", "--options", entry, "--confirm", "--json", "--tokensmax", "0")
 		flowID, _ := started["flow_id"].(string)
 		if flowID == "" {
 			t.Fatalf("`config options %s` returned no flow_id: %v", entry, started)

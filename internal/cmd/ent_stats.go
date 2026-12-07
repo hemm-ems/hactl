@@ -29,17 +29,23 @@ import (
 // window is a contract nobody can read.
 
 var (
-	flagEntStats  bool
-	flagEntPeriod string
+	flagEntLongTerm bool
+	flagEntPeriod   string
 )
 
 func init() {
-	entHistCmd.Flags().BoolVar(&flagEntStats, "stats", false,
+	entHistCmd.Flags().BoolVar(&flagEntLongTerm, "long-term", false,
 		"read long-term statistics (hourly aggregates HA keeps after the raw history is purged)")
+	// The old spelling shadowed the global --stats (response size) with
+	// another meaning (D-380); it stays one release, deprecated (D-379).
+	entHistCmd.Flags().BoolVar(&flagEntLongTerm, "stats", false, "")
+	deprecateFlag(entHistCmd, "stats", "--long-term", "")
 	entHistCmd.Flags().StringVar(&flagEntPeriod, "period", "",
-		"statistics period with --stats: "+strings.Join(haapi.StatisticPeriods, ", ")+" (default: auto, ~50 rows)")
-	entHistCmd.MarkFlagsMutuallyExclusive("stats", "attr")
-	entHistCmd.MarkFlagsMutuallyExclusive("stats", "resample")
+		"statistics period with --long-term: "+strings.Join(haapi.StatisticPeriods, ", ")+" (default: auto, ~50 rows)")
+	for _, spelling := range []string{"long-term", "stats"} {
+		entHistCmd.MarkFlagsMutuallyExclusive(spelling, "attr")
+		entHistCmd.MarkFlagsMutuallyExclusive(spelling, "resample")
+	}
 }
 
 // autoStatisticPeriods are the periods the auto choice walks, finest first.
@@ -68,21 +74,21 @@ func autoStatisticPeriod(window time.Duration) string {
 }
 
 // checkEntHistFlags refuses the flag combinations the statistics path cannot
-// honour (H-25). --stats against --attr/--resample is cobra's mutual
-// exclusion; --period without --stats is checked here because the reverse
+// honour (H-25). --long-term against --attr/--resample is cobra's mutual
+// exclusion; --period without --long-term is checked here because the reverse
 // combination is legal.
 func checkEntHistFlags(entityID string) error {
-	if flagEntPeriod != "" && !flagEntStats {
-		return &flagContractError{msg: "--period applies to long-term statistics; add --stats " +
+	if flagEntPeriod != "" && !flagEntLongTerm {
+		return &flagContractError{msg: "--period applies to long-term statistics; add --long-term " +
 			"(or use --resample to bucket the raw history)"}
 	}
 	if flagEntPeriod != "" && !slices.Contains(haapi.StatisticPeriods, flagEntPeriod) {
 		return &flagContractError{msg: fmt.Sprintf("invalid --period %q: one of %s",
 			flagEntPeriod, strings.Join(haapi.StatisticPeriods, ", "))}
 	}
-	if !flagEntStats && isExternalStatisticID(entityID) {
+	if !flagEntLongTerm && isExternalStatisticID(entityID) {
 		return fmt.Errorf("%q is an external statistic id, not an entity — it has statistics only; "+
-			"read it with `ent hist %s --stats`", entityID, entityID)
+			"read it with `ent hist %s --long-term`", entityID, entityID)
 	}
 	return nil
 }
@@ -101,7 +107,7 @@ func runEntHistStats(ctx context.Context, w, errW io.Writer, cfg *config.Config,
 	}
 	// Statistic ids are lowercase by HA's own grammar (valid_entity_id,
 	// valid_statistic_id), and HA's state API lowercases what it is asked
-	// for. The statistics API does not: `SENSOR.X --stats` found the entity
+	// for. The statistics API does not: `SENSOR.X --long-term` found the entity
 	// and then reported "no long-term statistics" for a sensor that has years
 	// of them (live run 2026-10-29).
 	id = strings.ToLower(id)
@@ -179,7 +185,7 @@ func newestStatisticHint(ctx context.Context, ws *haapi.WSClient, id string, now
 	case newest.IsZero():
 		return "note: the statistic exists but holds no rows at all"
 	}
-	return fmt.Sprintf("note: the newest row ends %s — widen the window: hactl ent hist %s --stats --since %s",
+	return fmt.Sprintf("note: the newest row ends %s — widen the window: hactl ent hist %s --long-term --since %s",
 		clock.Long(newest.Format(time.RFC3339Nano)), id, sinceCovering(newest.Add(-time.Hour), now))
 }
 
@@ -225,7 +231,7 @@ func errNoStatistic(ctx context.Context, client *haapi.Client, ws *haapi.WSClien
 	stateClass, hasStateClass := ent.Attributes["state_class"]
 	if !hasStateClass {
 		return fmt.Errorf("%s has no long-term statistics: it has no state_class, and HA compiles them only "+
-			"for entities that have one; read its recorder history with `ent hist %s` (without --stats)%s",
+			"for entities that have one; read its recorder history with `ent hist %s` (without --long-term)%s",
 			id, id, similar)
 	}
 	return fmt.Errorf("%s has state_class %v but no long-term statistics under this id — HA compiles them "+
@@ -295,7 +301,7 @@ func statisticUnit(m *haapi.StatisticMetadata) string {
 	return *m.DisplayUnit
 }
 
-// statisticRowJSON is one row of `ent hist --stats --json`: the period and
+// statisticRowJSON is one row of `ent hist --long-term --json`: the period and
 // every value HA returned, null where the statistic has none. The text table
 // shows the fields of the statistic's kind; the JSON carries all of them, so
 // nothing a caller could need is decided away by the renderer (H-10).
@@ -387,7 +393,7 @@ func statisticCell(v *float64) string {
 }
 
 // writeStatisticsCoverageNote tells the caller, after `ent hist` without
-// --stats, that the raw history does not cover the window while long-term
+// --long-term, that the raw history does not cover the window while long-term
 // statistics reach further — and names the command that reads them.
 //
 // historyStart is the first history row's time, or zero when HA returned no
@@ -432,7 +438,7 @@ func writeStatisticsCoverageNote(ctx context.Context, w, errW io.Writer, cfg *co
 	if firstStat.After(windowStart) {
 		statsLine = "long-term statistics start " + clock.Long(firstStat.Format(time.RFC3339Nano))
 	}
-	_, _ = fmt.Fprintf(out, "\nnote: %s; %s:\n      hactl ent hist %s --since %s --stats\n",
+	_, _ = fmt.Fprintf(out, "\nnote: %s; %s:\n      hactl ent hist %s --since %s --long-term\n",
 		historyLine, statsLine, entityID, sinceWindow())
 }
 
@@ -466,7 +472,7 @@ func firstStatisticBefore(ctx context.Context, cfg *config.Config, entityID stri
 
 // entStatistics is `ent show`'s answer to "does this entity have long-term
 // statistics?" — the discovery half of D-47, so a caller learns that
-// `ent hist --stats` will answer before running it.
+// `ent hist --long-term` will answer before running it.
 type entStatistics struct {
 	meta *haapi.StatisticMetadata
 	// err is why the question could not be asked. It is never rendered as
@@ -486,7 +492,7 @@ func (s entStatistics) label() string {
 	if unit := statisticUnit(s.meta); unit != "" {
 		label += " " + unit
 	}
-	return label + " (ent hist --stats)"
+	return label + " (ent hist --long-term)"
 }
 
 // addJSON sets `statistics` to {kind, unit} or null (none); when the question
@@ -507,7 +513,7 @@ func (s entStatistics) addJSON(result map[string]any) {
 
 // statisticsFallbackHint is the clause appended to an `ent hist` failure —
 // no history for an unknown entity, or a history request that failed — when
-// long-term statistics exist for the id. It names the --stats command with a
+// long-term statistics exist for the id. It names the --long-term command with a
 // window that reaches the newest row. Empty when there are none or the check
 // itself fails: it decorates an error that already stands on its own.
 func statisticsFallbackHint(ctx context.Context, cfg *config.Config, entityID string, windowStart, now time.Time) string {
@@ -528,6 +534,6 @@ func statisticsFallbackHint(ctx context.Context, cfg *config.Config, entityID st
 	if newest.Before(windowStart) {
 		since = sinceCovering(newest.Add(-time.Hour), now)
 	}
-	return fmt.Sprintf(" — it has long-term statistics (newest row ends %s): hactl ent hist %s --stats --since %s",
+	return fmt.Sprintf(" — it has long-term statistics (newest row ends %s): hactl ent hist %s --long-term --since %s",
 		clock.Long(newest.Format(time.RFC3339Nano)), id, since)
 }

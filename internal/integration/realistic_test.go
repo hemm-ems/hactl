@@ -177,7 +177,7 @@ func TestRealisticLog(t *testing.T) {
 
 func TestRealisticLogErrors(t *testing.T) {
 	inst := getRealisticHA(t)
-	out, _ := runHactlDirErr(t, inst.Dir(), "log", "--errors")
+	out, _ := runHactlDirErr(t, inst.Dir(), "log", "--level", "error")
 	assertNotContains(t, out, "panic")
 }
 

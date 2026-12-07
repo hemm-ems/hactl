@@ -106,7 +106,7 @@ func TestLogUniqueCountsReconcileWithHA(t *testing.T) {
 		t.Fatal("precondition: HA reports no ERROR-level system_log entries")
 	}
 
-	raw := runHactlDir(t, inst.Dir(), "log", "--errors", "--unique", "--top", "1000", "--json")
+	raw := runHactlDir(t, inst.Dir(), "log", "--level", "error", "--unique", "--top", "1000", "--json")
 	var rows []struct {
 		Count string `json:"count"`
 	}
@@ -332,7 +332,7 @@ func TestLogShowRejectsForeignNamespaceID(t *testing.T) {
 func TestLogShowJSONParses(t *testing.T) {
 	inst, _ := getOracleHA(t)
 
-	raw := runHactlDir(t, inst.Dir(), "log", "--errors", "--top", "5", "--json")
+	raw := runHactlDir(t, inst.Dir(), "log", "--level", "error", "--top", "5", "--json")
 	var rows []struct {
 		ID string `json:"id"`
 	}

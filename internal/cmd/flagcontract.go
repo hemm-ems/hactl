@@ -169,6 +169,12 @@ func flagErrorHelp(cmd *cobra.Command, err error) error {
 	if hint := previewGuessHint(cmd, name); hint != "" {
 		return &flagContractError{fmt.Sprintf("%s — %s", err, hint)}
 	}
+	// A guess with a known meaning is answered with this command's own flag
+	// before other commands and edit distance (D-361): `ent ls --type`
+	// means --domain, and the nearest name, --top, would mislead.
+	if hint := flagSynonymHint(cmd, name); hint != "" {
+		return &flagContractError{fmt.Sprintf("%s\n%s", err, hint)}
+	}
 	if where := commandsDeclaringFlag(cmd, name, short); len(where) > 0 {
 		return &flagContractError{fmt.Sprintf("%s\n%s does not take %s; it is declared by: %s",
 			err, cmd.CommandPath(), spellFlag(name, short), strings.Join(where, ", "))}

@@ -155,7 +155,8 @@ hactl stats merge = proven: TestStatsMergeCLI
 # after each step, with the entry's title and state as witnesses. flow-start's
 # own write is a server-side flow, witnessed transitively — a stubbed
 # StartConfigFlowOnce hands out a flow id that flow-step cannot complete, so no
-# entry appears in HA's list.
+# entry appears in HA's list. flow-start --options, the options flow, is read
+# back by TestConfigOptionsRoundTrip (below), which drives that spelling.
 hactl config flow-start = proven: TestConfigFlowCreateDeleteRoundTrip
 hactl config flow-step = proven: TestConfigFlowCreateDeleteRoundTrip
 hactl config delete = proven: TestConfigFlowCreateDeleteRoundTrip
@@ -186,16 +187,17 @@ hactl config block-rm = proven: TestE2EConfigBlockRmShellCommandChild
 # companion's listing without it.
 hactl config trash empty = proven: TestE2EConfigTrashEmptyAfterConfigRm
 #
-# config options: reads the new option value back out of a fresh HA options flow's
-# seeded form default, asserts the dry run changed nothing, and asserts the
-# restore.
-hactl config options = proven: TestConfigOptionsRoundTrip
+# config flow-start --options (TestConfigOptionsRoundTrip): reads the new
+# option value back out of a fresh HA options flow's seeded form default,
+# asserts the dry run changed nothing, and asserts the restore. config options
+# is its deprecated alias and has no write path of its own.
+hactl config options = exempt: deprecated alias of config flow-start --options (D-379), the same runConfigOptions and --confirm variable; the one write path is read back by TestConfigOptionsRoundTrip through flow-start --options, and TestDeprecatedSpellingsAreGatedLikeTheirReplacement holds the alias to the same requests
 
 # --- exempt: HA holds no record to read back ---------------------------------
 hactl companion wireguard config = exempt: writes a .conf onto the add-on's /data through the companion; the tunnel is not HA state and HA's API holds no record of it to read back
 hactl companion wireguard up = exempt: starts an interface inside the add-on container; the only oracle is the companion's own wireguard status, and HA never learns of it
 hactl companion wireguard down = exempt: stops that interface; same absence of any HA-side record, so there is no HA read-back this rule could ask for
-hactl rollback = exempt: deprecated alias that dispatches to the same runRollback and the same --confirm flag variable as auto rollback, whose write TestE2EAutoApplyWritesOnlyItsOwnEntryCLI reads back from the instance; there is one write path, not two
+hactl rollback = exempt: deprecated alias (D-379) with auto rollback's RunE, runRollbackCommand, and the same --confirm flag variable, whose write TestE2EAutoApplyWritesOnlyItsOwnEntryCLI reads back from the instance; there is one write path, not two
 
 # --- debt: the rule applies and the read-back does not meet it ---------------
 hactl auto create = debt: TestE2EAutoCreateCLI asserts hactl's own "created automation" and the entity_id line it prints from the reload confirmation; nothing reads the new automation out of HA's states or its config API, and no witness field is checked

@@ -985,7 +985,7 @@ no network access and no credentials), reads the created entry back from HA's
 own `config_entries` list, asserts its witnessed title/state, then `config
 delete --confirm` and asserts the entry is gone from that list. The options flow
 is proven the same way against the default `met` entry: a new `elevation` is
-submitted through `config options --confirm` + `flow-step --options --confirm`,
+submitted through `config flow-start --options --confirm` + `flow-step --options --confirm`,
 then read straight back from a fresh options flow's HA-seeded form default.
 Stubbing `StartConfigFlowOnce`/`StepFlow`/`DeleteConfigEntry`/`StartOptionsFlow`
 to canned success fails these at the read-back.
@@ -2160,8 +2160,10 @@ command short of fixed (`dev/surfaces/README.md`'s four defects, all "the
 unfixed half of a fix shipped in the same release").
 
 The rule: a command whose name is `set-<something>` — hactl's one spelling for
-"make this registry field equal this value" — offers a way to unmake what it
-last made, scoped to the one target it names. `ent`/`device set-label` gained
+"assign this value to this one target's registry field": `set-area` replaces
+the area, `set-label` adds its labels to the ones the target already holds
+(a merge, never a replace; D-382) — offers a way to unmake what it last made,
+scoped to the one target it names. `ent`/`device set-label` gained
 `--remove <label>` (repeatable), additive to the existing merge-only
 behaviour rather than replacing it — `TestEntSetLabelRoundTrip` pinned merge
 as intentional, and this law does not revisit that, only completes it.

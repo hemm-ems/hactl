@@ -121,7 +121,7 @@ var dashResourcesCmd = &cobra.Command{
 
 var dashGrepCmd = &cobra.Command{
 	Use:   "grep <value>",
-	Short: "Find where a value (typically an entity_id) is used across dashboards",
+	Short: "Find where a value (typically an entity_id) is used across dashboards, matching whole values only (substrings: hactl grep)",
 	Long: "Scan every dashboard (default + storage) for string values equal to <value> and report the " +
 		"dashboard and path of each hit. The match is whole-value and position-independent: a card's " +
 		"entity matches, and so does a markdown card whose content or a view whose title is exactly " +

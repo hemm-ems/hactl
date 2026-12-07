@@ -139,11 +139,14 @@ func TestLabelCreate_NoConfirm_DryRun(t *testing.T) {
 	}
 }
 
-// TestRollback_AliasMsg verifies rollbackDeprecationMsg mentions auto rollback.
+// TestRollback_AliasMsg verifies the root rollback is the deprecated spelling
+// of auto rollback (D-379).
 func TestRollback_AliasMsg(t *testing.T) {
-	msg := rollbackDeprecationMsg()
-	if !strings.Contains(msg, "auto rollback") {
-		t.Errorf("deprecation message should mention 'auto rollback', got: %q", msg)
+	if got := rollbackCmd.Annotations[deprecatedAnnotation]; got != "hactl auto rollback" {
+		t.Errorf("root rollback names %q as its replacement, want 'hactl auto rollback'", got)
+	}
+	if !rollbackCmd.Hidden || !strings.Contains(rollbackCmd.Short, "auto rollback") {
+		t.Errorf("root rollback: hidden %v, Short %q — want hidden and naming auto rollback", rollbackCmd.Hidden, rollbackCmd.Short)
 	}
 }
 

@@ -328,13 +328,13 @@ func TestConfigOptionsRoundTrip(t *testing.T) {
 	})
 
 	// --- options dry-run must not start a flow or change stored options ---
-	runHactlDir(t, inst.Dir(), "config", "options", entryID)
+	runHactlDir(t, inst.Dir(), "config", "flow-start", "--options", entryID)
 	if got := metOptionsElevation(t, client, entryID); got != before {
 		t.Fatalf("dry-run options changed the stored elevation: %v -> %v", before, got)
 	}
 
 	// --- options --confirm returns a live options form ---
-	optOut := runHactlDir(t, inst.Dir(), "config", "options", entryID, "--confirm", "--json")
+	optOut := runHactlDir(t, inst.Dir(), "config", "flow-start", "--options", entryID, "--confirm", "--json")
 	var opt map[string]any
 	if err := json.Unmarshal([]byte(optOut), &opt); err != nil {
 		t.Fatalf("options --json invalid: %v\n%s", err, optOut)

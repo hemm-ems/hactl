@@ -57,7 +57,7 @@
 # no single gate says so, and a flag whose spelling carries two meanings that
 # would be a breaking CLI change to separate. A two-meanings debt is carried by
 # every declaration of the pair, so the ceiling counts declarations.
-#ceiling 14
+#ceiling 13
 
 --allow-heavy (hactl auto ls) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
 --allow-heavy (hactl changes) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
@@ -146,7 +146,6 @@
 
 --dir (hactl) = proven: TestLoad_ExplicitDirNamesThePathItTried
 
---domain (hactl config entries) = proven: TestFilterFlagsAgreeOnCase
 --domain (hactl ent delete) = proven: TestEntDeleteBulkNeedsANarrowing
 --domain (hactl ent ls) = proven: TestFilterFlagsAgreeOnCase
 --domain (hactl helper ls) = proven: TestFilterFlagsAgreeOnCase
@@ -183,6 +182,9 @@
 --icon (hactl floor create) = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
 --icon (hactl label create) = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
 
+--integration (hactl config entries) = proven: TestIntegrationFlagFiltersLikeThePlatformFlag
+--integration (hactl ent ls) = proven: TestIntegrationFlagFiltersLikeThePlatformFlag
+
 --json (hactl) = proven: TestJSONContract
 
 --label (hactl auto ls) = proven: TestFilterFlagsAgreeOnCase
@@ -190,8 +192,9 @@
 --label (hactl ent ls) = proven: TestFilterFlagsAgreeOnCase
 --label (hactl script ls) = proven: TestFilterFlagsAgreeOnCase
 
---level (hactl companion logs) = debt: two meanings, one spelling — `companion logs --level` is a minimum log level, `floor create --level` is the storey number. Both are established CLI surface.
---level (hactl floor create) = debt: two meanings, one spelling — `companion logs --level` is a minimum log level, `floor create --level` is the storey number. Both are established CLI surface.
+--level (hactl companion logs) = debt: two meanings, one spelling — `log --level` and `companion logs --level` are a minimum log level, `floor create --level` is the storey number. Kept as Home Assistant names it (D-361); a log-level guess is never answered with the storey (TestFlagSynonymHintNamesTheCommandsOwnFlag).
+--level (hactl floor create) = debt: two meanings, one spelling — `log --level` and `companion logs --level` are a minimum log level, `floor create --level` is the storey number. Kept as Home Assistant names it (D-361); a log-level guess is never answered with the storey (TestFlagSynonymHintNamesTheCommandsOwnFlag).
+--level (hactl log) = proven: TestLogLevelIsAMinimum
 
 --max (hactl ent delete) = proven: TestEntDeleteMaxRefusesInsteadOfCutting
 --max (hactl stats clear) = proven: TestMaxRefusesARunLargerThanItInsteadOfCuttingIt
@@ -199,6 +202,7 @@
 --name (hactl device ls) = proven: TestFilterFlagsAgreeOnCase
 --name (hactl helper ls) = proven: TestFilterFlagsAgreeOnCase
 
+--options (hactl config flow-start) = proven: TestFlowStartOptionsIsTheOptionsFlow
 --options (hactl config flow-inspect) = proven: TestFlowLookupErrorExplainsThe404Everywhere
 --options (hactl config flow-step) = proven: TestFlowLookupErrorExplainsThe404Everywhere
 
@@ -234,7 +238,6 @@
 --since (hactl log) = proven: TestEveryCommandDeclaringSinceReadsIt
 --since (hactl script ls) = proven: TestEveryCommandDeclaringSinceReadsIt
 
---stats (hactl ent hist) = debt: two meanings, one spelling — the root's `--stats` is the response size and token estimate every command inherits; `ent hist --stats` reads Home Assistant's long-term statistics instead of the state history, and shadows it on that one command. Recorded rather than fixed: renaming either is a breaking CLI change.
 --stats (hactl) = proven: TestVersionStats
 
 --timeout (hactl) = proven: TestATimeoutThatCannotBoundNeverReachesATransport

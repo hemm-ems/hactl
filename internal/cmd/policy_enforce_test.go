@@ -258,7 +258,9 @@ func TestBrokenPolicyRefusesEveryCommand(t *testing.T) {
 			walk(sub)
 		}
 		// `hactl mcp` starts a server on stdin: TestMCPServerStartsOnABrokenPolicy.
-		if !c.Runnable() || c.Hidden || c.CommandPath() == "hactl mcp" {
+		// A deprecated spelling is hidden and still walked: it is gated exactly
+		// like its replacement, never a way around a broken file (D-379).
+		if !c.Runnable() || (c.Hidden && !isDeprecatedCommand(c)) || c.CommandPath() == "hactl mcp" {
 			return
 		}
 		ran++

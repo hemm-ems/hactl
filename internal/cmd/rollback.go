@@ -2,10 +2,8 @@ package cmd
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -17,39 +15,31 @@ import (
 
 var flagRollbackConfirm bool
 
-// rollbackDeprecationMsg returns the one-line deprecation notice for hactl rollback.
-func rollbackDeprecationMsg() string {
-	return "deprecated: use 'hactl auto rollback' instead (hactl rollback will be removed in a future release)"
-}
-
 var autoRollbackCmd = &cobra.Command{
-	Use:   "rollback [automation-id]",
+	Use:   "rollback [id]",
 	Short: "Restore the most recent automation backup (dry-run by default)",
 	Long:  "Rollback to the last backed-up automation config. Optionally specify an automation ID. Dry-run by default: previews which backup would be restored; use --confirm to apply.",
 	Args:  takesAtMost(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		autoID := ""
-		if len(args) > 0 {
-			autoID = args[0]
-		}
-		return runRollback(cmd.Context(), cmd.OutOrStdout(), autoID)
-	},
+	RunE:  runRollbackCommand,
 }
 
-// rollbackCmd is a deprecated alias for 'hactl auto rollback'.
-var rollbackCmd = &cobra.Command{
-	Use:   "rollback [automation-id]",
-	Short: "Deprecated: use 'hactl auto rollback' instead",
-	Long:  "Rollback to the last backed-up automation config (dry-run by default; use --confirm to apply). Use 'hactl auto rollback' instead.",
-	Args:  takesAtMost(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		_, _ = fmt.Fprintln(os.Stderr, rollbackDeprecationMsg())
-		autoID := ""
-		if len(args) > 0 {
-			autoID = args[0]
-		}
-		return runRollback(cmd.Context(), cmd.OutOrStdout(), autoID)
-	},
+// rollbackCmd is the deprecated spelling of 'hactl auto rollback' (D-379):
+// the same run and the same --confirm variable, so the same plan and gates.
+var rollbackCmd = deprecatedCommand(&cobra.Command{
+	Use:  "rollback [id]",
+	Long: "Rollback to the last backed-up automation config (dry-run by default; use --confirm to apply). Use 'hactl auto rollback' instead.",
+	Args: takesAtMost(1),
+	RunE: runRollbackCommand,
+}, "hactl auto rollback")
+
+// runRollbackCommand is the RunE of both spellings: one function, so the
+// alias cannot drift from the command it names.
+func runRollbackCommand(cmd *cobra.Command, args []string) error {
+	autoID := ""
+	if len(args) > 0 {
+		autoID = args[0]
+	}
+	return runRollback(cmd.Context(), cmd.OutOrStdout(), autoID)
 }
 
 func init() {

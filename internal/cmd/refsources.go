@@ -244,7 +244,7 @@ func unwritableRefusal(oldVal string, yamlN int, yamlLabels []string, rows []com
 	}
 	return fmt.Errorf("%d reference(s) to %q sit where hactl does not write (%s); a confirmed rename would "+
 		"leave them dangling, so nothing was renamed. Change them by hand — edit the ESPHome node and reflash "+
-		"it, step through the helper's options flow (hactl config options <entry_id>), edit a YAML-mode "+
+		"it, step through the helper's options flow (hactl config flow-start --options <entry_id>), edit a YAML-mode "+
 		"dashboard's file%s — or re-run with --allow-partial to rename everywhere else",
 		len(rows)+yamlN, oldVal, strings.Join(parts, "; "), energy)
 }

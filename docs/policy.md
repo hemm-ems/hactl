@@ -688,7 +688,7 @@ stderr. A few things worth knowing:
   changes is not filtered: its name and current values, the diff `auto apply`
   and `script apply` show, the files and views `ref replace`, `ent rename` and
   `dash replace` would rewrite (other automations' files among them), and the
-  current options a `config options` form offers. Nor is a refusal's
+  current options an options-flow form (`config flow-start --options`) offers. Nor is a refusal's
   explanation, which can name an entity's area and labels, and names every
   entity it refused — also one you may not read that a service call's area or
   label reaches.

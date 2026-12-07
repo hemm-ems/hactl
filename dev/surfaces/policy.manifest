@@ -996,7 +996,8 @@ cmd hactl auto delete = proven: TestAutoDeleteRefusedByItsPlan
 # while a profile is in effect, again under --confirm before the PUT.
 cmd hactl auto rollback = proven: TestAutoRollbackRefusedByItsPlan
 
-# map: as auto rollback (deprecated alias, a separate cobra node).
+# map: as auto rollback (deprecated alias, a separate cobra node with the same
+# RunE, D-379).
 cmd hactl rollback = proven: TestRollbackRefusedByItsPlan
 
 # map: create template:{uid} for every unique_id the file declares (a bare item
@@ -1153,11 +1154,15 @@ cmd hactl config block-rm = proven: TestConfigBlockRmRefusedByItsPlan
 # first (D-324).
 cmd hactl config trash empty = proven: TestConfigTrashEmptyRefusedByItsPlan
 
-# map: edit config_entry:{entry_id}/options.
+# map: as config flow-start --options (deprecated alias, a separate cobra
+# node, D-379): edit config_entry:{entry_id}/options. The test's `config
+# options` case refuses the alias itself; TestDeprecatedSpellingsAreGatedLike-
+# TheirReplacement holds its refusal report to the replacement's, byte for byte.
 cmd hactl config options = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
 
 # map: create on every config_entry id (kind-wide, D-75; a new entry has no
-# id until HA answers).
+# id until HA answers) — the test's `config flow-start` case; with --options,
+# edit config_entry:{entry_id}/options — its `config flow-start --options` case.
 cmd hactl config flow-start = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
 
 # map: --options: edit config_entry:{handler}/options (the handler is the

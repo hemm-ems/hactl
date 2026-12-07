@@ -24,7 +24,7 @@ import (
 // hactl previews its dry run, checks the plan the arguments name, sends the
 // removal once and reads the file back.
 var configBlockRmCmd = &cobra.Command{
-	Use:   "block-rm <file> <yaml-path>",
+	Use:   "block-rm <file> <yaml_path>",
 	Short: "Remove one YAML key or list item from a config file (dry-run by default)",
 	Long: "Remove one YAML key, with its value, or one list item, at any depth, from a config file, through the " +
 		"companion. No other byte of the file changes. The address is the one 'hactl ref scan' prints in its path " +
