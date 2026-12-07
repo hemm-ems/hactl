@@ -46,7 +46,7 @@ const (
 // domain is what the candidate is written as — automation, script or
 // template: a `use_blueprint` in it is read from that blueprint folder (D-185).
 func (p *writePlan) addCandidate(ctx context.Context, domain string, candidate []byte) *writePlan {
-	sess := policySession
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return p
 	}
@@ -63,7 +63,7 @@ func (p *writePlan) addCandidate(ctx context.Context, domain string, candidate [
 // (enforce.Session.RegistryReachChecks, one function for both). With no
 // profile in effect it adds nothing.
 func (p *writePlan) addRegistryReach(ctx context.Context, change enforce.RegistryChange) *writePlan {
-	sess := policySession
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return p
 	}
@@ -77,7 +77,7 @@ func (p *writePlan) addRegistryReach(ctx context.Context, change enforce.Registr
 // is in effect and its session runs. Work a plan needs that the command would
 // not otherwise do — a registry read in a preview, a backup lookup before the
 // companion is reached — happens only then (D-58).
-func policyInEffect() bool { return policySession != nil }
+func policyInEffect(ctx context.Context) bool { return policySessionOf(ctx) != nil }
 
 // failClosedOn adds a pair the plan must check but cannot address: denied with
 // rule, line 0 (D-89).

@@ -18,7 +18,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hemm-ems/hactl/internal/companion"
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
@@ -192,7 +191,7 @@ type statsSession struct {
 }
 
 func openStats(ctx context.Context, withCompanion bool) (*statsSession, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +199,7 @@ func openStats(ctx context.Context, withCompanion bool) (*statsSession, error) {
 	if connErr := ws.Connect(ctx); connErr != nil {
 		return nil, fmt.Errorf("connecting to HA: %w", connErr)
 	}
-	s := &statsSession{ws: ws, rest: haapi.New(cfg.URL, cfg.Token)}
+	s := &statsSession{ws: ws, rest: sessionOf(ctx).restFor(cfg)}
 	if withCompanion {
 		s.cc, s.ccErr = discoverOptionalCompanion(ctx, cfg, ws)
 	}
@@ -384,15 +383,15 @@ func (r statsRefs) detail() string {
 // D-285 made it every delete's.
 func searchStatisticReferences(ctx context.Context, s *statsSession, ids []string) statsRefs {
 	var hiddenBefore int
-	if policySession != nil {
-		hiddenBefore, _, _ = policySession.ReadCounts()
+	if policySessionOf(ctx) != nil {
+		hiddenBefore, _, _ = policySessionOf(ctx).ReadCounts()
 	}
 	out := statsRefs{entityRefs: searchEntityReferences(ctx, entityRefSources{ws: s.ws, cc: s.cc, ccErr: s.ccErr}, ids)}
 	if len(ids) == 0 {
 		return out
 	}
-	if policySession != nil {
-		if after, _, _ := policySession.ReadCounts(); after > hiddenBefore {
+	if policySessionOf(ctx) != nil {
+		if after, _, _ := policySessionOf(ctx).ReadCounts(); after > hiddenBefore {
 			out.policyHid = after - hiddenBefore
 		}
 	}
@@ -475,8 +474,8 @@ func runStatsLs(cmd *cobra.Command, w, errw io.Writer) error {
 	var notes []string
 	if flagStatsLsOrphaned {
 		var hiddenBefore int
-		if policySession != nil {
-			hiddenBefore, _, _ = policySession.ReadCounts()
+		if policySessionOf(ctx) != nil {
+			hiddenBefore, _, _ = policySessionOf(ctx).ReadCounts()
 		}
 		if err := s.readOwners(ctx, world); err != nil {
 			return err
@@ -497,8 +496,8 @@ func runStatsLs(cmd *cobra.Command, w, errw io.Writer) error {
 			candidates = append(candidates, id)
 		}
 		refs := searchStatisticReferences(ctx, s, candidates)
-		if policySession != nil {
-			if after, _, _ := policySession.ReadCounts(); after > hiddenBefore {
+		if policySessionOf(ctx) != nil {
+			if after, _, _ := policySessionOf(ctx).ReadCounts(); after > hiddenBefore {
 				refs.policyHid = after - hiddenBefore
 			}
 		}
@@ -820,7 +819,7 @@ func runStatsClear(ctx context.Context, w, progress io.Writer, args []string) er
 	// out to be. A bulk run knows its set only after the verdicts (D-262).
 	var note *planPolicyNote
 	if !bulk {
-		if note, err = checkWritePlan(w, !flagStatsConfirm, statsClearPlan(selected)); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagStatsConfirm, statsClearPlan(selected)); err != nil {
 			return err
 		}
 	}
@@ -838,7 +837,7 @@ func runStatsClear(ctx context.Context, w, progress io.Writer, args []string) er
 			"the selection with --pattern, or raise --max", len(clearing), flagStatsClearMax)
 	}
 	if bulk {
-		if note, err = checkWritePlan(w, !flagStatsConfirm, statsClearPlan(clearing)); err != nil {
+		if note, err = checkWritePlan(ctx, w, !flagStatsConfirm, statsClearPlan(clearing)); err != nil {
 			return err
 		}
 	}
@@ -1297,12 +1296,12 @@ func statsEnergySummary(ctx context.Context, ws statsMonthsWS, world *statsWorld
 	for start := 0; start < len(ids); start += statsSummaryChunk {
 		chunk := ids[start:min(start+statsSummaryChunk, len(ids))]
 		var hiddenBefore int
-		if policySession != nil {
-			hiddenBefore, _, _ = policySession.ReadCounts()
+		if policySessionOf(ctx) != nil {
+			hiddenBefore, _, _ = policySessionOf(ctx).ReadCounts()
 		}
 		byID, err := ws.StatisticsMonthChanges(ctx, chunk)
-		if err == nil && policySession != nil {
-			if after, _, _ := policySession.ReadCounts(); after > hiddenBefore {
+		if err == nil && policySessionOf(ctx) != nil {
+			if after, _, _ := policySessionOf(ctx).ReadCounts(); after > hiddenBefore {
 				err = fmt.Errorf("the policy hid %d row(s) of the answer", after-hiddenBefore)
 			}
 		}

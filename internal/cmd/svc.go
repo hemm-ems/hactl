@@ -15,7 +15,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
 
@@ -64,12 +63,12 @@ func runSvcCall(ctx context.Context, w io.Writer, target string) error {
 		return err
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Resolve the target AND judge the payload before printing a plan (H-2).
 	// A preview that only checked for a dot presented "would call:
@@ -101,7 +100,7 @@ func runSvcCall(ctx context.Context, w io.Writer, target string) error {
 	// asks nothing and adds nothing (D-58).
 	policyPlan := newWritePlan(fmt.Sprintf("call %s.%s", domain, service)).
 		addServiceCall(ctx, domain, service, data)
-	note, err := checkWritePlan(w, !flagSvcConfirm, policyPlan)
+	note, err := checkWritePlan(ctx, w, !flagSvcConfirm, policyPlan)
 	if err != nil {
 		return err
 	}

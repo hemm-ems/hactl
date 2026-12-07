@@ -11,7 +11,7 @@ func TestVersionCommand(t *testing.T) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"version"})
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("version command failed: %v", err)
 	}
 
@@ -29,7 +29,7 @@ func TestRootCommandHelp(t *testing.T) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"--help"})
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("help command failed: %v", err)
 	}
 

@@ -44,7 +44,7 @@ func init() {
 }
 
 func runTraceShow(ctx context.Context, w io.Writer, traceID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -203,7 +203,7 @@ func resolveTraceID(reg *ids.Registry, traceID string) (domain, itemID, runID st
 // per automation and forgets the rest, and an automation that has never run has
 // none at all).
 func latestAutomationRun(ctx context.Context, cfg *config.Config, ws *haapi.WSClient, ref string) (domain, itemID, runID string, err error) {
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	auto, ok, err := resolveAutomation(ctx, client, ref)
 	if err != nil {
 		return "", "", "", err
@@ -258,7 +258,7 @@ func displayAutomationRef(auto automationEntity, ref string) string {
 // file traces under, and HA's "no such trace" would read as a caller typo about
 // an instance hactl never managed to read.
 func automationConfigIDFor(ctx context.Context, cfg *config.Config, ref string) (string, bool, error) {
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	a, ok, err := resolveAutomation(ctx, client, ref)
 	if err != nil {
 		return "", false, err
@@ -272,7 +272,7 @@ func automationConfigIDFor(ctx context.Context, cfg *config.Config, ref string) 
 // automationEntityIDFor is automationConfigIDFor's inverse: it maps the config
 // id HA files traces under back to the entity_id every other command speaks.
 func automationEntityIDFor(ctx context.Context, cfg *config.Config, ref string) (string, bool, error) {
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	a, ok, err := resolveAutomation(ctx, client, ref)
 	if err != nil {
 		return "", false, err

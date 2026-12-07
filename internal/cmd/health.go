@@ -78,12 +78,12 @@ type haConfig struct {
 }
 
 func runHealth(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Fetch config (version, state, components)
 	configData, err := client.GetConfig(ctx)

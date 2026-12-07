@@ -60,7 +60,7 @@ func TestAutoCreateDryRun(t *testing.T) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"auto", "create", "-f", yamlFile, "--dir", dir})
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("auto create dry-run failed: %v", err)
 	}
 
@@ -79,7 +79,7 @@ func TestAutoCreateMissingFile(t *testing.T) {
 	rootCmd.SetErr(buf)
 	rootCmd.SetArgs([]string{"auto", "create"})
 
-	err := rootCmd.Execute()
+	err := executeRoot()
 	if err == nil {
 		t.Fatal("expected error for missing -f flag")
 	}
@@ -104,7 +104,7 @@ func assertPreviewRefuses(t *testing.T, args ...string) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetErr(buf)
 	rootCmd.SetArgs(args)
-	err := rootCmd.Execute()
+	err := executeRoot()
 	out := buf.String()
 	if err == nil {
 		t.Fatalf("dry-run planned a write it cannot perform; output:\n%s", out)
@@ -165,7 +165,7 @@ func TestRegistryDeleteDryRunResolvesTarget(t *testing.T) {
 			rootCmd.SetOut(buf)
 			rootCmd.SetErr(buf)
 			rootCmd.SetArgs([]string{tc.family, "delete", tc.known, "--dir", ts.dir})
-			if err := rootCmd.Execute(); err != nil {
+			if err := executeRoot(); err != nil {
 				t.Fatalf("%s delete dry-run failed for a known id: %v\n%s", tc.family, err, buf.String())
 			}
 			out := buf.String()
@@ -182,7 +182,7 @@ func TestRegistryDeleteDryRunResolvesTarget(t *testing.T) {
 			// identifier its own `ls` prints.
 			buf.Reset()
 			rootCmd.SetArgs([]string{tc.family, "delete", tc.byName, "--dir", ts.dir})
-			if err := rootCmd.Execute(); err != nil {
+			if err := executeRoot(); err != nil {
 				t.Errorf("%s delete refused its own displayed name %q: %v", tc.family, tc.byName, err)
 			}
 
@@ -218,7 +218,7 @@ func TestScriptCreateDryRun(t *testing.T) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"script", "create", "-f", yamlFile, "--dir", dir})
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("script create dry-run failed: %v", err)
 	}
 
@@ -290,7 +290,7 @@ func TestTplCreateDryRun(t *testing.T) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"tpl", "create", "-f", yamlFile, "--dir", dir})
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("tpl create dry-run failed: %v", err)
 	}
 
@@ -312,7 +312,7 @@ func TestHelperCreateDryRun(t *testing.T) {
 	rootCmd.SetOut(buf)
 	rootCmd.SetArgs([]string{"helper", "create", "input_boolean", "-f", yamlFile, "--dir", dir})
 
-	if err := rootCmd.Execute(); err != nil {
+	if err := executeRoot(); err != nil {
 		t.Fatalf("helper create dry-run failed: %v", err)
 	}
 

@@ -59,7 +59,7 @@ func runConfigBlockRm(ctx context.Context, w io.Writer, file, key string) error 
 	// The plan is known from the arguments (D-321): checked before anything
 	// is sent, the companion not even reached, so a denied file — hactl/
 	// under every profile (D-268) — is refused here, with no request.
-	note, err := checkWritePlan(w, !flagConfigConfirm, configBlockRmPlan(file))
+	note, err := checkWritePlan(ctx, w, !flagConfigConfirm, configBlockRmPlan(file))
 	if err != nil {
 		return err
 	}

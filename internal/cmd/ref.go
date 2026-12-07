@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hemm-ems/hactl/internal/companion"
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
@@ -159,7 +158,7 @@ func (s *refSources) close() {
 
 // connectRefSources connects to HA over WebSocket and discovers the companion.
 func connectRefSources(ctx context.Context) (*refSources, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +172,7 @@ func connectRefSources(ctx context.Context) (*refSources, error) {
 		return nil, fmt.Errorf("companion discovery: %w", err)
 	}
 	cc := companion.New(companionURL, cfg.CompanionToken).WithIngressAuth(ws)
-	rest := haapi.New(cfg.URL, cfg.Token)
+	rest := sessionOf(ctx).restFor(cfg)
 	return &refSources{ws: ws, cc: cc, rest: rest}, nil
 }
 
@@ -411,7 +410,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// Without a profile a YAML-mode hit refuses the run on its own, before the
 	// companion is contacted at all (D-6); under one, the plan's check comes
 	// first, as before, and the refusal names every kind of hit.
-	checkPlan := confirm && checked == nil && policySession != nil
+	checkPlan := confirm && checked == nil && policySessionOf(ctx) != nil
 	refuseUnwritable := confirm && !allowPartial
 	if refuseUnwritable && skippedHits > 0 && !checkPlan && len(energy.hits) == 0 {
 		return yamlHitsError(skippedHits, skippedLabels, oldVal)
@@ -454,7 +453,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// The preview checks the plan its answer describes before it prints it
 	// (H-29's command layer), exactly as --confirm checks it above.
 	var note *planPolicyNote
-	if !confirm && policySession != nil {
+	if !confirm && policySessionOf(ctx) != nil {
 		var plan *refCheckedPlan
 		if plan, err = checkRefReplacePlan(ctx, w, src.cc, oldVal, newVal, cfgResp.Changes, plans, true); err != nil {
 			return err
@@ -565,7 +564,7 @@ func finishRefReplace(ctx context.Context, w io.Writer, src *refSources, o refRe
 	// A confirmed write that changed a file its checked plan did not list is
 	// reported after the fact (D-77, A-7): under --json the refusal is the
 	// run's one document, in text it follows the report.
-	outside := writtenOutsidePlan(refReplaceAction(oldVal, newVal), o.checked, cfgResp.Changes)
+	outside := writtenOutsidePlan(ctx, refReplaceAction(oldVal, newVal), o.checked, cfgResp.Changes)
 	if outside != nil && flagJSON {
 		return renderWrittenOutsidePlan(w, outside)
 	}

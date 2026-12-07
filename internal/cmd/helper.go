@@ -271,13 +271,13 @@ func runHelperLs(cmd *cobra.Command, w io.Writer) error {
 // than failing the whole command: an unreachable HA shouldn't hide the
 // YAML-sourced list that already answered above.
 func fetchStorageHelpers(ctx context.Context, skip map[string]bool) ([]helperRow, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		slog.Warn("could not load config for storage helper discovery", "error", err)
 		return nil, nil
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	data, err := client.GetStates(ctx)
 	if err != nil {
 		slog.Warn("could not fetch states for storage helper discovery", "error", err)
@@ -511,7 +511,7 @@ func runHelperCreate(ctx context.Context, w io.Writer, domain string) error {
 	}
 
 	// The plan, before the wiring probe: create on helper:<domain>/<id>.
-	note, err := checkWritePlan(w, !flagHelperConfirm, helperCreatePlan(domain, helperID))
+	note, err := checkWritePlan(ctx, w, !flagHelperConfirm, helperCreatePlan(domain, helperID))
 	if err != nil {
 		return err
 	}
@@ -706,13 +706,13 @@ func runHelperDeleteYAML(ctx context.Context, w io.Writer, cc *companion.Client,
 	// run's read (D-58).
 	var cfg *config.Config
 	orphan := ""
-	if flagHelperConfirm || policyInEffect() {
+	if flagHelperConfirm || policyInEffect(ctx) {
 		var cfgErr error
-		if cfg, cfgErr = config.Load(flagDir); cfgErr == nil {
+		if cfg, cfgErr = sessionOf(ctx).Config(); cfgErr == nil {
 			orphan = registeredEntityID(ctx, cfg, entityID)
 		}
 	}
-	note, err := checkWritePlan(w, !flagHelperConfirm,
+	note, err := checkWritePlan(ctx, w, !flagHelperConfirm,
 		deletePlan("delete helper", policy.KindHelper, domain+"/"+key, orphan))
 	if err != nil {
 		return err

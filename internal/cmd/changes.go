@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
@@ -50,7 +49,7 @@ type logbookEntry struct {
 }
 
 func runChanges(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -68,7 +67,7 @@ func runChanges(ctx context.Context, w io.Writer) error {
 	// request, one request at a time, never retried (D-232). A failed window
 	// fails the command: a feed with a hole in it would read as "nothing
 	// happened then".
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	entries := []logbookEntry{}
 	if err := readLogbook(ctx, client, sinceDur, nil, func(chunk []logbookEntry) {
 		entries = append(entries, chunk...)

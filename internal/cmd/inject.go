@@ -225,7 +225,7 @@ func dryRunForm(cmd *cobra.Command, args []string) string {
 // allowed. It is the other half of confirmGuard and deliberately sits beside
 // it: the two must agree on what "the same write" means, and they agree by
 // calling one witnessKey.
-func noteDryRun(cmd *cobra.Command, args []string) {
+func noteDryRun(cmd *cobra.Command, args []string, policyWitnessID string) {
 	if cmd == nil || cmd.Flags().Lookup("confirm") == nil {
 		return
 	}

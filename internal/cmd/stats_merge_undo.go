@@ -55,7 +55,7 @@ func runStatsMergeUndo(ctx context.Context, w, progress io.Writer, path string) 
 	defer s.close()
 	r := statsMergeRead{s: s}
 
-	note, err := checkWritePlan(w, !flagStatsMergeConfirm, statsUndoPlan(id))
+	note, err := checkWritePlan(ctx, w, !flagStatsMergeConfirm, statsUndoPlan(id))
 	if err != nil {
 		return err
 	}

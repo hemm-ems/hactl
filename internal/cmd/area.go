@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
@@ -64,7 +63,7 @@ func init() {
 }
 
 func runAreaLs(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -149,7 +148,7 @@ func runAreaCreate(ctx context.Context, w io.Writer, name string) error {
 
 	// The plan (H-29), checked in the preview and again before the write:
 	// Home Assistant mints the area id, so create on every area id (D-75).
-	note, err := checkWritePlan(w, !flagAreaConfirm, newWritePlan("create area").addKindWide(policy.Create, policy.KindArea, ""))
+	note, err := checkWritePlan(ctx, w, !flagAreaConfirm, newWritePlan("create area").addKindWide(policy.Create, policy.KindArea, ""))
 	if err != nil {
 		return err
 	}
@@ -163,7 +162,7 @@ func runAreaCreate(ctx context.Context, w io.Writer, name string) error {
 			render(w)
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -189,7 +188,7 @@ func runAreaCreate(ctx context.Context, w io.Writer, name string) error {
 }
 
 func runAreaDelete(ctx context.Context, w io.Writer, areaID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -218,7 +217,7 @@ func runAreaDelete(ctx context.Context, w io.Writer, areaID string) error {
 	// whose own area it is — the cascade as a deliberate superset, enumerated
 	// from the registries exactly as the request layer maps the delete (D-76).
 	plan := newWritePlan("delete area").addRequestMapping(ctx, registryDeleteRequest(policy.KindArea, entry.AreaID))
-	note, err := checkWritePlan(w, !flagAreaConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagAreaConfirm, plan)
 	if err != nil {
 		return err
 	}

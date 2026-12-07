@@ -575,7 +575,7 @@ func runStatsMerge(ctx context.Context, w, progress io.Writer, oldID, newID stri
 	defer s.close()
 	r := statsMergeRead{s: s}
 
-	note, err := checkWritePlan(w, !flagStatsMergeConfirm, statsMergePlan(oldID, newID))
+	note, err := checkWritePlan(ctx, w, !flagStatsMergeConfirm, statsMergePlan(oldID, newID))
 	if err != nil {
 		return err
 	}

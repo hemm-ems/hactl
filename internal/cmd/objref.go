@@ -406,7 +406,7 @@ func (t scriptTarget) notFound(cause error) error { return t.res.notFound(cause)
 // not-found then says what was not read.
 func resolveScriptRef(ctx context.Context, cfg *config.Config, verb, ref string) (scriptTarget, error) {
 	res := objectResolution{kind: scriptRefKind, ref: ref}
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	states, stErr := fetchScripts(ctx, client)
 	if stErr != nil {
 		res.unread = append(res.unread, "the script states ("+stErr.Error()+")")

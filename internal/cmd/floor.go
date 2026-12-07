@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
@@ -83,7 +82,7 @@ func init() {
 }
 
 func runFloorLs(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -137,7 +136,7 @@ func runFloorCreate(ctx context.Context, w io.Writer, name string, level *int) e
 
 	// The plan (H-29), checked in the preview and again before the write:
 	// Home Assistant mints the floor id, so create on every floor id (D-75).
-	note, err := checkWritePlan(w, !flagFloorConfirm, newWritePlan("create floor").addKindWide(policy.Create, policy.KindFloor, ""))
+	note, err := checkWritePlan(ctx, w, !flagFloorConfirm, newWritePlan("create floor").addKindWide(policy.Create, policy.KindFloor, ""))
 	if err != nil {
 		return err
 	}
@@ -155,7 +154,7 @@ func runFloorCreate(ctx context.Context, w io.Writer, name string, level *int) e
 			render(w)
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -181,7 +180,7 @@ func runFloorCreate(ctx context.Context, w io.Writer, name string, level *int) e
 }
 
 func runFloorDelete(ctx context.Context, w io.Writer, floorID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -209,7 +208,7 @@ func runFloorDelete(ctx context.Context, w io.Writer, floorID string) error {
 	// deliberate superset, enumerated from the area registry exactly as the
 	// request layer maps the delete (D-76).
 	plan := newWritePlan("delete floor").addRequestMapping(ctx, registryDeleteRequest(policy.KindFloor, entry.FloorID))
-	note, err := checkWritePlan(w, !flagFloorConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagFloorConfirm, plan)
 	if err != nil {
 		return err
 	}

@@ -416,7 +416,7 @@ func filterEntitiesByDead(ctx context.Context, client deadHistory, states []enti
 // --dead window and returns their verdicts. It reads the states once and asks
 // the recorder only about the listed devices' entities (D-238).
 func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *deviceRegistryContext, devices []haapi.DeviceRegistryEntry) ([]haapi.DeviceRegistryEntry, map[string]deadVerdict, error) {
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	byID, err := statesByEntityID(ctx, client, "--dead")
 	if err != nil {
 		return nil, nil, err

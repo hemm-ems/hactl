@@ -138,7 +138,7 @@ func init() {
 // as YAML text in resp.Content.
 func runScriptCat(ctx context.Context, w io.Writer, scriptRef string) error {
 	markStructuredOutput()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -193,7 +193,7 @@ type scriptRow struct {
 
 func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 	ctx := cmd.Context()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 	}
 	cutoff := time.Now().Add(-sinceDur)
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	scripts, err := fetchScripts(ctx, client)
 	if err != nil {
 		return err
@@ -319,12 +319,12 @@ func runScriptLs(cmd *cobra.Command, w io.Writer) error {
 }
 
 func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	target, err := resolveScriptRef(ctx, cfg, "show", scriptRef)
 	if err != nil {
@@ -636,7 +636,7 @@ func runScriptDiff(ctx context.Context, w io.Writer, scriptRef string) error {
 		return errors.New("--file / -f is required for diff")
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -683,7 +683,7 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 		return errors.New("--file / -f is required for apply")
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -735,7 +735,7 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 	// script but not reload scripts is refused up front, never after a write
 	// that HA then does not activate. Same plan in the preview and under
 	// --confirm; nothing with no profile in effect (D-58).
-	note, err := checkWritePlan(w, !flagScriptConfirm, scriptApplyPlan(ctx, candidate.ID).addCandidate(ctx, "script", []byte(candidate.Content)))
+	note, err := checkWritePlan(ctx, w, !flagScriptConfirm, scriptApplyPlan(ctx, candidate.ID).addCandidate(ctx, "script", []byte(candidate.Content)))
 	if err != nil {
 		return err
 	}
@@ -747,7 +747,7 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 		}
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	validated, err := validateScriptCandidate(ctx, cfg, candidate.Config)
 	if err != nil {
 		return err
@@ -948,12 +948,12 @@ func backupScriptConfig(dir, scriptID, content string) (string, error) {
 }
 
 func runScriptRun(ctx context.Context, w io.Writer, scriptRef string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	target, err := resolveScriptRef(ctx, cfg, "run", scriptRef)
 	if err != nil {
@@ -975,7 +975,7 @@ func runScriptRun(ctx context.Context, w io.Writer, scriptRef string) error {
 	// script entity and its run, script:<config key>/run (D-73, D-84) —
 	// checked in the preview and again before the call. Nothing with no
 	// profile in effect (D-58).
-	note, err := checkWritePlan(w, !flagScriptConfirm, newWritePlan("execute "+entityID).addScriptRun(ctx, entityID))
+	note, err := checkWritePlan(ctx, w, !flagScriptConfirm, newWritePlan("execute "+entityID).addScriptRun(ctx, entityID))
 	if err != nil {
 		return err
 	}
@@ -1030,7 +1030,7 @@ func runScriptCreate(ctx context.Context, w io.Writer) error {
 	}
 
 	// The plan: create on the file's top-level key, as the companion keys it.
-	note, err := checkWritePlan(w, !flagScriptConfirm, scriptCreatePlan(content).addCandidate(ctx, "script", []byte(content)))
+	note, err := checkWritePlan(ctx, w, !flagScriptConfirm, scriptCreatePlan(content).addCandidate(ctx, "script", []byte(content)))
 	if err != nil {
 		return err
 	}
@@ -1085,7 +1085,7 @@ func runScriptCreate(ctx context.Context, w io.Writer) error {
 }
 
 func runScriptDelete(ctx context.Context, w io.Writer, scriptRef string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -1120,7 +1120,7 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptRef string) error {
 	// a profile is in effect, because the cleanup is part of the plan (D-78);
 	// without one it stays the confirmed run's read (D-58).
 	orphan := ""
-	if flagScriptConfirm || policyInEffect() {
+	if flagScriptConfirm || policyInEffect(ctx) {
 		switch {
 		case target.registered:
 			orphan = target.EntityID
@@ -1128,7 +1128,7 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptRef string) error {
 			orphan = registeredEntityID(ctx, cfg, target.EntityID)
 		}
 	}
-	note, err := checkWritePlan(w, !flagScriptConfirm, deletePlan("delete script", policy.KindScript, scriptID, orphan))
+	note, err := checkWritePlan(ctx, w, !flagScriptConfirm, deletePlan("delete script", policy.KindScript, scriptID, orphan))
 	if err != nil {
 		return err
 	}
@@ -1159,7 +1159,7 @@ func runScriptDelete(ctx context.Context, w io.Writer, scriptRef string) error {
 // which case the caller's own not-found error stands. entityID is the
 // resolved one: after a rename in the UI it is not script.<key>.
 func restoredScriptGhost(ctx context.Context, cfg *config.Config, entityID string) string {
-	states, err := fetchDomainStates(ctx, haapi.New(cfg.URL, cfg.Token), entityID)
+	states, err := fetchDomainStates(ctx, sessionOf(ctx).restFor(cfg), entityID)
 	if err != nil {
 		return ""
 	}

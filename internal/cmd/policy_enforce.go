@@ -40,36 +40,15 @@ import (
 //     is installed, nothing extra is sent and nothing is logged — the command
 //     runs byte-identically to hactl without a policy (D-58).
 
-var (
-	// policySession is the running invocation's session, nil while no
-	// profile is in effect.
-	policySession *enforce.Session
-	// policyUninstall removes the session's request gate.
-	policyUninstall func()
-	// policyInvocation is what the running invocation is, for the witness
-	// lookup a refused --confirm makes (D-80).
-	policyInvocation struct {
-		cmdPath string
-		args    []string
-		// confirmable: the command has --confirm, so a refused run that
-		// is no preview says whether its preview passed (D-215).
-		confirmable bool
-	}
-	// policyWitnessID is the policy the running invocation is checked
-	// under — its active profile and the file's content hash — or "" when
-	// no profile is in effect. It outlives the session so the preview
-	// witness recorded after the command can name it (D-215).
-	policyWitnessID string
-	// policyRecorder, when a test sets it, sees every check a session makes
-	// (R-12's coverage harness). Production code never sets it.
-	policyRecorder enforce.Recorder
-	// policyTrailer is what the ended invocation's reads hid and masked, for
-	// its `hidden by policy` line (D-139); the zero value when no profile
-	// was in effect or the invocation was refused. The entry points print
-	// the line once, after the command's output, counting the masks that
-	// output shows (D-216).
-	policyTrailer trailerState
-)
+// The session's state lives on the invocation's Session (session.go, D-391):
+// policyState holds the running enforce session, its gate's uninstall, the
+// witness words and the trailer the entry points print after the answer.
+
+// policySessionOf is the running policy session of the invocation ctx belongs
+// to, nil while no profile is in effect.
+func policySessionOf(ctx context.Context) *enforce.Session {
+	return sessionOf(ctx).policy.sess
+}
 
 // trailerState is an ended invocation's read counts: the rows its answers
 // dropped, and the address of every part they masked.
@@ -140,14 +119,18 @@ func policyExempt(cmd *cobra.Command) bool {
 	return false
 }
 
-// startPolicySession loads the instance's policy for this invocation and, while
+// startPolicy loads the instance's policy for this invocation and, while
 // a profile is in effect, installs the request gate. A broken file refuses the
 // command (D-60). `hactl mcp` itself starts whatever the file says and checks
 // nothing: each tool call it serves runs this pre-run again (D-60, D-72).
-func startPolicySession(cmd *cobra.Command, args []string) error {
-	endPolicySession()
-	policyTrailer = trailerState{}
-	policyWitnessID = ""
+func (s *Session) startPolicy(cmd *cobra.Command, args []string) error {
+	s.endPolicy()
+	// A gate an earlier invocation left installed — one the unit tier
+	// executed without an entry point, which never ended it — is removed
+	// here, as ending that invocation's session would have removed it.
+	reqgate.Install(nil)
+	s.policy.trailer = trailerState{}
+	s.policy.witnessID = ""
 	// `policy lint` without a terminal reads its inventory through the
 	// active profile's read filter (D-173): it stays exempt from refusal
 	// (D-60), but while a profile is in effect it runs under the session.
@@ -188,7 +171,7 @@ func startPolicySession(cmd *cobra.Command, args []string) error {
 		}
 		return nil
 	}
-	cfg, cfgErr := config.Load(flagDir)
+	cfg, cfgErr := s.Config()
 	var url, token string
 	if cfg != nil {
 		url, token = cfg.URL, cfg.Token
@@ -211,17 +194,20 @@ func startPolicySession(cmd *cobra.Command, args []string) error {
 		// A write command's own reads are exempt (D-82): its plan decides.
 		WriteCommand: isWriteCommand(cmd),
 		Fetcher:      fetcher,
-		Recorder:     policyRecorder,
+		Recorder:     s.recorder,
 	})
 	if err != nil {
 		return err
 	}
-	policySession = sess
-	policyUninstall = reqgate.Install(sess)
+	s.policy.sess = sess
+	s.policy.uninstall = reqgate.Install(sess)
 	// The witness words, as noteDryRun records them: arguments and set flags.
-	policyInvocation.cmdPath, policyInvocation.args = cmd.CommandPath(), witnessArgs(cmd, args)
-	policyInvocation.confirmable = cmd.Flags().Lookup("confirm") != nil
-	policyWitnessID = pol.Active() + "@" + pol.Hash()
+	s.policy.invocation = policyInvocation{
+		cmdPath:     cmd.CommandPath(),
+		args:        witnessArgs(cmd, args),
+		confirmable: cmd.Flags().Lookup("confirm") != nil,
+	}
+	s.policy.witnessID = pol.Active() + "@" + pol.Hash()
 	return nil
 }
 
@@ -234,26 +220,26 @@ func invocationContext(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
-// endPolicySession removes the gate and releases the session.
-func endPolicySession() {
-	if policyUninstall != nil {
-		policyUninstall()
+// endPolicy removes the gate and releases the policy session.
+func (s *Session) endPolicy() {
+	if s.policy.uninstall != nil {
+		s.policy.uninstall()
 	}
-	if policySession != nil {
-		policySession.Close()
+	if s.policy.sess != nil {
+		s.policy.sess.Close()
 	}
-	policySession, policyUninstall = nil, nil
-	policyInvocation.cmdPath, policyInvocation.args, policyInvocation.confirmable = "", nil, false
+	s.policy.sess, s.policy.uninstall = nil, nil
+	s.policy.invocation = policyInvocation{}
 }
 
-// finishPolicySession ends the session and returns the invocation's result: a
+// finishPolicy ends the session and returns the invocation's result: a
 // request the request layer refused is an error even when the command carried
 // on past it (a best-effort cleanup), never a log line (H-29). A refused read
 // a command carried on past is not: the command showed less, and the trailer
-// counts it as hidden (D-139). The trailer is left in policyTrailer.
-func finishPolicySession(err error) error {
-	sess := policySession
-	endPolicySession()
+// counts it as hidden (D-139). The trailer is left in the session.
+func (s *Session) finishPolicy(err error) error {
+	sess := s.policy.sess
+	s.endPolicy()
 	if sess == nil {
 		return err
 	}
@@ -277,7 +263,7 @@ func finishPolicySession(err error) error {
 	// with its hint (D-118), a refused read names what it refused. The
 	// trailer describes an answer that was given (D-139).
 	if policyErrorClass(err) == "" {
-		policyTrailer = trailerState{set: true, hidden: hidden, masked: sess.MaskedKeys(), profile: sess.Policy().Active()}
+		s.policy.trailer = trailerState{set: true, hidden: hidden, masked: sess.MaskedKeys(), profile: sess.Policy().Active()}
 	}
 	return err
 }
@@ -349,9 +335,9 @@ func readTrailer(hidden, masked int, profile string) string {
 // writePolicyTrailer prints the ended invocation's trailer once (D-139): the
 // last stdout line in prose; under --json — and for any document the command
 // marked as one — on stderr, so the document keeps its shape.
-func writePolicyTrailer(stdout, stderr io.Writer, shown []byte) {
-	line := trailerFor(policyTrailer, shown)
-	policyTrailer = trailerState{}
+func (s *Session) writePolicyTrailer(stdout, stderr io.Writer, shown []byte) {
+	line := trailerFor(s.policy.trailer, shown)
+	s.policy.trailer = trailerState{}
 	if line == "" {
 		return
 	}
@@ -503,8 +489,8 @@ func policyConfigFileReader(comp func(ctx context.Context) (*companion.Client, e
 
 // rootPostRun ends the policy session of an invocation whose command
 // succeeded; the entry points end it on every other path.
-func rootPostRun(*cobra.Command, []string) error {
-	return finishPolicySession(nil)
+func rootPostRun(cmd *cobra.Command, _ []string) error {
+	return sessionOf(cmd.Context()).finishPolicy(nil)
 }
 
 // isPreview reports whether cmd runs as a preview: it has --confirm and it is
@@ -573,7 +559,7 @@ func (p *writePlan) addKindWide(v policy.Verb, kind policy.Kind, sub string) *wr
 // cannot be computed, a fail-closed denial. With no profile in effect it asks
 // nothing and adds nothing (D-58).
 func (p *writePlan) addServiceCall(ctx context.Context, domain, service string, data any) *writePlan {
-	sess := policySession
+	sess := policySessionOf(ctx)
 	if sess == nil {
 		return p
 	}
@@ -615,17 +601,19 @@ func (p *dryRunPlan) withPolicy(n *planPolicyNote) *dryRunPlan {
 // and returned as the *enforce.DeniedError whose text is the one stderr line;
 // exit 1. A refused preview records no confirm witness, because it fails
 // (R-11).
-func checkWritePlan(w io.Writer, dryRun bool, p *writePlan) (*planPolicyNote, error) {
-	sess := policySession
+func checkWritePlan(ctx context.Context, w io.Writer, dryRun bool, p *writePlan) (*planPolicyNote, error) {
+	st := &sessionOf(ctx).policy
+	sess := st.sess
 	if sess == nil {
 		return nil, nil //nolint:nilnil // no profile in effect: nothing is checked and the preview gets no note (D-58)
 	}
 	// A refused --confirm says whether a preview of it passed under this
 	// policy — the same profile and file (D-80, D-215); a write without
 	// --confirm says neither.
-	confirmed := !dryRun && policyInvocation.cmdPath != "" && policyInvocation.confirmable
+	inv := st.invocation
+	confirmed := !dryRun && inv.cmdPath != "" && inv.confirmable
 	previewPassed := confirmed &&
-		hasPolicyWitness(stateCacheDir(flagDir), manual.SessionKey(), policyInvocation.cmdPath, policyInvocation.args, policyWitnessID, time.Now())
+		hasPolicyWitness(stateCacheDir(flagDir), manual.SessionKey(), inv.cmdPath, inv.args, st.witnessID, time.Now())
 	res, err := sess.CheckPlan(enforce.Plan{Action: p.action, Checks: p.checks, FailClosed: p.failClosed}, dryRun, previewPassed)
 	var ref *enforce.DeniedError
 	if err != nil && !errors.As(err, &ref) {

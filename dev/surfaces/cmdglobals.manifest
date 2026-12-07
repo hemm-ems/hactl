@@ -1,0 +1,194 @@
+#ceiling 162
+# D-391 (review 2026-12-06, lane A R17) — no package-global mutable state in the
+# command layer. What an invocation changes lives on its Session, carried by the
+# cobra command's context (internal/cmd/session.go); every package variable of
+# internal/cmd that something writes after init is a row here, and the ceiling is
+# their count, exactly. It only goes down: a new variable is unclassified the day
+# it appears, and one moved onto the Session leaves a stale row whose deletion
+# lowers the ceiling.
+#
+# Why this matters beyond tidiness: these rows are the reason the MCP server
+# still serializes its tool calls (internal/mcpserver, runMu). Two calls running
+# at once would parse into the same flag variables and set the same output marks.
+# runMu can go when this ledger holds only exempt rows AND the process-global
+# state outside internal/cmd is gone too — the cobra command tree itself (one
+# per process, re-parsed per call), haapi.DefaultTimeout, the installed reqgate
+# gate, config's resolvedDir (see D-391).
+#
+# Not counted: *cobra.Command definitions (the tree; its parse state is the flag
+# values below, one row each) and variables nothing writes after init (tables,
+# compiled patterns). The extractor's rule is in
+# internal/surfaceaudit/cmdglobals.go.
+#
+# Moved onto the Session by D-391: policySession, policyUninstall,
+# policyInvocation, policyWitnessID, policyTrailer, policyRecorder (now a
+# context value only tests set), heldWriteLock, heldWriteLockDir.
+
+# --- the invocation's own observations, read by the entry points ------------
+internal/cmd/errclass.go:flagParseFailed = debt: an observation of the running invocation (pflag refused its line), read by the error classifier — belongs on the Session
+internal/cmd/experimental.go:experimentalRun = debt: whether the running invocation is an experimental command, read by the output pipeline — belongs on the Session
+internal/cmd/root.go:capTrailer = debt: the lines the running invocation keeps past the token cap, read by the entry point — belongs on the Session
+internal/cmd/root.go:cliEntry = debt: whether Execute() is on the stack, read by the confirm guard; MCP tool calls run nested inside the server's own Execute()
+internal/cmd/root.go:helpRendered = debt: an observation of the running invocation (cobra rendered help), read by the entry point's token cap — belongs on the Session
+internal/cmd/root.go:passthroughOutput = debt: an observation of the running invocation (it passed HA's own document through), read by the warnings pipeline — belongs on the Session
+internal/cmd/root.go:structuredOutput = debt: an observation of the running invocation (it printed a document), read by the entry point's token cap — belongs on the Session
+internal/cmd/runwarn.go:runWarn = debt: the running invocation's warnings collector, swapped in and out by the entry points around each run — belongs on the Session
+internal/cmd/since.go:sinceWasRead = debt: an observation of the running invocation (it read --since), read by TestEveryCommandDeclaringSinceReadsIt — belongs on the Session
+internal/cmd/top.go:topWasRead = debt: an observation of the running invocation (it read --top), read by the --top contract test — belongs on the Session
+
+# --- process-wide, deliberately ------------------------------------------------
+internal/cmd/vocabulary.go:installVerbSynonymsOnce = exempt: a sync.Once that adds the verb synonyms to the command tree once per process — idempotent, safe under concurrency, and carries no invocation's state
+
+# --- flag values (cobra binds each one to a package variable) -----------------
+internal/cmd/agent.go:flagAgentFrom = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/agent.go:flagAgentPath = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/agent.go:flagAgentRoot = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/agent.go:flagAgentToken = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/area.go:flagAreaConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/area.go:flagAreaFloor = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/area.go:flagAreaIcon = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/auto.go:flagAutoConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/auto.go:flagAutoFailing = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/auto.go:flagAutoFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/auto.go:flagAutoLabel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/auto.go:flagAutoPattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/auto.go:flagAutoRestored = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/cc.go:flagCCLogsUnique = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/companion_logs_cmd.go:flagLogsComponent = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/companion_logs_cmd.go:flagLogsLevel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/config_delete.go:flagConfigDeleteAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/config_delete.go:flagConfigDeleteForceRefs = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/config_trash_empty.go:flagTrashOlder = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashAdmin = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashBase = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashIcon = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashRaw = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashSidebar = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashTitle = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashURLPath = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashView = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dash.go:flagDashYAML = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dead_flag.go:flagDeviceDead = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/dead_flag.go:flagEntDead = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDeviceArea = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDeviceAreaClear = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDeviceConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDeviceLabel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDeviceName = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDevicePattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device.go:flagDeviceRemoveLabel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device_delete.go:flagDeviceDeleteAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device_delete.go:flagDeviceDeleteForceRefs = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device_delete.go:flagDeviceDeleteIdle = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/device_delete.go:flagDeviceDeleteIgnoreIdle = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntArea = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntAreaClear = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntAttr = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntDevice = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntDomain = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntLabel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntPattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntPlatform = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntRemoveLabel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntRenameAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntResample = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntRestored = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent.go:flagEntStale = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_delete.go:flagEntDeleteAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_delete.go:flagEntDeleteDomain = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_delete.go:flagEntDeleteForceRefs = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_delete.go:flagEntDeleteMax = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_delete.go:flagEntDeletePattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_delete.go:flagEntDeleteRestored = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_stats.go:flagEntLongTerm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ent_stats.go:flagEntPeriod = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/floor.go:flagFloorConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/floor.go:flagFloorIcon = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/floor.go:flagFloorLevel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/flow.go:flagConfigConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/flow.go:flagConfigDomain = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/flow.go:flagConfigFileRaw = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/flow.go:flagConfigProbeOptions = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/flow.go:flagFlowData = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/flow.go:flagFlowOptions = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/grep.go:flagGrepAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/grep.go:flagGrepCaseSensitive = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/grep.go:flagGrepRegex = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/health.go:flagHealthCheckConfig = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/helper.go:flagHelperConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/helper.go:flagHelperDomain = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/helper.go:flagHelperFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/helper.go:flagHelperName = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/helper.go:flagHelperPattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/helper.go:flagHelperSource = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/issues.go:flagIssuesAll = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/label.go:flagLabelColor = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/label.go:flagLabelConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/label.go:flagLabelDesc = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/label.go:flagLabelIcon = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/log.go:flagLogComponent = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/log.go:flagLogErrors = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/log.go:flagLogLevel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/log.go:flagLogUnique = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/log.go:flagLogWarnings = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/logbook_read.go:flagAllowHeavy = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/mcp.go:flagMCPAllowWrites = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/mcp.go:flagMCPNoManualInject = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/policy.go:flagPolicyAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/policy.go:flagPolicyAs = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/policy.go:flagPolicyFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ref.go:flagRefAllowPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ref.go:flagRefConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ref.go:flagRefExitCode = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/ref.go:flagRefGhosts = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/rollback.go:flagRollbackConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagColor = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagDir = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagFull = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagJSON = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagSince = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagStats = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagTimeout = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagTokens = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagTokensMax = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/root.go:flagTop = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/rtfm.go:flagRtfmCore = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/rtfm.go:flagRtfmFamilies = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/rtfm.go:flagRtfmFamily = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/rtfm.go:flagRtfmReference = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/rtfm.go:flagRtfmSkill = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/script.go:flagScriptConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/script.go:flagScriptFailing = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/script.go:flagScriptFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/script.go:flagScriptLabel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/script.go:flagScriptPattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/setup.go:flagSetupForce = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/setup.go:flagSetupToken = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/setup.go:flagSetupURL = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearForceRefs = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearIncludeEnergy = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearMax = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearOrphaned = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearPartial = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearPattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsClearWait = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsLsIssue = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsLsOrphaned = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats.go:flagStatsLsPattern = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats_merge.go:flagStatsMergeConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/stats_merge.go:flagStatsMergeUndo = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/svc.go:flagSvcConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/svc.go:flagSvcData = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/svc.go:flagSvcReturn = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/tpl.go:flagTplConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/tpl.go:flagTplDomain = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/tpl.go:flagTplFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/version.go:flagVersion = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/wireguard_cmd.go:flagWGConfFile = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/wireguard_cmd.go:flagWGConfirm = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding
+internal/cmd/wireguard_cmd.go:flagWGTunnel = debt: a flag value cobra parses into a package variable — moves onto the Session with per-invocation flag binding

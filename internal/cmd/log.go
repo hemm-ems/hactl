@@ -82,7 +82,7 @@ func runLog(cmd *cobra.Command, w io.Writer, sinceSet bool) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -238,8 +238,8 @@ func renderLogEntries(w io.Writer, cfg *config.Config, entries []analyze.LogEntr
 	})
 }
 
-func runLogShow(_ context.Context, w io.Writer, logID string) error {
-	cfg, err := config.Load(flagDir)
+func runLogShow(ctx context.Context, w io.Writer, logID string) error {
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -264,7 +264,7 @@ func runLogShow(_ context.Context, w io.Writer, logID string) error {
 	// one under a wider profile — would print under a profile that may not
 	// read the log. It is the log's text, so it needs `read system:logs`,
 	// like `log` itself (D-142, D-182).
-	if err := checkCachedLogRead(); err != nil {
+	if err := checkCachedLogRead(ctx); err != nil {
 		return err
 	}
 
@@ -336,7 +336,7 @@ func fetchLogEntries(ctx context.Context, cfg *config.Config) ([]analyze.LogEntr
 	}
 
 	// Fall back to REST /api/error_log
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	data, err := client.GetErrorLog(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("fetching error log: %w", err)
@@ -446,13 +446,13 @@ func applyLogSince(entries []analyze.LogEntry, sinceSet bool) ([]analyze.LogEntr
 
 // checkCachedLogRead decides `read system:logs` for a log entry served from
 // the local id cache; nil while no profile is in effect (D-58).
-func checkCachedLogRead() error {
-	if policySession == nil {
+func checkCachedLogRead(ctx context.Context) error {
+	if policySessionOf(ctx) == nil {
 		return nil
 	}
 	r, err := policy.ParseResource("system:logs")
 	if err != nil {
 		return err
 	}
-	return policySession.CheckCachedRead([]reqmap.Check{{Verb: policy.Read, Resource: r}})
+	return policySessionOf(ctx).CheckCachedRead([]reqmap.Check{{Verb: policy.Read, Resource: r}})
 }

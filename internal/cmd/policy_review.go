@@ -99,7 +99,7 @@ type reviewDoc struct {
 }
 
 func runPolicyReview(ctx context.Context, w io.Writer, file string) error {
-	cfg, err := policyInstanceDir()
+	cfg, err := policyInstanceDir(ctx)
 	if err != nil {
 		return err
 	}

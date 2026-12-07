@@ -141,12 +141,12 @@ func init() {
 // not found".
 func runAutoCat(ctx context.Context, w io.Writer, automationID string) error {
 	markStructuredOutput()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	restClient := haapi.New(cfg.URL, cfg.Token)
+	restClient := sessionOf(ctx).restFor(cfg)
 	configID, err := resolveAutomationConfigID(ctx, restClient, automationID)
 	if err != nil {
 		return err
@@ -212,7 +212,7 @@ type autoRow struct {
 
 func runAutoLs(cmd *cobra.Command, w io.Writer) error {
 	ctx := cmd.Context()
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -228,7 +228,7 @@ func runAutoLs(cmd *cobra.Command, w io.Writer) error {
 	}
 	cutoff := time.Now().Add(-sinceDur)
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Fetch all states and filter automations
 	autos, err := fetchAutomations(ctx, client)
@@ -377,12 +377,12 @@ func runAutoLs(cmd *cobra.Command, w io.Writer) error {
 }
 
 func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 
 	// Resolve the entity. `auto cat`/`diff`/`apply` all key on the config id,
 	// but HA derives entity_id from the alias — so a caller working from
@@ -972,12 +972,12 @@ func runAutoDiff(ctx context.Context, w io.Writer, autoID string) error {
 		return errors.New("--file / -f is required for diff")
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	backupDir := filepath.Join(cfg.Dir, "backups")
 	cc, err := connectCompanion(ctx)
 	if err != nil {
@@ -1010,12 +1010,12 @@ func runAutoApply(ctx context.Context, w io.Writer, autoID string) error {
 		return errors.New("--file / -f is required for apply")
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	backupDir := filepath.Join(cfg.Dir, "backups")
 
 	// Connect WebSocket for validation
@@ -1094,7 +1094,7 @@ func runAutoApply(ctx context.Context, w io.Writer, autoID string) error {
 	// before the first write, the same in the preview and under --confirm:
 	// edit on the target, + create on the file's id when it differs (E-5,
 	// D-78); a file without a usable id is refused (R-6).
-	note, err := checkWritePlan(w, !flagAutoConfirm, autoApplyPlan(configID, candidate).addCandidate(ctx, "automation", candidate))
+	note, err := checkWritePlan(ctx, w, !flagAutoConfirm, autoApplyPlan(configID, candidate).addCandidate(ctx, "automation", candidate))
 	if err != nil {
 		return err
 	}
@@ -1191,12 +1191,12 @@ func validateAutoCreateCandidate(ctx context.Context, data []byte) (string, erro
 		return "", nil
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return "", err
 	}
 
-	client := haapi.New(cfg.URL, cfg.Token)
+	client := sessionOf(ctx).restFor(cfg)
 	var wsClient *haapi.WSClient
 	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
 	if connectErr := ws.Connect(ctx); connectErr != nil {
@@ -1239,7 +1239,7 @@ func runAutoCreate(ctx context.Context, w io.Writer) error {
 
 	// The plan: create on the id the file declares; a file without a usable
 	// id is refused (D-78) — the same bytes the companion is sent.
-	note, err := checkWritePlan(w, !flagAutoConfirm, autoCreatePlan(data).addCandidate(ctx, "automation", data))
+	note, err := checkWritePlan(ctx, w, !flagAutoConfirm, autoCreatePlan(data).addCandidate(ctx, "automation", data))
 	if err != nil {
 		return err
 	}
@@ -1477,7 +1477,7 @@ func automationTraceKey(a automationEntity) string {
 }
 
 func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -1491,7 +1491,7 @@ func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
 	// hadLiveEntity false on no evidence, forward the raw reference to the
 	// companion, and report its 404 as "automation not found" — a confident
 	// negative about an instance hactl could not read (H-7, SPEC §2a).
-	restClient := haapi.New(cfg.URL, cfg.Token)
+	restClient := sessionOf(ctx).restFor(cfg)
 	liveAuto, hadLiveEntity, err := resolveAutomation(ctx, restClient, autoID)
 	if err != nil {
 		return err
@@ -1551,7 +1551,7 @@ func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
 	if hadLiveEntity {
 		orphan = liveEntityID
 	}
-	note, err := checkWritePlan(w, !flagAutoConfirm, autoDeletePlan(verifiedID, orphan))
+	note, err := checkWritePlan(ctx, w, !flagAutoConfirm, autoDeletePlan(verifiedID, orphan))
 	if err != nil {
 		return err
 	}
@@ -1583,7 +1583,7 @@ func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
 
 // connectCompanion discovers and connects to the hactl-companion.
 func connectCompanion(ctx context.Context) (*companion.Client, error) {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return nil, err
 	}

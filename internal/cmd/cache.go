@@ -63,7 +63,7 @@ func init() {
 }
 
 func runCacheStatus(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func withTimeseriesStore(ctx context.Context, instanceDir string, fn func(*cache
 }
 
 func runCacheRefresh(ctx context.Context, w io.Writer, category string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -244,7 +244,7 @@ func refreshLogsFromHA(ctx context.Context, cfg *config.Config, store *cache.Sto
 }
 
 func runCacheClear(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
@@ -67,7 +66,7 @@ func init() {
 }
 
 func runLabelLs(ctx context.Context, w io.Writer) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -130,7 +129,7 @@ func runLabelCreate(ctx context.Context, w io.Writer, name string) error {
 	// the write: Home Assistant mints the label id, so the check is create on
 	// every label id (D-75), reported as `label:*`.
 	plan := newWritePlan("create label").addKindWide(policy.Create, policy.KindLabel, "")
-	note, err := checkWritePlan(w, !flagLabelConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagLabelConfirm, plan)
 	if err != nil {
 		return err
 	}
@@ -139,7 +138,7 @@ func runLabelCreate(ctx context.Context, w io.Writer, name string) error {
 		return dryRunLabelSummary(name, flagLabelIcon, flagLabelColor, flagLabelDesc).withPolicy(note).render(w)
 	}
 
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -166,7 +165,7 @@ func runLabelCreate(ctx context.Context, w io.Writer, name string) error {
 }
 
 func runLabelDelete(ctx context.Context, w io.Writer, labelID string) error {
-	cfg, err := config.Load(flagDir)
+	cfg, err := sessionOf(ctx).Config()
 	if err != nil {
 		return err
 	}
@@ -194,7 +193,7 @@ func runLabelDelete(ctx context.Context, w io.Writer, labelID string) error {
 	// enumerated from the registries exactly as the request layer maps the
 	// delete (D-76).
 	plan := newWritePlan("delete label").addRequestMapping(ctx, registryDeleteRequest(policy.KindLabel, labelID))
-	note, err := checkWritePlan(w, !flagLabelConfirm, plan)
+	note, err := checkWritePlan(ctx, w, !flagLabelConfirm, plan)
 	if err != nil {
 		return err
 	}
