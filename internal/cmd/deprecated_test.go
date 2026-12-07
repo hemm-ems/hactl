@@ -5,15 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"github.com/hemm-ems/hactl/internal/mcpserver"
+	"github.com/hemm-ems/hactl/internal/policy"
 )
 
 // runSplit runs one command line in process and returns stdout and stderr
@@ -98,21 +105,30 @@ func TestDeprecationNoticeGoesToStderrNotStdout(t *testing.T) {
 	for _, tc := range []struct {
 		old, cur []string
 		notice   string
+		// sameAnswer: the replacement answers byte for byte as the old
+		// spelling did. Not for log's level flags: --errors showed ERROR
+		// alone, --level error is a minimum (D-381), so the notice says so.
+		sameAnswer bool
 	}{
 		{
 			[]string{"ent", "ls", "--platform", "hue", "--json"},
 			[]string{"ent", "ls", "--integration", "hue", "--json"},
-			"deprecated: '--platform' on 'hactl ent ls' is now '--integration'",
+			"deprecated: '--platform' on 'hactl ent ls'; use '--integration' instead; " + deprecationLifetime, true,
 		},
 		{
 			[]string{"config", "entries", "--domain", "mydomain", "--json"},
 			[]string{"config", "entries", "--integration", "mydomain", "--json"},
-			"deprecated: '--domain' on 'hactl config entries' is now '--integration'",
+			"deprecated: '--domain' on 'hactl config entries'; use '--integration' instead; " + deprecationLifetime, true,
 		},
 		{
 			[]string{"log", "--errors", "--json"},
 			[]string{"log", "--level", "error", "--json"},
-			"deprecated: '--errors' on 'hactl log' is now '--level error'",
+			"deprecated: '--errors' on 'hactl log'; use '--level error' instead (it also shows higher levels); " + deprecationLifetime, false,
+		},
+		{
+			[]string{"log", "--warnings", "--json"},
+			[]string{"log", "--level", "warning", "--json"},
+			"deprecated: '--warnings' on 'hactl log'; use '--level warning' instead (it also shows higher levels); " + deprecationLifetime, false,
 		},
 	} {
 		oldOut, oldErr, err := runSplit(t, append(tc.old, "--dir", fixture.dir)...)
@@ -126,12 +142,12 @@ func TestDeprecationNoticeGoesToStderrNotStdout(t *testing.T) {
 		if !json.Valid([]byte(oldOut)) {
 			t.Errorf("hactl %s: stdout is no JSON document:\n%s", strings.Join(tc.old, " "), oldOut)
 		}
-		if oldOut != curOut {
+		if tc.sameAnswer && oldOut != curOut {
 			t.Errorf("hactl %s and hactl %s answer differently:\n%s\n---\n%s",
 				strings.Join(tc.old, " "), strings.Join(tc.cur, " "), oldOut, curOut)
 		}
-		if strings.Count(oldErr, "deprecated:") != 1 || !strings.Contains(oldErr, tc.notice) {
-			t.Errorf("hactl %s: stderr %q, want the one notice %q", strings.Join(tc.old, " "), oldErr, tc.notice)
+		if strings.Count(oldErr, "deprecated:") != 1 || strings.TrimSpace(oldErr) != tc.notice {
+			t.Errorf("hactl %s: stderr\n got: %q\nwant: %q", strings.Join(tc.old, " "), oldErr, tc.notice)
 		}
 		if strings.Contains(curErr, "deprecated") || strings.Contains(oldOut, "deprecated") {
 			t.Errorf("a notice reached stdout or the new spelling: stdout %q, new stderr %q", oldOut, curErr)
@@ -140,10 +156,13 @@ func TestDeprecationNoticeGoesToStderrNotStdout(t *testing.T) {
 
 	// A deprecated command: the notice names the whole new command line.
 	_, errOut, _ := runSplit(t, "rollback", "nope", "--dir", fixture.dir)
-	if !strings.Contains(errOut, "deprecated: 'hactl rollback' is now 'hactl auto rollback'") {
-		t.Errorf("hactl rollback: stderr %q, want the notice naming 'hactl auto rollback'", errOut)
+	if want := "deprecated: 'hactl rollback'; use 'hactl auto rollback' instead; " + deprecationLifetime; !strings.Contains(errOut, want) {
+		t.Errorf("hactl rollback: stderr %q, want %q", errOut, want)
 	}
 }
+
+// deprecationLifetime ends every notice.
+const deprecationLifetime = "the old spelling still works in this release and will be removed in the next"
 
 // TestCobraDeprecationWouldReachStdout is why D-379 does not use cobra's
 // Deprecated or pflag's MarkDeprecated: both print through the command's
@@ -190,19 +209,35 @@ func TestDeprecatedFlagWithItsReplacementIsRefused(t *testing.T) {
 		if out != "" {
 			t.Errorf("hactl %s: a refusal printed an answer:\n%s", strings.Join(tc.line, " "), out)
 		}
+		// The command line is wrong, as with `log --level bogus`: usage, not
+		// failed, so a --json caller fixes the line instead of retrying.
+		out, _, err = runSplit(t, append(tc.line, "--dir", fixture.dir, "--json")...)
+		var obj errorObject
+		if jerr := json.Unmarshal([]byte(out), &obj); jerr != nil || obj.OK || obj.Error != classUsage || cliExitCode(err) != 1 {
+			t.Errorf("hactl %s --json: exit %d, stdout %q (%v), want exit 1 and error %q",
+				strings.Join(tc.line, " "), cliExitCode(err), out, jerr, classUsage)
+		}
 	}
 }
 
 // TestDeprecatedSpellingsAreGatedLikeTheirReplacement (D-379): a deprecated
-// spelling is never a bypass. Its MCP class, --confirm, --json and --top
-// contracts are its replacement's, and the policy refuses both with the same rule (the policy
-// half for `config options` is TestRegistryFamilyRefusesItsPlanNamingTheRule's
-// `config options` and `config flow-start --options` cases, for `rollback`
-// TestRollbackRefusedByItsPlan and the typed no-profile sweep).
+// spelling is never a bypass, because it is the same code. Its MCP class,
+// --confirm, --json and --top contracts are its replacement's; a deprecated
+// command runs its replacement's RunE, or — where the replacement is a mode of
+// a command with a RunE of its own (`config flow-start --options`) — answers
+// byte for byte as it does, the policy refuses both with the same plan, and
+// both send Home Assistant the same requests; a deprecated flag is the same
+// variable as the flag that replaces it. (The policy half for `config options`
+// is also TestRegistryFamilyRefusesItsPlanNamingTheRule's `config options` and
+// `config flow-start --options` cases, for `rollback` TestRollbackRefusedByItsPlan
+// and the typed no-profile sweep.)
 func TestDeprecatedSpellingsAreGatedLikeTheirReplacement(t *testing.T) {
-	pairs := []struct{ old, cur []string }{
-		{[]string{"rollback", "x"}, []string{"auto", "rollback", "x"}},
-		{[]string{"config", "options", "e1"}, []string{"config", "flow-start", "e1", "--options"}},
+	pairs := []struct {
+		old, cur []string
+		sameRunE bool // false: the replacement is a mode; the run is compared instead
+	}{
+		{[]string{"rollback", "x"}, []string{"auto", "rollback", "x"}, true},
+		{[]string{"config", "options", "e1"}, []string{"config", "flow-start", "e1", "--options"}, false},
 	}
 	for _, p := range pairs {
 		oc, oargs, err := rootCmd.Find(p.old)
@@ -231,34 +266,120 @@ func TestDeprecatedSpellingsAreGatedLikeTheirReplacement(t *testing.T) {
 		if !isWriteCommand(oc) || !isWriteCommand(cc) {
 			t.Errorf("%s / %s: both are write commands for the policy (D-82)", oc.CommandPath(), cc.CommandPath())
 		}
+		if p.sameRunE && reflect.ValueOf(oc.RunE).Pointer() != reflect.ValueOf(cc.RunE).Pointer() {
+			t.Errorf("%s and %s run different RunE functions: one function, two spellings", oc.CommandPath(), cc.CommandPath())
+		}
 	}
+	assertDeprecatedFlagsAreTheirReplacement(t)
+	assertConfigOptionsRunsAsFlowStartOptions(t)
+	assertEntHistStatsAnswersAsLongTerm(t)
+}
 
-	// Without --confirm neither spelling sends the write.
+// assertDeprecatedFlagsAreTheirReplacement: a flag renamed to a flag is bound
+// to the same variable, so nothing downstream can tell them apart. A flag
+// replaced by a flag and a value (`log --errors` → `--level error`) filters as
+// it always did, and its notice says how the replacement differs.
+func assertDeprecatedFlagsAreTheirReplacement(t *testing.T) {
+	t.Helper()
+	for spelling, replacement := range deprecatedSpellings() {
+		path, name, isFlag := strings.Cut(spelling, " --")
+		if !isFlag {
+			continue
+		}
+		c, _, err := rootCmd.Find(strings.Fields(path)[1:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, cur := c.Flags().Lookup(name), c.Flags().Lookup(replacementFlagName(replacement))
+		if cur == nil {
+			t.Errorf("%s: its replacement %s is no flag of %s", spelling, replacement, path)
+			continue
+		}
+		if !strings.Contains(replacement, " ") {
+			if reflect.ValueOf(old.Value).Pointer() != reflect.ValueOf(cur.Value).Pointer() || old.Value.Type() != cur.Value.Type() {
+				t.Errorf("%s and --%s are bound to different variables: a rename binds the old spelling to the new one's", spelling, cur.Name)
+			}
+			continue
+		}
+		if deprecatedFlagNote(old) == "" {
+			t.Errorf("%s is replaced by %q, which is not the same variable: its notice must say how the replacement differs", spelling, replacement)
+		}
+	}
+}
+
+// assertConfigOptionsRunsAsFlowStartOptions: `config options e1` and
+// `config flow-start e1 --options` preview byte for byte alike, a policy
+// refuses both with the same report, and confirmed they send Home Assistant
+// the same requests, bodies included, and print the same answer.
+func assertConfigOptionsRunsAsFlowStartOptions(t *testing.T) {
+	t.Helper()
 	var mu sync.Mutex
-	posts := 0
+	var sent []string
 	ts := startCmdServer(t, map[string]any{}, map[string]http.HandlerFunc{
 		"/api/config/config_entries/options/flow": func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
 			mu.Lock()
-			posts++
+			sent = append(sent, r.Method+" "+r.URL.Path+" "+string(body))
 			mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `{"flow_id":"opt1","type":"form","step_id":"init","handler":"mqtt","data_schema":[]}`)
+			_, _ = fmt.Fprint(w, `{"flow_id":"opt1","type":"form","step_id":"init","handler":"e1","data_schema":[]}`)
 		},
 		"/api/config/config_entries/entry": func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprint(w, `[{"entry_id":"e1","domain":"mqtt","title":"MQTT","supports_options":true}]`)
 		},
 	})
-	for _, line := range [][]string{{"config", "options", "e1"}, {"config", "flow-start", "e1", "--options"}} {
-		out, _, err := runSplit(t, append(line, "--dir", ts.dir)...)
-		if err != nil {
-			t.Fatalf("hactl %s: %v\n%s", strings.Join(line, " "), err, out)
+	oldLine, curLine := []string{"config", "options", "e1"}, []string{"config", "flow-start", "e1", "--options"}
+	run := func(line []string, extra ...string) (string, []string) {
+		mu.Lock()
+		sent = nil
+		mu.Unlock()
+		out, _, _ := runSplit(t, append(append(slices.Clone(line), extra...), "--dir", ts.dir)...)
+		mu.Lock()
+		defer mu.Unlock()
+		return out, slices.Clone(sent)
+	}
+	same := func(what string, extra ...string) {
+		oldOut, oldSent := run(oldLine, extra...)
+		curOut, curSent := run(curLine, extra...)
+		if oldOut != curOut || !slices.Equal(oldSent, curSent) {
+			t.Errorf("%s: config options and flow-start --options differ:\n%s\nsent %q\n---\n%s\nsent %q",
+				what, oldOut, oldSent, curOut, curSent)
 		}
-		if !strings.Contains(out, "--confirm") {
-			t.Errorf("hactl %s without --confirm is no preview:\n%s", strings.Join(line, " "), out)
+		if strings.HasPrefix(what, "preview") && len(oldSent) != 0 {
+			t.Errorf("%s started %d options flows", what, len(oldSent))
+		}
+		if what == "confirmed" && len(oldSent) != 1 {
+			t.Errorf("confirmed: sent %q, want one options flow start", oldSent)
 		}
 	}
-	if posts != 0 {
-		t.Errorf("a preview started %d options flows", posts)
+	same("preview")
+	writePolicyFile(t, ts.dir, denyPolicy(`"config_entry:e1/options": [edit]`))
+	same("preview under a deny")
+	same("confirmed under a deny", "--confirm")
+	if err := os.Remove(filepath.Join(ts.dir, policy.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	same("confirmed", "--confirm")
+}
+
+// assertEntHistStatsAnswersAsLongTerm: `ent hist --stats` reads the long-term
+// statistics `--long-term` reads, and prints them alike.
+func assertEntHistStatsAnswersAsLongTerm(t *testing.T) {
+	t.Helper()
+	start := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC).UnixMilli()
+	ts := startCmdServer(t, map[string]any{
+		"recorder/get_statistics_metadata": meanMetadata("sensor.temp"),
+		"recorder/statistics_during_period": map[string]any{"sensor.temp": []any{
+			map[string]any{"start": start, "end": start + 24*statsHour, "mean": 21.5, "min": 19.0, "max": 24.25, "last_reset": nil},
+		}},
+	}, nil)
+	for _, format := range [][]string{nil, {"--json"}} {
+		line := append([]string{"ent", "hist", "sensor.temp", "--since", "30d", "--dir", ts.dir}, format...)
+		oldOut, _, oerr := runSplit(t, append(slices.Clone(line), "--stats")...)
+		curOut, _, cerr := runSplit(t, append(slices.Clone(line), "--long-term")...)
+		if oerr != nil || cerr != nil || oldOut != curOut || !strings.Contains(curOut, "21.5") {
+			t.Errorf("ent hist --stats %v (%v) and --long-term (%v) answer differently:\n%s\n---\n%s", format, oerr, cerr, oldOut, curOut)
+		}
 	}
 }

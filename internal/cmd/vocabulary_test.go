@@ -85,9 +85,11 @@ var sharedVerbWords = map[string]string{
 func TestCommandVocabulary(t *testing.T) {
 	assertVocabularyRowsAreDecided(t)
 	writeRows := manualWriteTableRows(t)
-	for _, c := range vocabularyLeaves(t) {
+	leaves := vocabularyLeaves(t)
+	for _, c := range leaves {
 		assertLeafSpeaksTheVocabulary(t, c, writeRows)
 	}
+	assertEveryVerbIsSpoken(t, leaves)
 	for _, fam := range familyGroups(rootCmd) {
 		if holdsWrite(fam) && !namesAWrite(fam.Short) {
 			t.Errorf("%s holds a write command, and its Short %q names none (\"manage\" or a write verb, D-382)",
@@ -120,6 +122,39 @@ func assertVocabularyRowsAreDecided(t *testing.T) {
 	for word := range sharedVerbWords {
 		if _, ok := verbVocabulary[word]; !ok {
 			t.Errorf("sharedVerbWords names %q, which is no verb: delete the line", word)
+		}
+	}
+}
+
+// assertEveryVerbIsSpoken: a row of the dictionary is a verb some live command
+// is named with — a row only deprecated spellings use would keep a word the
+// tree no longer teaches. The one kind of row that may is marked aliasOnly,
+// and it must hold deprecated spellings alone, so it goes red the release the
+// alias is removed and the row with it is forgotten.
+func assertEveryVerbIsSpoken(t *testing.T, leaves []*cobra.Command) {
+	t.Helper()
+	live, deprecated := map[string]int{}, map[string]int{}
+	for _, c := range leaves {
+		if isDeprecatedCommand(c) {
+			deprecated[c.Name()]++
+		} else {
+			live[c.Name()]++
+		}
+	}
+	for verb, spec := range verbVocabulary {
+		switch {
+		case spec.aliasOnly && (live[verb] > 0 || deprecated[verb] == 0):
+			t.Errorf("verb %q is marked aliasOnly and names %d live and %d deprecated commands: "+
+				"an alias-only row names deprecated spellings alone — delete the row with its last alias (D-379)",
+				verb, live[verb], deprecated[verb])
+		case !spec.aliasOnly && live[verb] == 0:
+			t.Errorf("verb %q names no live command (%d deprecated): a verb nothing is named with is no word of the tree — "+
+				"delete the row, or mark it aliasOnly while a deprecated spelling still uses it (D-379)", verb, deprecated[verb])
+		}
+		for path := range spec.except {
+			if c, _, err := rootCmd.Find(strings.Fields(path)[1:]); err != nil || c.CommandPath() != path || isDeprecatedCommand(c) {
+				t.Errorf("verb %q has an exception for %s, which is no live command", verb, path)
+			}
 		}
 	}
 }
@@ -181,7 +216,7 @@ func placeholders(use string) []string {
 }
 
 // manualWriteTableRows reads the rows of the manual's "What each write
-// command checks" table: first cell, whole row.
+// command checks" table: the command cell and the checks cell.
 func manualWriteTableRows(t *testing.T) [][2]string {
 	t.Helper()
 	text := readRepoFile(t, "docs", "manual.md")
@@ -203,7 +238,7 @@ func manualWriteTableRows(t *testing.T) [][2]string {
 		if len(cells) < 3 || strings.HasPrefix(strings.TrimSpace(cells[1]), "---") || strings.TrimSpace(cells[1]) == "command" {
 			continue
 		}
-		rows = append(rows, [2]string{cells[1], line})
+		rows = append(rows, [2]string{cells[1], strings.Join(cells[2:len(cells)-1], "|")})
 	}
 	if len(rows) < 25 {
 		t.Fatalf("read %d rows of the write table — the reader has stopped matching it", len(rows))
@@ -211,10 +246,14 @@ func manualWriteTableRows(t *testing.T) [][2]string {
 	return rows
 }
 
-var policyVerbWord = regexp.MustCompile(`\b(create|edit|delete|control)\b`)
+// policyVerbWord is a charge in the checks cell: a policy verb opening a code
+// span, "`edit script:{x}/config`" or "`create` on …" — not the word in the
+// command cell ("`script create`") or in the prose around the charges.
+var policyVerbWord = regexp.MustCompile("`(create|edit|delete|control)[` ]")
 
-// assertWriteRowChargesTheVerb: the rows that name c in their first cell —
-// there is at least one — each charge one of the verb's policy verbs.
+// assertWriteRowChargesTheVerb: the rows that name c in their command cell —
+// there is at least one — each charge one of the verb's policy verbs in their
+// checks cell.
 func assertWriteRowChargesTheVerb(t *testing.T, rows [][2]string, c *cobra.Command, spec verbSpec) {
 	t.Helper()
 	path := strings.TrimPrefix(c.CommandPath(), "hactl ")
@@ -224,7 +263,10 @@ func assertWriteRowChargesTheVerb(t *testing.T, rows [][2]string, c *cobra.Comma
 			continue
 		}
 		found = true
-		charged := policyVerbWord.FindAllString(row[1], -1)
+		var charged []string
+		for _, m := range policyVerbWord.FindAllStringSubmatch(row[1], -1) {
+			charged = append(charged, m[1])
+		}
 		if !slices.ContainsFunc(spec.policy, func(v string) bool { return slices.Contains(charged, v) }) {
 			t.Errorf("%s: its row in the manual's write table charges %v, none of the verb %q's policy verbs %v",
 				c.CommandPath(), charged, c.Name(), spec.policy)

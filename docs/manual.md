@@ -3308,7 +3308,7 @@ Under `--json`, a command that fails without having printed its answer prints on
 
 A command that printed its answer before failing (a verdict report, a policy refusal's envelope) keeps that one document; it is not followed by a second. Where this manual says a failure prints nothing on stdout, that is text mode; under `--json` this object is the only thing on stdout — never a verdict, never data.
 
-**Renamed spellings.** An old spelling of a renamed command or flag still runs for one release, exactly as the new one, and says once on stderr which spelling replaces it (`deprecated: '<old>' is now '<new>'; …`); stdout, `--json` included, is the new spelling's answer and the exit code is its exit code. Given together with its replacement it is refused (`usage`). Use the new spelling.
+**Renamed spellings.** An old spelling of a renamed command or flag still runs for one release, exactly as the new one, and says once on stderr which spelling replaces it (`deprecated: '<old>'; use '<new>' instead; …`), and how the new one differs where it does (`log --errors` showed ERROR alone; `--level error` also shows higher levels); stdout, `--json` included, is the new spelling's answer and the exit code is its exit code. Given together with its replacement it is refused (`usage`). Use the new spelling.
 
 ---
 

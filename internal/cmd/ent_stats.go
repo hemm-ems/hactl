@@ -39,7 +39,7 @@ func init() {
 	// The old spelling shadowed the global --stats (response size) with
 	// another meaning (D-380); it stays one release, deprecated (D-379).
 	entHistCmd.Flags().BoolVar(&flagEntLongTerm, "stats", false, "")
-	deprecateFlag(entHistCmd, "stats", "--long-term")
+	deprecateFlag(entHistCmd, "stats", "--long-term", "")
 	entHistCmd.Flags().StringVar(&flagEntPeriod, "period", "",
 		"statistics period with --long-term: "+strings.Join(haapi.StatisticPeriods, ", ")+" (default: auto, ~50 rows)")
 	for _, spelling := range []string{"long-term", "stats"} {

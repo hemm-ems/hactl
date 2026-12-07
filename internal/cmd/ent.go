@@ -139,7 +139,7 @@ func init() {
 	entLsCmd.Flags().StringVar(&flagEntLabel, "label", "", "filter entities by label name (substring)")
 	entLsCmd.Flags().StringVar(&flagEntPlatform, "integration", "", "filter by integration: the entity registry's platform (exact, e.g. hue, mqtt, template)")
 	entLsCmd.Flags().StringVar(&flagEntPlatform, "platform", "", "")
-	deprecateFlag(entLsCmd, "platform", "--integration")
+	deprecateFlag(entLsCmd, "platform", "--integration", "")
 	entLsCmd.Flags().StringVar(&flagEntDevice, "device", "", "filter by device: its ID exactly, or a substring of its name")
 	entLsCmd.Flags().Var(&flagEntDead, "dead", "show only entities with no valid state for this long, plus those the recorder cannot decide (e.g. 7d, at most 30d)")
 	entLsCmd.Flags().BoolVar(&flagEntRestored, "restored", false, "show only restored 'ghost' entities (state resurrected from the registry with no live entity — deleted or re-authored)")

@@ -67,8 +67,8 @@ func init() {
 	// deprecated, filtering exactly as before (D-379).
 	logCmd.Flags().BoolVar(&flagLogErrors, "errors", false, "")
 	logCmd.Flags().BoolVar(&flagLogWarnings, "warnings", false, "")
-	deprecateFlag(logCmd, "errors", "--level error")
-	deprecateFlag(logCmd, "warnings", "--level warning")
+	deprecateFlag(logCmd, "errors", "--level error", "it also shows higher levels")
+	deprecateFlag(logCmd, "warnings", "--level warning", "it also shows higher levels")
 	logCmd.Flags().BoolVar(&flagLogUnique, "unique", false, "deduplicate identical messages")
 	logCmd.Flags().StringVar(&flagLogComponent, "component", "", "filter by component name")
 	logCmd.AddCommand(logShowCmd)

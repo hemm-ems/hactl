@@ -33,6 +33,9 @@ type verbSpec struct {
 	// except lists the commands spelled with this verb whose class differs,
 	// each with its own row: path → the class, confirm and decision it has.
 	except map[string]verbSpec
+	// aliasOnly: only deprecated spellings are named with this verb; the row
+	// goes with the last of them (D-379).
+	aliasOnly bool
 }
 
 var (
@@ -46,6 +49,12 @@ var (
 func (s verbSpec) with(decision int, synonyms ...string) verbSpec {
 	s.decision = decision
 	s.synonyms = synonyms
+	return s
+}
+
+// aliasOnlyRow marks s as a verb only deprecated spellings are named with.
+func (s verbSpec) aliasOnlyRow() verbSpec {
+	s.aliasOnly = true
 	return s
 }
 
@@ -103,7 +112,7 @@ var verbVocabulary = map[string]verbSpec{
 	"merge":      writeVerb("edit").with(361, "combine", "join", "migrate", "continue"),
 	"flow-start": writeVerb("create", "edit").with(380, "start", "begin", "add-integration", "options-flow"),
 	"flow-step":  writeVerb("create", "edit").with(361, "step", "submit", "next"),
-	"options":    writeVerb("edit").with(380),
+	"options":    writeVerb("edit").with(380).aliasOnlyRow(), // `config options`, deprecated (D-379)
 	"config":     writeVerb("edit").with(361, "conf", "set", "push", "upload"),
 	"up":         writeVerb("control").with(361, "start", "connect", "enable"),
 	"down":       writeVerb("control").with(361, "stop", "disconnect", "disable"),

@@ -19,7 +19,7 @@
 #
 # The ceiling is the number of sites known to be unproven. It is the live count,
 # exactly: a debt row added or proven moves it in the same edit (D-374).
-#ceiling 22
+#ceiling 19
 
 # --- targets: a named test asserts the preview refuses an unresolvable one ----
 hactl auto delete [target] = proven: TestAutoDeleteDryRunRefusesUnresolvable
@@ -112,19 +112,19 @@ hactl device delete [value] = proven: TestDeviceDeleteDryRunRefusesWhatHAWould
 hactl dash delete [value] = exempt: takes an identifier and nothing else — every caller-supplied value here IS the target
 hactl script run [value] = exempt: takes an identifier and nothing else — every caller-supplied value here IS the target
 hactl auto rollback [value] = exempt: takes an optional identifier and nothing else; what is restored comes from the backup directory, not from the caller
-hactl rollback [value] = exempt: same path as auto rollback and the same absence of a caller-supplied value
+hactl rollback [value] = exempt: deprecated alias of auto rollback (D-379) with the same RunE, and the same absence of a caller-supplied value
 
 # --- debt: the rule applies and nothing proves it ----------------------------
 hactl tpl create [target] = debt: a create names nothing yet, but the unique_id it mints must not collide, and nothing asserts what the preview does when it does
 hactl tpl create [value] = debt: classifyTemplate hard-errors on unparseable YAML, a top-level list and an empty file before the plan (read 2026-07-26); a mapping with no recognised key still previews as an entity item, and --domain reaches the companion unchecked against its _ENTITY_DOMAINS so `tpl create --domain frobnicate` plans a create POST answers 400 to — helper create's D-30 question, unasked in this family
 hactl auto rollback [target] = debt: PlanRollback errors via findLatestBackup before the plan (read 2026-07-26); no test asserts it, and the raw "reading backup dir" message leaks when backups/ is absent
-hactl rollback [target] = debt: same path as auto rollback and the same gap; no test asserts the refusal
-hactl config flow-start [target] = debt: the dry run is proven to preview a domain that has a flow handler, but nothing asserts what it does with a domain that has none
-hactl config flow-start [value] = debt: takes only the domain today; if it grows an initial-data flag the preview owes it the same judgement, and nothing would say so
+hactl rollback [target] = exempt: deprecated alias of auto rollback (D-379) with the same RunE, runRollbackCommand; its unproven refusal is counted once, on the auto rollback [target] row
+hactl config flow-start [target] = debt: the dry run is proven to preview a domain that has a flow handler, but nothing asserts what it does with a domain that has none; with --options the positional is an entry id, which resolveConfigEntry refuses before the plan when it is unknown or has no options flow (read 2026-07-26), and no test asserts that either
+hactl config flow-start [value] = debt: takes the domain, or with --options the entry id, and nothing else; the options a caller then sets go through flow-step and are validated by HA on submit, and if flow-start grows an initial-data flag the preview owes it the same judgement, and nothing would say so
 hactl config flow-step [target] = debt: InspectFlow refuses an expired or never-started flow id before the plan (read 2026-07-26); no test asserts it
 hactl config flow-step [value] = debt: --data is checked against the step's own schema fields, and nothing asserts what the preview does with a key the schema does not carry
-hactl config options [target] = debt: resolveConfigEntry errors on an unknown entry and on one with no options flow, both before the plan (read 2026-07-26); no test asserts it
-hactl config options [value] = debt: the options a caller sets are validated by HA on submit, and nothing asserts the preview refuses a value it will reject
+hactl config options [target] = exempt: deprecated alias of config flow-start --options (D-379), which runs the same runConfigOptions under the same --confirm variable; its unproven refusal is counted once, on the flow-start [target] row
+hactl config options [value] = exempt: deprecated alias of config flow-start --options (D-379); it takes the entry id alone, and its debt is counted once, on the flow-start [value] row
 hactl dash save [target] = debt: the JSON is validated and findDashboard resolves the url_path before the plan (read 2026-07-26), with a deliberate exception for the default empty path; no test asserts it
 hactl dash replace [target] = proven: TestRunDashReplace_UnknownDashboardIsRefused
 hactl dash replace [value] = debt: nothing asserts what the preview reports when <old> appears in no dashboard, or when <new> is malformed

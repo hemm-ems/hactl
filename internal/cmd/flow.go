@@ -196,7 +196,7 @@ var configBlockCmd = &cobra.Command{
 func init() {
 	configEntriesCmd.Flags().StringVar(&flagConfigDomain, "integration", "", "filter entries by integration (the entry's domain, e.g. zha)")
 	configEntriesCmd.Flags().StringVar(&flagConfigDomain, "domain", "", "")
-	deprecateFlag(configEntriesCmd, "domain", "--integration")
+	deprecateFlag(configEntriesCmd, "domain", "--integration", "")
 	configShowCmd.Flags().BoolVar(&flagConfigProbeOptions, "probe-options-flow", false,
 		"when no diagnostics platform exists, probe a transient options flow to read current values (starts then immediately aborts a flow; requires the entry to support options)")
 	configDeleteCmd.Flags().BoolVar(&flagConfigConfirm, "confirm", false, "actually delete (default is dry-run)")

@@ -29,7 +29,8 @@ const (
 	// spelling that replaces it, e.g. "hactl auto rollback".
 	deprecatedAnnotation = "hactl/deprecated"
 	// deprecatedFlagAnnotation marks a deprecated flag; the value is the
-	// spelling that replaces it, e.g. "--long-term".
+	// spelling that replaces it, e.g. "--long-term", and, for a replacement
+	// that is not the same variable, how it differs.
 	deprecatedFlagAnnotation = "hactl/deprecated-flag"
 )
 
@@ -43,16 +44,18 @@ func deprecatedCommand(cmd *cobra.Command, replacement string) *cobra.Command {
 }
 
 // deprecateFlag marks cmd's local flag name as the deprecated spelling of
-// replacement. When replacement is a single flag of the same command, the two
-// together are refused (see refuseDeprecatedWithReplacement).
-func deprecateFlag(cmd *cobra.Command, name, replacement string) {
+// replacement; the two together are refused (noteDeprecated). differs is ""
+// when the old flag is bound to the replacement's variable — the same flag
+// under two names — and otherwise says how the replacement answers
+// differently, for the notice: "it also shows higher levels".
+func deprecateFlag(cmd *cobra.Command, name, replacement, differs string) {
 	f := cmd.Flags().Lookup(name)
 	if f == nil {
 		panic("deprecateFlag: --" + name + " is not a flag of " + cmd.CommandPath()) // a programming error
 	}
 	f.Hidden = true
 	f.Usage = "deprecated: use " + replacement
-	if err := cmd.Flags().SetAnnotation(name, deprecatedFlagAnnotation, []string{replacement}); err != nil {
+	if err := cmd.Flags().SetAnnotation(name, deprecatedFlagAnnotation, []string{replacement, differs}); err != nil {
 		panic("deprecateFlag: " + err.Error())
 	}
 }
@@ -71,11 +74,20 @@ func deprecatedFlagReplacement(f *pflag.Flag) string {
 	return ""
 }
 
+// deprecatedFlagNote is how a deprecated flag's replacement answers
+// differently, "" when it is the same flag under its new name.
+func deprecatedFlagNote(f *pflag.Flag) string {
+	if r := f.Annotations[deprecatedFlagAnnotation]; len(r) > 1 {
+		return r[1]
+	}
+	return ""
+}
+
 // noteDeprecated writes one line per deprecated spelling this run used to
 // errw, and refuses a deprecated flag given together with its replacement.
 func noteDeprecated(cmd *cobra.Command, errw io.Writer) error {
 	if isDeprecatedCommand(cmd) {
-		writeDeprecationNotice(errw, "'"+cmd.CommandPath()+"'", "'"+cmd.Annotations[deprecatedAnnotation]+"'")
+		writeDeprecationNotice(errw, "'"+cmd.CommandPath()+"'", "'"+cmd.Annotations[deprecatedAnnotation]+"'", "")
 	}
 	var used []*pflag.Flag
 	// VisitAll and Changed, not Visit: Visit walks pflag's record of every
@@ -89,15 +101,25 @@ func noteDeprecated(cmd *cobra.Command, errw io.Writer) error {
 	for _, f := range used {
 		replacement := deprecatedFlagReplacement(f)
 		if nf := cmd.Flags().Lookup(replacementFlagName(replacement)); nf != nil && nf.Changed {
-			return fmt.Errorf("--%s is the deprecated spelling of %s: pass --%s only", f.Name, replacement, nf.Name)
+			// The command line is wrong, as with any flag contract: usage.
+			return &flagContractError{msg: fmt.Sprintf("--%s is the deprecated spelling of %s: pass --%s only",
+				f.Name, replacement, nf.Name)}
 		}
-		writeDeprecationNotice(errw, "'--"+f.Name+"' on '"+cmd.CommandPath()+"'", "'"+replacement+"'")
+		writeDeprecationNotice(errw, "'--"+f.Name+"' on '"+cmd.CommandPath()+"'", "'"+replacement+"'", deprecatedFlagNote(f))
 	}
 	return nil
 }
 
-func writeDeprecationNotice(errw io.Writer, old, replacement string) {
-	_, _ = fmt.Fprintf(errw, "deprecated: %s is now %s; the old spelling still works in this release and will be removed in the next\n",
+// writeDeprecationNotice says "use the replacement", never "the old spelling
+// is now the replacement": where the two differ (`--errors` showed ERROR
+// alone, `--level error` is a minimum) the note says how.
+func writeDeprecationNotice(errw io.Writer, old, replacement, differs string) {
+	if differs != "" {
+		replacement += " instead (" + differs + ")"
+	} else {
+		replacement += " instead"
+	}
+	_, _ = fmt.Fprintf(errw, "deprecated: %s; use %s; the old spelling still works in this release and will be removed in the next\n",
 		old, replacement)
 }
 
