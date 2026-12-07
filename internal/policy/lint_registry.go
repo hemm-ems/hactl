@@ -6,6 +6,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/hemm-ems/hactl/internal/haapi"
+	"github.com/hemm-ems/hactl/internal/registry"
 )
 
 // The checks in this file look below a rule's id: what its `where:` values
@@ -29,34 +32,14 @@ type RegistryInventory interface {
 }
 
 // Registries is the registry snapshot CodeSelfGrant and CodeHalfProtected
-// read.
+// read: haapi's own rows (D-392), of which lint reads an entity's platform,
+// unique_id, device, area and labels (D-107) and a device's area and labels.
 type Registries struct {
-	Entities []RegistryEntity
-	Devices  []RegistryDevice
+	Entities []haapi.EntityRegistryEntry
+	Devices  []haapi.DeviceRegistryEntry
 	// AutomationIDs maps an automation entity to its config id, its state's
 	// `id` attribute (D-107). Absent: the automation has none.
 	AutomationIDs map[string]string
-}
-
-// RegistryEntity is one entity registry row.
-type RegistryEntity struct {
-	EntityID string
-	// Platform is the integration providing the entity: it tells a helper
-	// (platform = its helper domain) or a template entity (platform
-	// `template`) apart from other entities of its domain (D-107).
-	Platform string
-	UniqueID string
-	DeviceID string
-	// AreaID is the entity's own area, "" when it takes its device's.
-	AreaID string
-	Labels []string
-}
-
-// RegistryDevice is one device registry row.
-type RegistryDevice struct {
-	ID     string
-	AreaID string
-	Labels []string
 }
 
 // HelperDomains are the domains a helper entity lives in: an entity of one of
@@ -107,9 +90,10 @@ type registryIndex struct {
 	entityIDs []string
 	// ownedBy maps a typed address (`<kind>:<id>`, every form of the id) to
 	// the entities it owns, in entityIDs order.
-	ownedBy       map[string][]string
-	entities      map[string]RegistryEntity
-	devices       map[string]RegistryDevice
+	ownedBy map[string][]string
+	// rows are the entity and device registries, and the effective area
+	// (H-8) a `where: area` is judged by.
+	rows          *registry.Index
 	automationIDs map[string]string
 	areaNames     map[string]string
 	labelNames    map[string]string
@@ -173,15 +157,14 @@ func (l *linter) registries() (*registryIndex, string) {
 
 func (l *linter) index(reg *Registries) *registryIndex {
 	idx := &registryIndex{
-		entities: map[string]RegistryEntity{}, devices: map[string]RegistryDevice{},
+		rows:          registry.New(registry.Rows{Entities: reg.Entities, Devices: reg.Devices}),
 		automationIDs: reg.AutomationIDs, areaNames: map[string]string{}, labelNames: map[string]string{},
 	}
 	for _, e := range reg.Entities {
-		idx.entities[e.EntityID] = e
 		idx.entityIDs = append(idx.entityIDs, e.EntityID)
 	}
 	for _, e := range sortedKeys(reg.AutomationIDs) {
-		if _, dup := idx.entities[e]; !dup {
+		if _, dup := idx.rows.Entity(e); !dup {
 			idx.entityIDs = append(idx.entityIDs, e)
 		}
 	}
@@ -193,9 +176,6 @@ func (l *linter) index(reg *Registries) *registryIndex {
 			key := string(kind) + ":" + id
 			idx.ownedBy[key] = append(idx.ownedBy[key], e)
 		}
-	}
-	for _, d := range reg.Devices {
-		idx.devices[d.ID] = d
 	}
 	// Names only widen what a granting allow's own where: can match; an
 	// unreadable registry leaves the ids to match by.
@@ -362,8 +342,7 @@ func (s *selfGrants) tryMatch(idx *registryIndex, id string) {
 		}
 		return
 	}
-	e, inRegistry := idx.entities[id]
-	if !inRegistry {
+	if _, inRegistry := idx.rows.Entity(id); !inRegistry {
 		return
 	}
 	if len(where.Label) > 0 {
@@ -371,8 +350,10 @@ func (s *selfGrants) tryMatch(idx *registryIndex, id string) {
 	}
 	if len(where.Area) > 0 {
 		s.try(Resource{Kind: KindEntity, ID: id, Sub: "registry/area_id"}, id, false)
-		if e.AreaID == "" && e.DeviceID != "" {
-			s.try(Resource{Kind: KindDevice, ID: e.DeviceID, Sub: "registry/area_id"}, id, true)
+		// An entity without an area of its own is in its device's (H-8):
+		// editing the device's area moves it too.
+		if deviceID, inherits := idx.rows.InheritsArea(id); inherits {
+			s.try(Resource{Kind: KindDevice, ID: deviceID, Sub: "registry/area_id"}, id, true)
 		}
 	}
 }
@@ -471,14 +452,7 @@ func idPattern(a address) string {
 type registryLive struct{ idx *registryIndex }
 
 func (rl registryLive) EntityArea(entityID string) (Ref, bool, error) {
-	e, ok := rl.idx.entities[entityID]
-	if !ok {
-		return Ref{}, false, nil
-	}
-	area := e.AreaID
-	if area == "" {
-		area = rl.idx.devices[e.DeviceID].AreaID
-	}
+	area := rl.idx.rows.EffectiveAreaID(entityID)
 	if area == "" {
 		return Ref{}, false, nil
 	}
@@ -486,11 +460,13 @@ func (rl registryLive) EntityArea(entityID string) (Ref, bool, error) {
 }
 
 func (rl registryLive) EntityLabels(entityID string) ([]Ref, error) {
-	return rl.labelRefs(rl.idx.entities[entityID].Labels), nil
+	e, _ := rl.idx.rows.Entity(entityID)
+	return rl.labelRefs(e.Labels), nil
 }
 
 func (rl registryLive) DeviceArea(deviceID string) (Ref, bool, error) {
-	area := rl.idx.devices[deviceID].AreaID
+	d, _ := rl.idx.rows.Device(deviceID)
+	area := d.AreaID
 	if area == "" {
 		return Ref{}, false, nil
 	}
@@ -498,7 +474,8 @@ func (rl registryLive) DeviceArea(deviceID string) (Ref, bool, error) {
 }
 
 func (rl registryLive) DeviceLabels(deviceID string) ([]Ref, error) {
-	return rl.labelRefs(rl.idx.devices[deviceID].Labels), nil
+	d, _ := rl.idx.rows.Device(deviceID)
+	return rl.labelRefs(d.Labels), nil
 }
 
 func (rl registryLive) labelRefs(ids []string) []Ref {
@@ -682,7 +659,7 @@ func (idx *registryIndex) owner(e string) (Kind, []string) {
 		}
 		return "", nil
 	}
-	row, ok := idx.entities[e]
+	row, ok := idx.rows.Entity(e)
 	if !ok {
 		return "", nil
 	}

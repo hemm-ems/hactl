@@ -25,7 +25,7 @@ func (rc *registryContext) areaKeys(entityID string) (id, name string) {
 	if rc == nil {
 		return "", ""
 	}
-	return rc.effectiveAreaID(entityID), rc.areaName(entityID)
+	return rc.EffectiveAreaID(entityID), rc.areaName(entityID)
 }
 
 // labelKeys returns an entity's own labels as the canonical arrays: their ids
@@ -37,12 +37,12 @@ func (rc *registryContext) labelKeys(entityID string) (ids, names []string) {
 	if rc == nil {
 		return ids, names
 	}
-	ent, ok := rc.entityByID[entityID]
+	ent, ok := rc.Entity(entityID)
 	if !ok {
 		return ids, names
 	}
 	return labelIDsAndNames(ent.Labels, func(id string) (string, bool) {
-		l, ok := rc.labelByID[id]
+		l, ok := rc.Label(id)
 		return l.Name, ok
 	})
 }

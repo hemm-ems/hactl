@@ -23,8 +23,6 @@
 
 # --- walks that feed rendered output, pinned deterministic by a test ----------
 internal/analyze/trace.go:sortedStepPaths = proven: TestSortedStepPaths_NumericSegments
-internal/cmd/ent.go:findAreaNeighbors = proven: TestDedupeAndSortRelated_Canonical
-internal/cmd/ent.go:findDeviceSiblings = proven: TestDedupeAndSortRelated_Canonical
 internal/cmd/flow.go:sortedKeys = proven: TestRenderFlowResult_ErrorsAreDeterministic
 internal/haapi/flow.go:parseMenuOptions = proven: TestRenderFlowResult_MenuStep
 internal/haapi/servicedata.go:(*ServiceDescriptor).AcceptedFields ×2 = proven: TestAcceptedFieldsFlattensSectionsAndIsSorted
@@ -35,7 +33,6 @@ internal/cmd/vocabulary.go:flagSynonymHint = proven: TestFlagSynonymsAreNeverDec
 # --- walks whose order is destroyed before anything reads it ------------------
 internal/cmd/flow.go:fetchEntryOwnership = exempt: sums device counts per entry into a map; addition commutes, and the render loop walks the sorted-by-HA entries slice, never this map
 internal/cmd/ent_delete.go:entityRefSummary = exempt: sums the number of reference locations over every entity into one count; addition commutes, and nothing from the map is rendered in its order
-internal/cmd/script.go:scriptTraceKeys = exempt: collects the registry rows only to build a map from each script's entity_id to its trace key; every key is a function of its own row (the map's key is the entity_id, so no two rows compete), and nothing is rendered in the walk's order
 internal/cmd/stats.go:runStatsLs ×2 = exempt: collects the statistic ids of the metadata and the validation into one slice that is sort.Strings-ed before anything reads it
 internal/cmd/stats.go:searchStatisticReferences = exempt: sorts each id's reference slice in place; the walk writes no output, and every reader looks the slices up by id
 internal/cmd/stats.go:statsClearSelect = exempt: collects the orphan candidates into a slice that is sort.Strings-ed before it is returned
@@ -53,13 +50,13 @@ internal/surfaceaudit/layers.go:moduleImports = exempt: walks the files-by-direc
 internal/surfaceaudit/layers.go:unplacedPackages = exempt: appends stale-entry messages that ImportLayerViolations sort.Strings-es before a test reports them
 internal/surfaceaudit/cmdglobals.go:PackageGlobalsSurface = exempt: collects the written variables into the surface's sites, which are sort.Slice-d by key before returning, and each site's write list is sort.Strings-ed first, so the manifest keys and notes never move
 internal/surfaceaudit/layers.go:LinkBanViolations = exempt: sorts each package's import list in place; the walk then follows the sorted lists breadth-first, so the chain a violation names is a function of the code, and the violations are sort.Strings-ed before a test reports them
+internal/surfaceaudit/effectivearea.go:EffectiveAreaSurface = exempt: collects the keys of the functions that touch both kinds of area into a slice that is sort.Strings-ed before the sites are built, and each site's evidence lists keep source order, so the manifest keys and notes never move
 internal/surfaceaudit/surface.go:Check ×3 = exempt: three walks of the manifest's entries and of the stale keys grouped by base; each builds a lookup map or appends to Stale or Recounted, and both are sorted before the report renders (a base's group is used only when it holds one key)
 internal/testaudit/assertions.go:scanDir = exempt: ScanRepo sorts the combined tests by file and line before any caller reads them
 
 # --- walks whose order is structurally unobservable ---------------------------
 internal/cmd/cache.go:refreshTracesFromHA ×2 = exempt: rows land in SQLite and every read back out orders by start_time in the query, so the walk's order never reaches an answer
 internal/cmd/helper.go:helperCreateID = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
-internal/cmd/label.go:matchingLabelIDs = exempt: builds a set of label ids consumed by membership checks only; iteration order cannot reach output
 internal/cmd/script.go:normalizeScriptCreateYAML = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
 internal/cmd/script.go:normalizeScriptYAML = exempt: entered only when len(top) == 1, so the walk visits exactly one key — there is no order to observe
 internal/manual/state.go:loadSession = exempt: TTL eviction deletes expired sessions during the walk; nothing renders and the surviving set is order-independent

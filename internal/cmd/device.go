@@ -16,6 +16,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
+	"github.com/hemm-ems/hactl/internal/registry"
 )
 
 var (
@@ -318,14 +319,6 @@ func runDeviceSetLabel(ctx context.Context, w io.Writer, deviceRef string, label
 		render(w)
 }
 
-type deviceRegistryContext struct {
-	devices    []haapi.DeviceRegistryEntry
-	areaByID   map[string]haapi.AreaEntry
-	labelByID  map[string]haapi.LabelEntry
-	entityByID map[string][]haapi.EntityRegistryEntry
-	deviceByID map[string]haapi.DeviceRegistryEntry
-}
-
 func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 	ctx := cmd.Context()
 	cfg, err := sessionOf(ctx).Config()
@@ -344,7 +337,7 @@ func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 		return err
 	}
 
-	devices := filterDevices(rc.devices, rc)
+	devices := filterDevices(rc.Devices(), rc)
 	var verdicts map[string]deadVerdict
 	if flagDeviceDead.set() && len(devices) > 0 {
 		devices, verdicts, err = filterDevicesByDead(ctx, cfg, rc, devices)
@@ -353,7 +346,7 @@ func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 		}
 	}
 	if len(devices) == 0 {
-		return emptyListing(cmd, w, "devices", len(rc.devices))
+		return emptyListing(cmd, w, "devices", len(rc.Devices()))
 	}
 
 	sort.Slice(devices, func(i, j int) bool {
@@ -370,14 +363,14 @@ func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 			deviceUserFacingName(d),
 			deviceAreaName(d, rc),
 			deviceLabelNames(d, rc),
-			strconv.Itoa(len(rc.entityByID[d.ID])),
+			strconv.Itoa(len(rc.EntitiesOfDevice(d.ID))),
 			d.Manufacturer,
 			d.Model,
 		}
 		// The canonical keys (D-386), JSON-only beside the columns they retire.
 		labelIDs, labelNames := deviceLabelKeys(d, rc)
 		setAreaLabelKeys(tbl, i, d.AreaID, deviceAreaName(d, rc), labelIDs, labelNames)
-		tbl.SetMachine(i, "entity_count", len(rc.entityByID[d.ID]))
+		tbl.SetMachine(i, "entity_count", len(rc.EntitiesOfDevice(d.ID)))
 	}
 	if verdicts != nil {
 		addDeadColumns(tbl, func(i int) deadVerdict { return verdicts[devices[i].ID] })
@@ -409,12 +402,12 @@ func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
 		return err
 	}
 
-	device, err := resolveDevice(rc.devices, deviceRef)
+	device, err := resolveDevice(rc.Devices(), deviceRef)
 	if err != nil {
 		return err
 	}
 
-	entities := append([]haapi.EntityRegistryEntry(nil), rc.entityByID[device.ID]...)
+	entities := append([]haapi.EntityRegistryEntry(nil), rc.EntitiesOfDevice(device.ID)...)
 	sort.Slice(entities, func(i, j int) bool {
 		return entities[i].EntityID < entities[j].EntityID
 	})
@@ -485,7 +478,9 @@ func nonNilIdentifiers(ids [][]string) [][]string {
 	return ids
 }
 
-func fetchDeviceRegistryContext(ctx context.Context, ws *haapi.WSClient) (*deviceRegistryContext, error) {
+// fetchDeviceRegistryContext reads the registries `device` reads into the
+// shared index. Unlike fetchRegistryContext every read is required.
+func fetchDeviceRegistryContext(ctx context.Context, ws *haapi.WSClient) (*registryContext, error) {
 	devices, err := ws.DeviceRegistryList(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("fetching device registry: %w", err)
@@ -503,32 +498,12 @@ func fetchDeviceRegistryContext(ctx context.Context, ws *haapi.WSClient) (*devic
 		return nil, fmt.Errorf("fetching labels: %w", err)
 	}
 
-	rc := &deviceRegistryContext{
-		devices:    devices,
-		areaByID:   make(map[string]haapi.AreaEntry, len(areas)),
-		labelByID:  make(map[string]haapi.LabelEntry, len(labels)),
-		entityByID: make(map[string][]haapi.EntityRegistryEntry),
-		deviceByID: make(map[string]haapi.DeviceRegistryEntry, len(devices)),
-	}
-	for _, area := range areas {
-		rc.areaByID[area.AreaID] = area
-	}
-	for _, label := range labels {
-		rc.labelByID[label.LabelID] = label
-	}
-	for _, entity := range entities {
-		if entity.DeviceID == "" {
-			continue
-		}
-		rc.entityByID[entity.DeviceID] = append(rc.entityByID[entity.DeviceID], entity)
-	}
-	for _, d := range devices {
-		rc.deviceByID[d.ID] = d
-	}
-	return rc, nil
+	return &registryContext{
+		Index: registry.New(registry.Rows{Entities: entities, Devices: devices, Areas: areas, Labels: labels}),
+	}, nil
 }
 
-func filterDevices(devices []haapi.DeviceRegistryEntry, rc *deviceRegistryContext) []haapi.DeviceRegistryEntry {
+func filterDevices(devices []haapi.DeviceRegistryEntry, rc *registryContext) []haapi.DeviceRegistryEntry {
 	result := make([]haapi.DeviceRegistryEntry, 0, len(devices))
 	for _, d := range devices {
 		if flagDevicePattern != "" && !deviceMatchesPattern(d, flagDevicePattern) {
@@ -562,8 +537,8 @@ func deviceMatchesPattern(d haapi.DeviceRegistryEntry, pattern string) bool {
 // deviceHasLabel matches via the same matchingLabelIDs substring rule ent.go's
 // filterEntitiesByLabel uses (see its doc comment in label.go), so `device ls
 // --label` and `ent ls --label` agree with each other.
-func deviceHasLabel(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext, label string) bool {
-	matchIDs := matchingLabelIDs(rc.labelByID, label)
+func deviceHasLabel(d haapi.DeviceRegistryEntry, rc *registryContext, label string) bool {
+	matchIDs := matchingLabelIDs(rc.Labels(), label)
 	if len(matchIDs) == 0 {
 		return false
 	}
@@ -618,24 +593,24 @@ func resolveDevice(devices []haapi.DeviceRegistryEntry, ref string) (haapi.Devic
 	}).notFound(nil)
 }
 
-func deviceAreaName(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext) string {
+func deviceAreaName(d haapi.DeviceRegistryEntry, rc *registryContext) string {
 	if d.AreaID == "" {
 		return ""
 	}
-	if area, ok := rc.areaByID[d.AreaID]; ok {
+	if area, ok := rc.Area(d.AreaID); ok {
 		return area.Name
 	}
 	return d.AreaID
 }
 
-func deviceLabelNames(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext) string {
+func deviceLabelNames(d haapi.DeviceRegistryEntry, rc *registryContext) string {
 	return strings.Join(deviceLabelNameList(d, rc), ", ")
 }
 
-func deviceLabelNameList(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext) []string {
+func deviceLabelNameList(d haapi.DeviceRegistryEntry, rc *registryContext) []string {
 	names := make([]string, 0, len(d.Labels))
 	for _, labelID := range d.Labels {
-		if label, ok := rc.labelByID[labelID]; ok {
+		if label, ok := rc.Label(labelID); ok {
 			names = append(names, label.Name)
 		} else {
 			names = append(names, labelID)
@@ -646,20 +621,20 @@ func deviceLabelNameList(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext)
 }
 
 // deviceLabelKeys is a device's labels as the canonical arrays (D-386).
-func deviceLabelKeys(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext) (ids, names []string) {
+func deviceLabelKeys(d haapi.DeviceRegistryEntry, rc *registryContext) (ids, names []string) {
 	return labelIDsAndNames(d.Labels, func(id string) (string, bool) {
-		l, ok := rc.labelByID[id]
+		l, ok := rc.Label(id)
 		return l.Name, ok
 	})
 }
 
-func deviceEntityRows(entities []haapi.EntityRegistryEntry, rc *deviceRegistryContext) [][]string {
+func deviceEntityRows(entities []haapi.EntityRegistryEntry, rc *registryContext) [][]string {
 	rows := make([][]string, len(entities))
 	for i, e := range entities {
 		rows[i] = []string{
 			e.EntityID,
 			firstNonEmpty(e.Name, e.OrigName),
-			registryEntityAreaName(e, rc),
+			rc.areaName(e.EntityID), // the effective area (H-8)
 			registryEntityLabelNames(e, rc),
 			e.Platform,
 		}
@@ -667,30 +642,10 @@ func deviceEntityRows(entities []haapi.EntityRegistryEntry, rc *deviceRegistryCo
 	return rows
 }
 
-// registryEntityAreaName is the `device show` entity-row equivalent of
-// registryContext.areaName in label.go: the entity's own area wins, else it
-// falls back to its (containing) device's area (H-8). Every entity passed in
-// here came from rc.entityByID[device.ID], so e.DeviceID is always that
-// device — but look it up via rc.deviceByID rather than assume, in case a
-// future caller reuses this on an entity from elsewhere.
-func registryEntityAreaName(e haapi.EntityRegistryEntry, rc *deviceRegistryContext) string {
-	areaID := e.AreaID
-	if areaID == "" && e.DeviceID != "" {
-		areaID = rc.deviceByID[e.DeviceID].AreaID
-	}
-	if areaID == "" {
-		return ""
-	}
-	if area, ok := rc.areaByID[areaID]; ok {
-		return area.Name
-	}
-	return areaID
-}
-
-func registryEntityLabelNames(e haapi.EntityRegistryEntry, rc *deviceRegistryContext) string {
+func registryEntityLabelNames(e haapi.EntityRegistryEntry, rc *registryContext) string {
 	names := make([]string, 0, len(e.Labels))
 	for _, labelID := range e.Labels {
-		if label, ok := rc.labelByID[labelID]; ok {
+		if label, ok := rc.Label(labelID); ok {
 			names = append(names, label.Name)
 		} else {
 			names = append(names, labelID)

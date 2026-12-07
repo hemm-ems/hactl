@@ -410,7 +410,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// Without a profile a YAML-mode hit refuses the run on its own, before the
 	// companion is contacted at all (D-6); under one, the plan's check comes
 	// first, as before, and the refusal names every kind of hit.
-	checkPlan := confirm && checked == nil && policySessionOf(ctx) != nil
+	checkPlan := confirm && checked == nil && policyInEffect(ctx)
 	refuseUnwritable := confirm && !allowPartial
 	if refuseUnwritable && skippedHits > 0 && !checkPlan && len(energy.hits) == 0 {
 		return yamlHitsError(skippedHits, skippedLabels, oldVal)
@@ -453,7 +453,7 @@ func refReplaceRun(ctx context.Context, w io.Writer, oldVal, newVal string, conf
 	// The preview checks the plan its answer describes before it prints it
 	// (H-29's command layer), exactly as --confirm checks it above.
 	var note *planPolicyNote
-	if !confirm && policySessionOf(ctx) != nil {
+	if !confirm && policyInEffect(ctx) {
 		var plan *refCheckedPlan
 		if plan, err = checkRefReplacePlan(ctx, w, src.cc, oldVal, newVal, cfgResp.Changes, plans, true); err != nil {
 			return err

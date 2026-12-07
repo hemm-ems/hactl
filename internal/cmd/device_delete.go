@@ -198,20 +198,20 @@ func planDeviceDelete(ctx context.Context, ws *haapi.WSClient, ref string) (*dev
 	if err != nil {
 		return nil, err
 	}
-	device, err := resolveDevice(rc.devices, ref)
+	device, err := resolveDevice(rc.Devices(), ref)
 	if err != nil {
 		return nil, err
 	}
-	plan := &deviceDeletePlan{device: device, devices: rc.devices, enabled: map[string]bool{}}
-	for _, d := range rc.devices {
-		for _, e := range rc.entityByID[d.ID] {
+	plan := &deviceDeletePlan{device: device, devices: rc.Devices(), enabled: map[string]bool{}}
+	for _, d := range rc.Devices() {
+		for _, e := range rc.EntitiesOfDevice(d.ID) {
 			if e.DisabledBy == "" {
 				plan.enabled[e.EntityID] = true
 			}
 		}
 	}
 	plan.removal = reqmap.DeviceRemoveCascade(deviceRemoveRegistries(rc), device.ID)
-	for _, d := range rc.devices {
+	for _, d := range rc.Devices() {
 		if d.ViaDeviceID == device.ID && !slices.Contains(plan.removal.Devices, d.ID) {
 			plan.via = append(plan.via, d.ID)
 		}
@@ -282,12 +282,12 @@ func deviceRemoveAlternative(entry *configEntry) string {
 // because reqmap.DeviceRemoveCascade never reads the list (it keys on
 // ConfigEntryID and ConfigSubentryID); ConfigEntryRemoveCascade does, as its
 // pre-2026.10 fallback — hand it these rows and the difference matters.
-func deviceRemoveRegistries(rc *deviceRegistryContext) *reqmap.Registries {
-	reg := &reqmap.Registries{Devices: rc.devices}
+func deviceRemoveRegistries(rc *registryContext) *reqmap.Registries {
+	reg := &reqmap.Registries{Devices: rc.Devices()}
 	// Only an entity on a device can go with one: walk the devices, in the
 	// registry's order, and each one's entities.
-	for _, d := range rc.devices {
-		reg.Entities = append(reg.Entities, rc.entityByID[d.ID]...)
+	for _, d := range rc.Devices() {
+		reg.Entities = append(reg.Entities, rc.EntitiesOfDevice(d.ID)...)
 	}
 	return reg
 }

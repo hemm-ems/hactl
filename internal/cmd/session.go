@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -38,6 +39,13 @@ type Session struct {
 	started bool
 	// dir is the --dir this invocation resolves its instance from, as parsed.
 	dir string
+	// orphan marks the stand-in sessionOf returns, in the binary, for a
+	// context that carries no session: a call site that lost its
+	// invocation's context. It reads configuration as any session does, but
+	// a policy check on it refuses (checkWritePlan, checkProbePlan) — whether
+	// a profile is in effect is the one thing it cannot know, and guessing
+	// "none" would preview and write without the policy (#290 review).
+	orphan bool
 
 	cfgLoaded bool
 	cfg       *config.Config
@@ -87,6 +95,8 @@ type sessionKey struct{}
 
 type recorderKey struct{}
 
+type sessionObserverKey struct{}
+
 // newSession is an entry point's session for the invocation it is about to
 // execute. The pre-run adopts it.
 func newSession(ctx context.Context) *Session {
@@ -94,7 +104,17 @@ func newSession(ctx context.Context) *Session {
 	if rec, ok := ctx.Value(recorderKey{}).(enforce.Recorder); ok {
 		s.recorder = rec
 	}
+	if observe, ok := ctx.Value(sessionObserverKey{}).(func(*Session)); ok {
+		observe(s)
+	}
 	return s
+}
+
+// withSessionObserver returns ctx handing every session an entry point makes
+// under it to observe — how a test asks an invocation's own session what it
+// held once the invocation ended. Production code never sets one.
+func withSessionObserver(ctx context.Context, observe func(*Session)) context.Context {
+	return context.WithValue(ctx, sessionObserverKey{}, observe)
 }
 
 // withSession returns ctx carrying s.
@@ -117,16 +137,35 @@ func sessionIn(ctx context.Context) *Session {
 	return s
 }
 
-// sessionOf is the session of the invocation ctx belongs to. A context that
-// carries none — a run function a unit test calls directly — gets a detached
-// session over the flags as they stand: no policy in effect and the
-// configuration of the current --dir, which is exactly what such a call read
-// from the package variables before the session existed.
+// sessionOf is the session of the invocation ctx belongs to.
+//
+// Every command the binary runs gets its session in the root's pre-run, on
+// the context its run function is handed, so a context without one is a call
+// site that lost it — a fresh context.Background() somewhere below a run
+// function. In the binary that context gets an orphan session: configuration
+// of the current --dir, and every policy check refused (D-394). The unit tier
+// is the one caller that legitimately has no invocation: it calls run
+// functions directly, and there (detachedSessionsAllowed) the context gets a
+// detached session over the flags as they stand — no policy in effect and the
+// configuration of the current --dir, what such a call read from the package
+// variables before the session existed.
 func sessionOf(ctx context.Context) *Session {
 	if s := sessionIn(ctx); s != nil {
 		return s
 	}
-	return &Session{dir: flagDir}
+	return &Session{dir: flagDir, orphan: !detachedSessionsAllowed}
+}
+
+// detachedSessionsAllowed is set by the unit tier's own init (session_test.go)
+// and nowhere else: false in the binary, so a lost session fails closed.
+var detachedSessionsAllowed bool
+
+// errOrphan is the refusal of what an orphan session is asked to decide or
+// load (D-394): a policy check, a policy-dependent read, the configuration.
+func errOrphan(action string) error {
+	return fmt.Errorf("refusing to %s: it ran outside a command invocation "+
+		"(the context carries no session), so whether a policy profile applies cannot be told — "+
+		"nothing was sent or written; this is a hactl defect, please report it", action)
 }
 
 // beginSession adopts the invocation's session in the root's pre-run: the
@@ -159,6 +198,12 @@ func beginSession(cmd *cobra.Command) *Session {
 // load the directories they write themselves), so reading them once answers
 // what reading them at every site answered.
 func (s *Session) Config() (*config.Config, error) {
+	// An orphan has no configuration to give (D-394): it installed no
+	// request gate, so a client built from it would reach Home Assistant
+	// unchecked whatever the policy file says.
+	if s.orphan && !s.cfgLoaded {
+		return nil, errOrphan("load the instance configuration")
+	}
 	if !s.cfgLoaded {
 		s.cfg, s.cfgErr = config.Load(s.dir)
 		s.cfgLoaded = true

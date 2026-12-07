@@ -528,6 +528,13 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 			"internal/haapi/client.go:(*Client).doWithRetry [gated by httpretry]",
 			"internal/companion/client.go:(*Client).doWithRetry [gated by httpretry]",
 		}},
+		// The one implementation of H-8, and a site that touches both kinds
+		// of area for another reason: an extractor that matched only one of
+		// the two row shapes it classifies would lose both (D-392).
+		{"effectivearea", surfaceaudit.EffectiveAreaSurface, []string{
+			"internal/registry/registry.go:(*Index).EffectiveAreaID",
+			"internal/policy/reqmap/tplreads.go:entitiesIn",
+		}},
 		// One key per leg: the schema, the whole-payload read, and the join.
 		// fetchAutomations is the site H-21 was written for — the listing that
 		// died on an entity it does not list.
@@ -544,9 +551,11 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 			}
 			keys := make([]string, 0, len(s.Sites))
 			for _, site := range s.Sites {
-				// A per-function key carries its occurrence count (D-371);
+				// A per-function key carries its occurrence count (D-371),
+				// an effectivearea exemption the digest of its code (D-393);
 				// what this test asks is whether the function is found.
 				base, _, _ := strings.Cut(site.Key, " ×")
+				base, _, _ = strings.Cut(base, "@")
 				keys = append(keys, base)
 			}
 			for _, want := range tc.wantKeys {

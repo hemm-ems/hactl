@@ -12,6 +12,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 	"github.com/hemm-ems/hactl/internal/policy/request"
+	"github.com/hemm-ems/hactl/internal/registry"
 )
 
 // RuleRegistriesUnread refuses a registry edit whose reach cannot be worked
@@ -157,7 +158,7 @@ func gainedContainers(reg *reqmap.Registries, ch RegistryChange) map[string][]co
 	if !ok {
 		return nil // not in the registry: Home Assistant refuses the edit
 	}
-	before, after := newRegIndex(reg), newRegIndex(next)
+	before, after := registryIndex(reg), registryIndex(next)
 	out := map[string][]container{}
 	for i, e := range reg.Entities {
 		n := next.Entities[i]
@@ -167,9 +168,9 @@ func gainedContainers(reg *reqmap.Registries, ch RegistryChange) map[string][]co
 		if ch.EntityID == e.EntityID && ch.NewEntityID != "" {
 			id = ch.NewEntityID
 		}
-		had := before.containersOf(e, before.devices[e.DeviceID], e.EntityID)
+		had := containersOf(before, e.EntityID, e.EntityID)
 		var gained []container
-		for k, c := range after.containersOf(n, after.devices[n.DeviceID], id) {
+		for k, c := range containersOf(after, n.EntityID, id) {
 			if _, was := had[k]; !was {
 				gained = append(gained, c)
 			}
@@ -268,27 +269,20 @@ func deleteLabel(next *reqmap.Registries, label string) {
 	}
 }
 
-// regIndex is the registries by id.
-type regIndex struct {
-	areas   map[string]haapi.AreaEntry
-	devices map[string]haapi.DeviceRegistryEntry
+// registryIndex is the registries by id.
+func registryIndex(reg *reqmap.Registries) *registry.Index {
+	return registry.New(registry.Rows{Entities: reg.Entities, Devices: reg.Devices, Areas: reg.Areas})
 }
 
-func newRegIndex(reg *reqmap.Registries) regIndex {
-	idx := regIndex{areas: map[string]haapi.AreaEntry{}, devices: map[string]haapi.DeviceRegistryEntry{}}
-	for _, a := range reg.Areas {
-		idx.areas[a.AreaID] = a
-	}
-	for _, d := range reg.Devices {
-		idx.devices[d.ID] = d
-	}
-	return idx
-}
-
-// containersOf is every container entity e (of device d) is reachable
-// through as entityID: the id itself, its and its device's labels, its area
-// (its own, else its device's), that area's floor and labels.
-func (idx regIndex) containersOf(e haapi.EntityRegistryEntry, d haapi.DeviceRegistryEntry, entityID string) map[string]container {
+// containersOf is every container the registry entity rowID is reachable
+// through as entityID: the id itself, its and its device's labels, its
+// effective area (its own, else its device's — H-8), that area's floor and
+// labels. The row is looked up by id, so of two rows with one entity_id the
+// last listed is read (the hand-written index took the caller's row); Home
+// Assistant's registry never lists an entity_id twice.
+func containersOf(idx *registry.Index, rowID, entityID string) map[string]container {
+	e, _ := idx.Entity(rowID)
+	d, _ := idx.Device(e.DeviceID)
 	out := map[string]container{}
 	add := func(kind, id string) {
 		if id != "" {
@@ -300,12 +294,8 @@ func (idx regIndex) containersOf(e haapi.EntityRegistryEntry, d haapi.DeviceRegi
 	for _, l := range slices.Concat(e.Labels, d.Labels) {
 		add("label", l)
 	}
-	area := e.AreaID
-	if area == "" {
-		area = d.AreaID
-	}
-	if area != "" {
-		a := idx.areas[area]
+	if area := idx.EffectiveAreaID(rowID); area != "" {
+		a, _ := idx.Area(area)
 		add("area", area)
 		add("floor", a.FloorID)
 		for _, l := range a.Labels {

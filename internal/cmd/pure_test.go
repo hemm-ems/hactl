@@ -551,7 +551,7 @@ func TestRenderHistoryPoints_Empty(t *testing.T) {
 // --- findDeviceSiblings ---
 
 func TestFindDeviceSiblings_Found(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.temp":     {EntityID: "sensor.temp", DeviceID: "device1"},
 			"sensor.humidity": {EntityID: "sensor.humidity", DeviceID: "device1"},
@@ -559,8 +559,7 @@ func TestFindDeviceSiblings_Found(t *testing.T) {
 		},
 		areaByID:  map[string]haapi.AreaEntry{},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	result := findDeviceSiblings(rc, "sensor.temp")
 	if len(result) != 1 {
@@ -575,14 +574,13 @@ func TestFindDeviceSiblings_Found(t *testing.T) {
 }
 
 func TestFindDeviceSiblings_NoDevice(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.x": {EntityID: "sensor.x"},
 		},
 		areaByID:  map[string]haapi.AreaEntry{},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 	result := findDeviceSiblings(rc, "sensor.x")
 	if len(result) != 0 {
 		t.Errorf("expected 0 siblings for entity without device, got %d", len(result))
@@ -592,7 +590,7 @@ func TestFindDeviceSiblings_NoDevice(t *testing.T) {
 // --- findAreaNeighbors ---
 
 func TestFindAreaNeighbors_Found(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"light.kitchen1": {EntityID: "light.kitchen1", AreaID: "kitchen"},
 			"light.kitchen2": {EntityID: "light.kitchen2", AreaID: "kitchen"},
@@ -602,8 +600,7 @@ func TestFindAreaNeighbors_Found(t *testing.T) {
 			"kitchen": {AreaID: "kitchen", Name: "Kitchen"},
 		},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	// Inverted 2026-07-23 (R1): this asserted "1 area neighbor (same domain,
 	// same area)" and so pinned the domain filter as correct. An area neighbour
@@ -621,14 +618,13 @@ func TestFindAreaNeighbors_Found(t *testing.T) {
 }
 
 func TestFindAreaNeighbors_NoArea(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.x": {EntityID: "sensor.x"},
 		},
 		areaByID:  map[string]haapi.AreaEntry{},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 	result := findAreaNeighbors(rc, "sensor.x")
 	if len(result) != 0 {
 		t.Errorf("expected 0 neighbors for entity without area, got %d", len(result))

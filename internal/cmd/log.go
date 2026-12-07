@@ -447,6 +447,9 @@ func applyLogSince(entries []analyze.LogEntry, sinceSet bool) ([]analyze.LogEntr
 // checkCachedLogRead decides `read system:logs` for a log entry served from
 // the local id cache; nil while no profile is in effect (D-58).
 func checkCachedLogRead(ctx context.Context) error {
+	if sessionOf(ctx).orphan {
+		return errOrphan("print a cached log entry")
+	}
 	if policySessionOf(ctx) == nil {
 		return nil
 	}

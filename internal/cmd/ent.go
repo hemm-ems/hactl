@@ -410,7 +410,7 @@ func writeEntShowJSON(
 		// the join a caller otherwise has to leave hactl for (issue #110).
 		// Omit-when-empty like area/labels: a YAML-configured platform has no
 		// config entry, a state-only entity has no registry entry at all.
-		if entry, ok := rc.entityByID[entityID]; ok {
+		if entry, ok := rc.Entity(entityID); ok {
 			if entry.Platform != "" {
 				result["platform"] = entry.Platform
 			}
@@ -485,7 +485,7 @@ func writeEntShowRegistryLines(w io.Writer, rc *registryContext, entityID string
 	if labelNames := rc.labelNames(entityID); labelNames != "" {
 		_, _ = fmt.Fprintf(w, "labels:       %s\n", labelNames)
 	}
-	entry, ok := rc.entityByID[entityID]
+	entry, ok := rc.Entity(entityID)
 	if !ok {
 		return
 	}
@@ -1469,7 +1469,7 @@ type entOwnership struct {
 // device and deviceID come only from a readable device row, so a device the
 // policy profile hides leaves both empty.
 func (rc *registryContext) ownership(entityID string) entOwnership {
-	ent, ok := rc.entityByID[entityID]
+	ent, ok := rc.Entity(entityID)
 	if !ok {
 		return entOwnership{}
 	}
@@ -1510,7 +1510,7 @@ func filterEntitiesByDevice(states []entityState, rc *registryContext, device st
 func filterEntitiesByArea(states []entityState, rc *registryContext, area string) []entityState {
 	result := make([]entityState, 0, len(states))
 	for _, s := range states {
-		areaID := rc.effectiveAreaID(s.EntityID)
+		areaID := rc.EffectiveAreaID(s.EntityID)
 		if areaID == "" {
 			continue
 		}
@@ -1544,7 +1544,7 @@ func domainNotFoundHint(domain string) string {
 // labelExistsInRegistry returns true if the given label value matches (by
 // substring on id or name) at least one registered label.
 func labelExistsInRegistry(rc *registryContext, label string) bool {
-	return len(matchingLabelIDs(rc.labelByID, label)) > 0
+	return len(matchingLabelIDs(rc.Labels(), label)) > 0
 }
 
 // filterEntitiesByLabel keeps entities carrying any label matched by
@@ -1552,13 +1552,13 @@ func labelExistsInRegistry(rc *registryContext, label string) bool {
 // bugs (pre-check/filter disagreement, cross-label joined-string false
 // positives) this replaced.
 func filterEntitiesByLabel(states []entityState, rc *registryContext, label string) []entityState {
-	matchIDs := matchingLabelIDs(rc.labelByID, label)
+	matchIDs := matchingLabelIDs(rc.Labels(), label)
 	if len(matchIDs) == 0 {
 		return nil
 	}
 	result := make([]entityState, 0, len(states))
 	for _, s := range states {
-		ent, ok := rc.entityByID[s.EntityID]
+		ent, ok := rc.Entity(s.EntityID)
 		if !ok {
 			continue
 		}
@@ -1666,7 +1666,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 	// is asked or checked (D-58).
 	var note *planPolicyNote
 	var checked *refCheckedPlan
-	if policySessionOf(ctx) != nil {
+	if policyInEffect(ctx) {
 		plan := newWritePlan("rename entity").
 			add(policy.Edit, policy.KindEntity, oldID, "registry/entity_id").
 			add(policy.Create, policy.KindEntity, newID, "").
@@ -2240,7 +2240,7 @@ func runEntRelated(ctx context.Context, w io.Writer, entityID string) error {
 // have a state but no registry entry. rc may be nil if the registry fetch failed.
 func entityKnown(rc *registryContext, states []entityState, entityID string) bool {
 	if rc != nil {
-		if _, ok := rc.entityByID[entityID]; ok {
+		if _, ok := rc.Entity(entityID); ok {
 			return true
 		}
 	}
@@ -2336,13 +2336,13 @@ func dedupeAndSortRelated(entries []relatedEntry) []relatedEntry {
 }
 
 func findDeviceSiblings(rc *registryContext, entityID string) []relatedEntry {
-	ent, ok := rc.entityByID[entityID]
+	ent, ok := rc.Entity(entityID)
 	if !ok || ent.DeviceID == "" {
 		return nil
 	}
 	var result []relatedEntry
-	for _, e := range rc.entityByID {
-		if e.EntityID != entityID && e.DeviceID == ent.DeviceID {
+	for _, e := range rc.EntitiesOfDevice(ent.DeviceID) {
+		if e.EntityID != entityID {
 			result = append(result, relatedEntry{
 				entityID:     e.EntityID,
 				relationship: "device-sibling",
@@ -2354,14 +2354,14 @@ func findDeviceSiblings(rc *registryContext, entityID string) []relatedEntry {
 }
 
 // findAreaNeighbors lists other same-domain entities in entityID's EFFECTIVE
-// area (rc.effectiveAreaID — entity's own area, else its device's, per H-8).
+// area (rc.EffectiveAreaID — entity's own area, else its device's, per H-8).
 // Reading ent.AreaID/e.AreaID directly here would miss every entity whose
 // area only exists via its device, which is the common case.
 func findAreaNeighbors(rc *registryContext, entityID string) []relatedEntry {
-	if _, ok := rc.entityByID[entityID]; !ok {
+	if _, ok := rc.Entity(entityID); !ok {
 		return nil
 	}
-	areaID := rc.effectiveAreaID(entityID)
+	areaID := rc.EffectiveAreaID(entityID)
 	if areaID == "" {
 		return nil
 	}
@@ -2372,13 +2372,14 @@ func findAreaNeighbors(rc *registryContext, entityID string) []relatedEntry {
 	// domain. The restriction was invisible in the output (there is no domain
 	// column, and the manual qualifies nothing), so the light in the same room
 	// as the sensor you are about to delete simply never appeared.
-	areaName := rc.areaByID[areaID].Name
+	area, _ := rc.Area(areaID)
+	areaName := area.Name
 	var result []relatedEntry
-	for _, e := range rc.entityByID {
+	for _, e := range rc.Entities() {
 		if e.EntityID == entityID {
 			continue
 		}
-		if rc.effectiveAreaID(e.EntityID) == areaID {
+		if rc.EffectiveAreaID(e.EntityID) == areaID {
 			result = append(result, relatedEntry{
 				entityID:     e.EntityID,
 				relationship: "area-neighbor",

@@ -1,0 +1,43 @@
+# effectivearea — an entity's effective area, its own area else its device's,
+# has one implementation: registry.Index.EffectiveAreaID (INVARIANTS.md H-8,
+# D-392, D-393).
+#
+# The surface is derived by internal/surfaceaudit.EffectiveAreaSurface from the
+# typed source: every function in the module's non-test sources whose body
+# (closures included) selects `AreaID` on an entity registry row AND on a
+# device registry row. Rows are recognised by their fields, not their package
+# — an entity row has `AreaID` and `DeviceID`, a device row `ID` and `AreaID`
+# and no `DeviceID` — so a redeclared row type is seen too.
+#
+# The review of 2026-12-06 (lane A, C1) found four hand-written copies of H-8;
+# this surface, run on that tree, found five (the registry-reach check's
+# containersOf was the one nobody had listed) and the policy_inventory
+# converter that fed one of them. All five agreed on every edge case
+# (internal/registry TestEffectiveAreaEdgeCases is that table); they were
+# replaced by the index, and the converter deleted.
+#
+# Inside internal/registry the site is the implementation, proven by its
+# table. Anywhere else a site cannot be proven — the gate reports a `proven:`
+# row on one as misbound (D-370) — so a new copy of the rule is red until it
+# calls the index or carries an `exempt:` saying what else it computes.
+#
+# An exemption judges one function's CODE, so its key carries a digest of it
+# (`@` + eight hex digits of the SHA-256 of the syntax tree of the function's
+# signature and body; comments and layout do not count). Any change to
+# an exempt function's code turns its row stale and the function unclassified:
+# re-read it, and if it still computes something else, write the new key the
+# report names with the reason. A copy of the rule written into an exempt
+# function is therefore red too.
+#
+# Known limits (D-393): a copy split across two functions (the entity's area
+# read in one, the device's in a helper) is two half-sites and no site, and a
+# copy over untyped data (map[string]any, raw JSON) selects no row field.
+#ceiling 0
+
+internal/registry/registry.go:(*Index).EffectiveAreaID = proven: TestEffectiveAreaEdgeCases
+
+# --- functions that touch both kinds of area and compute something else ----
+internal/policy/enforce/relabel.go:applyChange@09df99d0 = exempt: applies a registry edit to a copy of the rows — the entity's or the device's own area_id field is overwritten with the edit's value; no area is read to decide anything, and the effective area of the result is asked of the index (containersOf)
+internal/policy/enforce/relabel.go:deleteArea@3780fd43 = exempt: Home Assistant's area delete on a copy of the rows — every entity and every device whose OWN area_id is the deleted area loses it; the inherited area is what the index then answers for the edited rows
+internal/policy/reqmap/wsmap.go:mapAreaDelete@8fd3f6e6 = exempt: maps an area delete to the registry edits HA makes: edit on each entity and each device whose OWN area_id is the area (HA clears exactly those fields); an entity that only inherits the area has no field to clear
+internal/policy/reqmap/tplreads.go:entitiesIn@b09381b2 = exempt: a deliberate SUPERSET of a registry template function's answer for the policy read check (every entity whose own area is in the areas OR whose device is, regardless of its own area); narrowing it to the effective area would narrow what a template read is checked against

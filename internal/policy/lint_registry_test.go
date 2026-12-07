@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hemm-ems/hactl/internal/haapi"
 )
 
 // house is a registry fixture for the checks that look below an id:
@@ -38,7 +40,7 @@ func house() fakeInventory {
 			KindLabel: {{ID: "energy", Name: "Energy"}},
 		},
 		reg: &Registries{
-			Entities: []RegistryEntity{
+			Entities: []haapi.EntityRegistryEntry{
 				{EntityID: "automation.morning", Platform: "automation", UniqueID: "1700000000000"},
 				{EntityID: "script.kino", Platform: "script", UniqueID: "kino_key"},
 				{EntityID: "script.wake", Platform: "script", UniqueID: "wake"},
@@ -49,7 +51,7 @@ func house() fakeInventory {
 				{EntityID: "light.hall", DeviceID: "dev1"},
 				{EntityID: "light.kitchen", DeviceID: "dev1", AreaID: "kitchen", Labels: []string{"energy"}},
 			},
-			Devices:       []RegistryDevice{{ID: "dev1", AreaID: "hall"}},
+			Devices:       []haapi.DeviceRegistryEntry{{ID: "dev1", AreaID: "hall"}},
 			AutomationIDs: map[string]string{"automation.morning": "1700000000000"},
 		},
 	}

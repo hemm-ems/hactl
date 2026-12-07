@@ -602,7 +602,11 @@ func (p *dryRunPlan) withPolicy(n *planPolicyNote) *dryRunPlan {
 // exit 1. A refused preview records no confirm witness, because it fails
 // (R-11).
 func checkWritePlan(ctx context.Context, w io.Writer, dryRun bool, p *writePlan) (*planPolicyNote, error) {
-	st := &sessionOf(ctx).policy
+	inv := sessionOf(ctx)
+	if inv.orphan {
+		return nil, errOrphan(p.action) // fail closed: a lost session is no proof there is no profile (D-394)
+	}
+	st := &inv.policy
 	sess := st.sess
 	if sess == nil {
 		return nil, nil //nolint:nilnil // no profile in effect: nothing is checked and the preview gets no note (D-58)
@@ -610,10 +614,10 @@ func checkWritePlan(ctx context.Context, w io.Writer, dryRun bool, p *writePlan)
 	// A refused --confirm says whether a preview of it passed under this
 	// policy — the same profile and file (D-80, D-215); a write without
 	// --confirm says neither.
-	inv := st.invocation
-	confirmed := !dryRun && inv.cmdPath != "" && inv.confirmable
+	run := st.invocation
+	confirmed := !dryRun && run.cmdPath != "" && run.confirmable
 	previewPassed := confirmed &&
-		hasPolicyWitness(stateCacheDir(flagDir), manual.SessionKey(), inv.cmdPath, inv.args, st.witnessID, time.Now())
+		hasPolicyWitness(stateCacheDir(flagDir), manual.SessionKey(), run.cmdPath, run.args, st.witnessID, time.Now())
 	res, err := sess.CheckPlan(enforce.Plan{Action: p.action, Checks: p.checks, FailClosed: p.failClosed}, dryRun, previewPassed)
 	var ref *enforce.DeniedError
 	if err != nil && !errors.As(err, &ref) {

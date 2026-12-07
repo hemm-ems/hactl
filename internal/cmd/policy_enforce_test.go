@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -210,15 +211,28 @@ func TestNoProfileIsByteIdentical(t *testing.T) {
 	url, hits := countingHA(t)
 	for name, body := range map[string]string{"no file": "", "implicit allow-all": policyImplicitAllow} {
 		dir := policyInstance(t, url, body)
-		out, err := runPolicyCLI(t, dir, "label", "create", "Garden")
-		if err != nil || out != before {
+		var invs []*Session
+		var buf bytes.Buffer
+		ctx := withSessionObserver(context.Background(), func(s *Session) { invs = append(invs, s) })
+		err := RunWithOutputContext(ctx, []string{"hactl", "label", "create", "Garden",
+			"--dir", dir, "--timeout", "3s", "--tokensmax", "0"}, &buf)
+		if out := buf.String(); err != nil || out != before {
 			t.Errorf("%s: preview = %q, %v; want %q", name, out, err, before)
 		}
 		if _, statErr := os.Stat(filepath.Join(dir, "cache", enforce.AuditFileName)); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("%s: an audit log was written", name)
 		}
-		// The policy session is the invocation's own (D-391); the gate it
-		// installs is the process's, and is what could outlive it.
+		// The policy session is the invocation's own (D-391): asked through
+		// the invocation's Session, it is closed — none ran, none is left —
+		// and the gate it would install is the process's, which is what
+		// could outlive it.
+		if len(invs) != 1 || !invs[0].started {
+			t.Fatalf("%s: the invocation ran on %d sessions, want its one adopted session", name, len(invs))
+		}
+		inv := invs[0]
+		if inv.policy.sess != nil || inv.policy.uninstall != nil || policyInEffect(withSession(context.Background(), inv)) {
+			t.Errorf("%s: the invocation's policy session is not closed (session %v)", name, inv.policy.sess)
+		}
 		if reqgate.Current() != nil {
 			t.Errorf("%s: a session outlived the invocation", name)
 		}
