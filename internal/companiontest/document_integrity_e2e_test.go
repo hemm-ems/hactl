@@ -255,11 +255,11 @@ func TestE2ECompanionRefusalIsItsMessageCLI(t *testing.T) {
 		want string
 	}{
 		{[]string{"config", "file", "e2e_no_such_file.yaml"},
-			"reading config file: GET /v1/config/file: 404 Not Found: File not found: e2e_no_such_file.yaml"},
+			`no config file matches "e2e_no_such_file.yaml"; the companion said (GET /v1/config/file): File not found: e2e_no_such_file.yaml`},
 		{[]string{"config", "file", "secrets.yaml"},
 			"reading config file: GET /v1/config/file: 403 Forbidden: Access to secrets.yaml is denied"},
 		{[]string{"config", "block", "automations.yaml", "e2e_no_such_block"},
-			"reading config block: GET /v1/config/block: 404 Not Found: Block not found: e2e_no_such_block"},
+			`no config block matches "e2e_no_such_block"; the companion said (GET /v1/config/block): Block not found: e2e_no_such_block`},
 	} {
 		stdout, stderr, err := runHactlE2EStreams(t, tc.args...)
 		if err == nil {

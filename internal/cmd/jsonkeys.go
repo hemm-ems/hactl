@@ -98,16 +98,18 @@ func areaNameIn(areas []haapi.AreaEntry, id string) string {
 	return id
 }
 
-// withAreaChange adds a set-area preview's canonical keys (D-386), JSON-only — the same
-// `area_id`/`area_name` schema its result carries, prefixed `current_` and
-// `new_`. next is nil for --clear, whose new area is null, as the result's
-// `area_id` is.
+// withAreaChange adds a set-area preview's canonical keys (D-386), JSON-only:
+// the object's OWN area before and after — `current_own_area_id`/`_name` and
+// `new_own_area_id`/`_name`. Own, not `area_id`: everywhere else `area_id` is
+// the effective area, an entity's own or else its device's, and an entity
+// that follows its device has no own area while its effective one is the
+// device's (#288 review). next is nil for --clear, whose new own area is null.
 func (p *dryRunPlan) withAreaChange(areas []haapi.AreaEntry, currentID string, next *haapi.AreaEntry) *dryRunPlan {
-	p = p.withJSONOnly("current_area_id", currentID).withJSONOnly("current_area_name", areaNameIn(areas, currentID))
+	p = p.withJSONOnly("current_own_area_id", currentID).withJSONOnly("current_own_area_name", areaNameIn(areas, currentID))
 	if next == nil {
-		return p.withJSONOnly("new_area_id", nil).withJSONOnly("new_area_name", nil)
+		return p.withJSONOnly("new_own_area_id", nil).withJSONOnly("new_own_area_name", nil)
 	}
-	return p.withJSONOnly("new_area_id", next.AreaID).withJSONOnly("new_area_name", next.Name)
+	return p.withJSONOnly("new_own_area_id", next.AreaID).withJSONOnly("new_own_area_name", next.Name)
 }
 
 // namesOf is the names of label ids, an id the registry does not hold

@@ -345,7 +345,7 @@ func runDashShow(ctx context.Context, w io.Writer, urlPath string) error {
 	// --json was already exempt; --raw and --yaml were not, although --raw's own
 	// help says it exists "for LLM round-trip editing".
 	if flagDashRaw || flagJSON || flagDashYAML {
-		markStructuredOutput()
+		markPassthroughDocument()
 		if flagDashView != "" {
 			var viewErr error
 			raw, viewErr = selectDashboardViewRaw(raw, flagDashView)
@@ -504,7 +504,7 @@ func reportNoStoredConfig(w io.Writer, urlPath string) error {
 // document by the same rule the raw/yaml branch is, and it was truncated into
 // invalid JSON by the default cap for exactly that reason.
 func showSingleView(w io.Writer, cfg *haapi.LovelaceConfig) error {
-	markStructuredOutput()
+	markPassthroughDocument()
 	raw, ok := selectView(cfg.Views, flagDashView)
 	if !ok {
 		return viewNotFound(flagDashView)

@@ -196,10 +196,19 @@ func validationRefusalOf(err error) validationRefusal {
 type configRmFailedError struct {
 	err  error
 	text string
+	// miss: the companion's route answered 404 for the path, key or trash
+	// id the caller named. The text stays the companion's own (D-266); the
+	// class is not_found, as every other reference miss's is (D-389).
+	miss bool
 }
 
 func (f *configRmFailedError) Error() string { return f.text }
-func (f *configRmFailedError) Unwrap() error { return f.err }
+func (f *configRmFailedError) Unwrap() []error {
+	if f.miss {
+		return []error{f.err, errObjectRefNotFound}
+	}
+	return []error{f.err}
+}
 
 // pathList is a directory's paths in the preview: the text form is a count
 // and the first `shown` paths, one indented per line; the JSON form is every

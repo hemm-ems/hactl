@@ -959,13 +959,13 @@ func runConfigFile(ctx context.Context, w io.Writer, path string) error {
 	if flagConfigFileRaw {
 		resp, readErr := cc.ReadConfigFileRaw(ctx, path)
 		if readErr != nil {
-			return fmt.Errorf("reading config file: %w", readErr)
+			return configFileReadError(path, readErr)
 		}
 		content = resp.Content
 	} else {
 		resp, readErr := cc.ReadConfigFile(ctx, path)
 		if readErr != nil {
-			return fmt.Errorf("reading config file: %w", readErr)
+			return configFileReadError(path, readErr)
 		}
 		content = resp.Content
 	}
@@ -985,10 +985,22 @@ func runConfigBlock(ctx context.Context, w io.Writer, path, id string) error {
 		if redirect := templateRedirect(ctx, cc, path, id, err); redirect != nil {
 			return redirect
 		}
+		if miss := companionMiss("config block", id, "hactl config file "+path, err); miss != nil {
+			return miss
+		}
 		return fmt.Errorf("reading config block: %w", err)
 	}
 	_, _ = fmt.Fprint(w, resp.Content)
 	return nil
+}
+
+// configFileReadError is a config file read's failure: the companion's 404 is
+// the shared miss (D-389), anything else is the read's own error.
+func configFileReadError(path string, err error) error {
+	if miss := companionMiss("config file", path, "hactl config files", err); miss != nil {
+		return miss
+	}
+	return fmt.Errorf("reading config file: %w", err)
 }
 
 // templateRedirect turns a block-not-found into the referral `config block`'s

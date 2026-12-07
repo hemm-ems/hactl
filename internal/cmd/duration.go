@@ -24,7 +24,9 @@ import (
 const maxDurationDays = 106751
 
 // parseDuration reads Go's duration syntax (`90s`, `15m`, `1h30m`) with whole
-// days in front of it (`7d`, `1d12h`). A sign may lead the whole value; each
+// days in front of it (`7d`, `1d12h`), units in either case (`24H`: the
+// companion's `since` always folded case, and `companion logs --since 24H`
+// worked before the grammar was shared). A sign may lead the whole value; each
 // flag's own range rule (a look-back is not negative, a bucket is positive)
 // is its consumer's, with its own wording.
 //
@@ -33,7 +35,7 @@ const maxDurationDays = 106751
 // `usage`.
 func parseDuration(s string) (time.Duration, error) {
 	invalid := &flagContractError{"invalid duration: " + s}
-	rest := s
+	rest := strings.ToLower(s)
 	neg := false
 	switch {
 	case strings.HasPrefix(rest, "-"):

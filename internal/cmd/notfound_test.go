@@ -3,9 +3,12 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strconv"
@@ -112,6 +115,11 @@ func TestIdentifierMissesAreClassedNotFound(t *testing.T) {
 		{[]string{"label", "delete", "no_such_label"}, "label"},
 		{[]string{"ent", "set-label", "no_such.entity", "energy"}, "entity"},
 		{[]string{"ent", "set-area", "light.kitchen", "no_such_area"}, "area"},
+		// Home Assistant's 404 for an entity, and the companion's for a
+		// helper — the misses an LLM caller makes most.
+		{[]string{"ent", "show", "sensor.no_such_entity"}, "entity"},
+		{[]string{"helper", "show", "no_such_helper"}, "helper"},
+		{[]string{"helper", "delete", "no_such_helper"}, "helper"},
 	} {
 		t.Run(strings.Join(tc.args, "_"), func(t *testing.T) {
 			args := append(append([]string{"hactl"}, tc.args...), "--dir", fixture.dir, "--json")
@@ -168,5 +176,82 @@ func TestAmbiguousReferenceIsClassedAmbiguous(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `"lamp" names 2 devices:`) || !strings.Contains(err.Error(), "none was picked") {
 		t.Errorf("ambiguity %q lacks the shared shape", err)
+	}
+}
+
+// TestLookupMissesAreTyped drives the misses that reach Home Assistant or the
+// companion as a lookup and come back 404 — `ent hist` and `ent who` on an
+// entity with no state and no history, `helper cat`, `config file`, `config
+// block` — and the companion's 409 for a helper id two storage domains share.
+// Each used to be class `failed` with the HTTP status line as its message.
+// Driven without --json where the command does not take it; the class is the
+// error's, which is what --json would print.
+func TestLookupMissesAreTyped(t *testing.T) {
+	ha := startCmdServer(t, nil, map[string]http.HandlerFunc{
+		"/api/states/": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"Entity not found."}`, http.StatusNotFound)
+		},
+		"/api/history/period/": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, "[]")
+		},
+		"/api/logbook/": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, "[]")
+		},
+		"/api/services": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[{"domain":"light","services":{"turn_on":{"fields":{}}}}]`)
+		},
+	})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"status":"ok","version":"2026.12.0"}`)
+	})
+	mux.HandleFunc("/v1/config/helper", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("id") == "shared" {
+			// routes/helpers.py _storage_ambiguous, word for word.
+			http.Error(w, "Helper id 'shared' is ambiguous across storage-backed domains: input_boolean, input_number. "+
+				"Retry with the full entity_id (e.g. 'input_boolean.shared').", http.StatusConflict)
+			return
+		}
+		http.Error(w, "Helper not found: "+r.URL.Query().Get("id"), http.StatusNotFound)
+	})
+	for _, route := range []string{"/v1/config/file", "/v1/config/block", "/v1/config/template"} {
+		mux.HandleFunc(route, func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "not found", http.StatusNotFound) })
+	}
+	cc := httptest.NewServer(mux)
+	t.Cleanup(cc.Close)
+	writeRefEnv(t, ha.dir, ha.srv.URL, cc.URL)
+
+	for _, tc := range []struct {
+		args  []string
+		class string
+		want  string
+	}{
+		{[]string{"ent", "hist", "sensor.no_such_entity"}, classNotFound, `no entity matches "sensor.no_such_entity"`},
+		{[]string{"ent", "who", "sensor.no_such_entity"}, classNotFound, `no entity matches "sensor.no_such_entity"`},
+		{[]string{"helper", "cat", "no_such_helper"}, classNotFound, `no helper matches "no_such_helper"`},
+		{[]string{"config", "file", "no_such.yaml"}, classNotFound, `no config file matches "no_such.yaml"`},
+		{[]string{"config", "block", "automations.yaml", "no_such_block"}, classNotFound, `no config block matches "no_such_block"`},
+		{[]string{"helper", "show", "shared"}, classAmbiguous, `"shared" names 2 helpers: input_boolean.shared; input_number.shared`},
+		{[]string{"helper", "delete", "shared"}, classAmbiguous, `"shared" names 2 helpers`},
+		{[]string{"svc", "call", "light.turn_onn"}, classNotFound, `no service matches "light.turn_onn"`},
+	} {
+		t.Run(strings.Join(tc.args, "_"), func(t *testing.T) {
+			args := append(append([]string{"hactl"}, tc.args...), "--dir", ha.dir)
+			var buf bytes.Buffer
+			err := RunWithOutput(args, &buf)
+			if err == nil {
+				t.Fatalf("%v succeeded:\n%s", tc.args, buf.String())
+			}
+			if got := errorClass(err); got != tc.class {
+				t.Errorf("%v: class %q, want %q — %v", tc.args, got, tc.class, err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%v: %q lacks %q", tc.args, err, tc.want)
+			}
+		})
 	}
 }

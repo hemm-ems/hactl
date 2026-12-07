@@ -26,11 +26,93 @@ import (
 // entry point that flushes stdout puts the frame's messages into the
 // document — the one place every --json answer passes.
 
+// maxRunWarnings bounds what one run carries. A run that warns once per
+// trace it could not fetch (cache.go) would otherwise put hundreds of lines
+// into one answer; past the bound the answer says how many more there were.
+const maxRunWarnings = 20
+
+// warnEntry is one distinct warning of a run: its first occurrence as the
+// document shows it, how many later records said the same message (a loop
+// that varies only an id — `could not fetch trace detail` per run), and
+// whether the first occurrence reached a stderr.
+type warnEntry struct {
+	text    string
+	repeats int
+	shown   bool
+}
+
+func (e warnEntry) line() string {
+	if e.repeats == 0 {
+		return e.text
+	}
+	return fmt.Sprintf("%s — and %d more like it", e.text, e.repeats)
+}
+
 // runWarnFrame is one run's collection, and where its log lines go when the
 // run was handed its own stderr (an MCP call).
 type runWarnFrame struct {
-	msgs   []string
-	stderr io.Writer
+	entries        []warnEntry
+	byMessage      map[string]int
+	dropped        int
+	droppedUnshown int
+	stderr         io.Writer
+	// off: the frame collects nothing. `hactl mcp`'s own run lasts as long
+	// as the server; each tool call collects into its own frame, and what
+	// the server logs between calls belongs to no answer.
+	off bool
+}
+
+func (f *runWarnFrame) add(message, text string, shown bool) {
+	if i, ok := f.byMessage[message]; ok {
+		f.entries[i].repeats++
+		return
+	}
+	if len(f.entries) >= maxRunWarnings {
+		f.dropped++
+		if !shown {
+			f.droppedUnshown++
+		}
+		return
+	}
+	if f.byMessage == nil {
+		f.byMessage = map[string]int{}
+	}
+	f.byMessage[message] = len(f.entries)
+	f.entries = append(f.entries, warnEntry{text: text, shown: shown})
+}
+
+// runWarnings is what one run warned, as its entry point hands it on.
+type runWarnings struct {
+	entries        []warnEntry
+	dropped        int
+	droppedUnshown int
+	stderr         io.Writer
+}
+
+// lines is every warning as a document carries it.
+func (w runWarnings) lines() []string {
+	out := make([]string, 0, len(w.entries)+1)
+	for _, e := range w.entries {
+		out = append(out, e.line())
+	}
+	if w.dropped > 0 {
+		out = append(out, fmt.Sprintf("… %d more warnings", w.dropped))
+	}
+	return out
+}
+
+// unshown is the warnings no stderr received: the log level was above Warn.
+func (w runWarnings) unshown() []string {
+	var out []string
+	for _, e := range w.entries {
+		if !e.shown {
+			out = append(out, e.line())
+		}
+	}
+	if w.droppedUnshown > 0 {
+		out = append(out, fmt.Sprintf("… %d more warnings", w.droppedUnshown))
+	}
+	return out
 }
 
 var runWarn struct {
@@ -53,17 +135,18 @@ func (h *runWarnHandler) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (h *runWarnHandler) Handle(ctx context.Context, r slog.Record) error {
+	shown := h.inner.Enabled(ctx, r.Level)
 	runWarn.mu.Lock()
 	var frame *runWarnFrame
-	if n := len(runWarn.frames); n > 0 {
+	if n := len(runWarn.frames); n > 0 && !runWarn.frames[n-1].off {
 		frame = runWarn.frames[n-1]
 	}
 	if frame != nil && r.Level >= slog.LevelWarn {
-		frame.msgs = append(frame.msgs, h.render(r))
+		frame.add(r.Message, h.render(r), shown)
 	}
 	runWarn.mu.Unlock()
 
-	if !h.inner.Enabled(ctx, r.Level) {
+	if !shown {
 		return nil
 	}
 	if frame != nil && frame.stderr != nil && r.Level >= slog.LevelWarn {
@@ -128,7 +211,7 @@ func ensureRunWarnHandler() {
 // beginRunWarnings starts collecting for one run. stderr is the run's own
 // stderr, or nil for the process's. The returned function ends the run and
 // returns what it warned.
-func beginRunWarnings(stderr io.Writer) (end func() []string) {
+func beginRunWarnings(stderr io.Writer) (end func() runWarnings) {
 	ensureRunWarnHandler()
 	if stderr == os.Stderr {
 		stderr = nil
@@ -137,32 +220,64 @@ func beginRunWarnings(stderr io.Writer) (end func() []string) {
 	runWarn.mu.Lock()
 	runWarn.frames = append(runWarn.frames, frame)
 	runWarn.mu.Unlock()
-	return func() []string {
+	return func() runWarnings {
 		runWarn.mu.Lock()
 		defer runWarn.mu.Unlock()
 		if i := slices.Index(runWarn.frames, frame); i >= 0 {
 			runWarn.frames = slices.Delete(runWarn.frames, i, i+1)
 		}
-		return frame.msgs
+		return runWarnings{
+			entries: frame.entries, dropped: frame.dropped, droppedUnshown: frame.droppedUnshown,
+			stderr: frame.stderr,
+		}
 	}
 }
 
-// attachRunWarnings puts warnings into the --json document in buf, when the
-// document is one object: as `warnings`, after any the document already
-// carries (a confirmed write's own, D-15). An array keeps its shape — H-10
-// (1), and a key never changes type (D-386) — so its warnings stay on stderr,
-// where the handler already wrote them. Anything that is not one JSON value is
-// left alone.
-func attachRunWarnings(buf *bytes.Buffer, warnings []string) {
-	if !flagJSON || len(warnings) == 0 {
+// stopCollectingRunWarnings turns the current run's collection off: `hactl
+// mcp` calls it, so the server's own run — as long as the server lives — does
+// not gather what it logs between tool calls. Each call collects its own.
+func stopCollectingRunWarnings() {
+	runWarn.mu.Lock()
+	defer runWarn.mu.Unlock()
+	if n := len(runWarn.frames); n > 0 {
+		runWarn.frames[n-1].off = true
+	}
+}
+
+// attachRunWarnings puts a run's warnings into its --json document in buf,
+// when the document is one object of hactl's own: as `warnings`, after any
+// the document already carries (a confirmed write's own, D-15).
+//
+// Two kinds of answer do not get them:
+//   - an array keeps its shape — H-10 (1), and a key never changes type
+//     (D-386);
+//   - a passthrough document (markPassthroughDocument) is Home Assistant's
+//     own — the dashboard config `dash show` prints whole, a trace under
+//     --full, a service's response — which a caller feeds back (`dash save
+//     --file`); a `warnings` key in it would be written into the dashboard.
+//
+// For those the warnings stay on stderr, where the handler wrote them; any a
+// log level above Warn kept off stderr are written there now, so a --json
+// caller loses none. Text output is not touched: its warnings are log lines,
+// under the log level as before.
+func attachRunWarnings(buf *bytes.Buffer, w runWarnings) {
+	if !flagJSON || (len(w.entries) == 0 && w.dropped == 0) {
 		return
 	}
-	merged, ok := mergeWarnings(buf.Bytes(), warnings)
-	if !ok {
-		return
+	if !passthroughOutput {
+		if merged, ok := mergeWarnings(buf.Bytes(), w.lines()); ok {
+			buf.Reset()
+			buf.Write(merged)
+			return
+		}
 	}
-	buf.Reset()
-	buf.Write(merged)
+	out := w.stderr
+	if out == nil {
+		out = os.Stderr
+	}
+	for _, l := range w.unshown() {
+		_, _ = fmt.Fprintf(out, "warning: %s\n", l)
+	}
 }
 
 // mergeWarnings returns doc with warnings added to its top-level `warnings`

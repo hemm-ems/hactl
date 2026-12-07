@@ -33,6 +33,7 @@ Example client registration:
 		// Never write to cmd.OutOrStdout() here: Execute() echoes captured
 		// command output to stdout afterwards, which would corrupt the
 		// JSON-RPC stream the transport owns.
+		stopCollectingRunWarnings() // each tool call collects its own (D-387)
 		return mcpserver.Run(cmd.Context(), mcpOptions())
 	},
 })

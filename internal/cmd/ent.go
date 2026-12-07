@@ -436,6 +436,9 @@ func fetchEntityState(ctx context.Context, client *haapi.Client, entityID string
 	var ent entityState
 	data, err := client.GetState(ctx, entityID)
 	if err != nil {
+		if isNotFound(err) {
+			return ent, entityStateMiss(entityID, "entity_ids with a live state", "", err)
+		}
 		return ent, fmt.Errorf("fetching entity state: %w", err)
 	}
 	if err := json.Unmarshal(data, &ent); err != nil {
@@ -621,12 +624,19 @@ func formatAttrList(items []any) string {
 // recorded in the window, which is indistinguishable from a typo and is
 // reported as one.
 func errUnknownEntity(ctx context.Context, client *haapi.Client, entityID string) error {
-	if _, err := client.GetState(ctx, entityID); err == nil {
+	_, err := client.GetState(ctx, entityID)
+	switch {
+	case err == nil:
 		return nil // the entity is real; an empty answer about it is a fact
+	case isNotFound(err):
+		return entityStateMiss(entityID,
+			"entity_ids with a live state or recorded history in the last "+sinceWindow(),
+			"widen --since", err)
 	}
-	return fmt.Errorf("entity %q: no live state, and no recorded history in the last %s "+
-		"(check the entity_id with `ent ls --pattern '*%s*'`, or widen --since)",
-		entityID, sinceWindow(), lastIDSegment(entityID))
+	// Not a 404: the live state could not be read, which says nothing about
+	// whether the entity exists (H-7).
+	return fmt.Errorf("entity %q: no recorded history in the last %s, and its live state could not be read: %w",
+		entityID, sinceWindow(), err)
 }
 
 // parseResampleDuration parses --resample and rejects values the resampler

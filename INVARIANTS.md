@@ -727,7 +727,12 @@ every run collects what is logged at Warn or above, whatever the log level, and
 the entry point that flushes stdout adds it to an object document as
 `warnings`, after any a write already carries. An array document keeps its
 shape — clause (1), and a key never changes type — and its warnings stay on
-stderr; over MCP they go to the call's own stderr.
+stderr; over MCP they go to the call's own stderr. A document that is Home
+Assistant's own, passed through (`dash show`, `trace show --full`, `svc call
+--return`), never gets them: a caller feeds it back, and a key hactl put there
+would be written into the dashboard; its output is the same bytes whether the
+run warned or not. What a document does not carry still reaches stderr, also
+when the log level hid it. A run carries one entry per message and at most 20.
 
 - Enforced by: `internal/format/format_test.go` (`TestRenderJSON_TopN` —
   inverted from asserting the truncation bug as correct to asserting `--top`
@@ -786,7 +791,11 @@ stderr; over MCP they go to the call's own stderr.
   `internal/cmd/runwarn_test.go` (D-387: `TestReadJSONObjectCarriesTheRunsWarnings`
   over the real entry point, `TestReadJSONArrayKeepsItsShapeWhenWarned` as its
   control, `TestWarningsAreCollectedWhateverTheLogLevel`,
-  `TestWriteResultWarningsAndRunWarningsMerge`, `TestMCPCallCarriesTheRunsWarnings`),
+  `TestWriteResultWarningsAndRunWarningsMerge`, `TestMCPCallCarriesTheRunsWarnings`,
+  `TestWarningsLeftOutOfADocumentStillReachStderr`, `TestRunWarningsAreBounded`,
+  `TestMCPServerRunCollectsNothingBetweenCalls`; `runwarn_passthrough_test.go`:
+  `TestPassthroughDocumentsNeverCarryRunWarnings`, a forced Warn against a calm
+  run, byte for byte),
   `internal/cmd/json_timestamp_test.go` (the positive half of clause (4):
   `TestEntLsJSON_TimestampIsTheInstantHASent`,
   `TestEntHistJSON_TimestampIsTheInstantHASent`,

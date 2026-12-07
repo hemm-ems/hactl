@@ -3298,8 +3298,8 @@ Under `--json`, a command that fails without having printed its answer prints on
 |---------|---------|
 | `usage` | The command line was refused: an unknown command or flag, a flag the command does not take (`--json` included, where it cannot reach), a value the shared flag checks refuse (`--since`, `--top`, `--tokensmax`, `--timeout`, two output formats at once), an argument the command does not take. Fix the command line. A value only one command checks may still come back `failed`. |
 | `config_missing` | No instance is configured (exit 2). |
-| `not_found` | A reference names nothing: `no <noun> matches "<ref>"`, with close spellings when there are any and the command that lists the family. |
-| `ambiguous` | A reference names more than one thing; the message lists them. Pass the canonical id of the one you mean. |
+| `not_found` | A reference names nothing: `no <noun> matches "<ref>"`, with close spellings when there are any and the command that lists the family — also when Home Assistant or the companion answered 404 for it (`ent show`, `ent hist`, `helper show`, `config file`, …). Not yet `ent delete`: it decides each entity it is given and reports one that does not exist as an entity it keeps (`no such entity: …`), class `failed`. |
+| `ambiguous` | A reference names more than one thing — an automation, script, template entity, device or helper reference that matches two; the message lists them. Pass the canonical id of the one you mean. |
 | `auth` | Home Assistant rejected the token. |
 | `unreachable` | Nothing answered, the request timed out, or the URL redirected to another origin. |
 | `companion_missing` | The command needs the companion and none was found. |
@@ -3316,7 +3316,7 @@ A command that printed its answer before failing (a verdict report, a policy ref
 
 ## Durations
 
-Every flag that takes a duration — `--since`, `--timeout`, `--dead`, `--idle`, `--older`, `--resample`, `stats clear --wait` — reads one grammar: Go's (`90s`, `15m`, `1h30m`) with whole days in front (`7d`, `1d12h`); `--help` types each as `duration`. Each flag keeps its own range (a look-back is not negative, `--timeout` is positive, `--dead` is at most `30d`). A value outside the grammar is refused before anything is sent, as a `usage` error.
+Every flag that takes a duration — `--since`, `--timeout`, `--dead`, `--idle`, `--older`, `--resample`, `stats clear --wait` — reads one grammar: Go's (`90s`, `15m`, `1h30m`) with whole days in front (`7d`, `1d12h`), units in either case (`24H`); `--help` types each as `duration`. Each flag keeps its own range (a look-back is not negative, `--timeout` is positive, `--dead` is at most `30d`). A value outside the grammar is refused before anything is sent, as a `usage` error.
 
 ---
 
@@ -3353,8 +3353,8 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `allowed` | bool | `policy check`: the policy allows the verb on the resource |
 | `allowed_ips` | string | a WireGuard peer's allowed IPs |
 | `area` | string | deprecated → `area_name`: the area's name (the id when the registry does not name it) |
-| `area_id` | string | an area's id; `""` for no area, `null` once cleared |
-| `area_name` | string | an area's name; `""` for no area |
+| `area_id` | string | the effective area's id: an entity's own area, else its device's (device-inherited); a device's or automation's own; `""` for none. In a `set-area` result: the area just assigned, `null` after `--clear` (an entity then follows its device's area again) |
+| `area_name` | string | the effective (device-inherited) area's name, as `area_id`; `""` for none |
 | `attempt` | number | tunnel monitor: reconnect attempt counter |
 | `attributes` | object | an entity's state attributes (Home Assistant's, see containers) |
 | `auth_mode` | string | how the companion authenticates callers |
@@ -3400,11 +3400,11 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `context_user_id` | string | logbook: the user who caused the change |
 | `count` | number | how many; `shown` lists the first of them |
 | `create` | array | `policy review`: what the profile lets the agent create |
-| `current_area` | string | deprecated → `current_area_id`: the area before the change, as `Name (id)` |
-| `current_area_id` | string | set-area preview: the area id before the change; `""` for none |
-| `current_area_name` | string | set-area preview: that area's name |
+| `current_area` | string | deprecated → `current_own_area_id`: the area before the change, as `Name (id)` |
 | `current_label_ids` | array | set-label preview: label ids before the change |
 | `current_labels` | array | deprecated → `current_label_ids`: label ids before the change |
+| `current_own_area_id` | string | set-area preview: the entity's or device's own area id before the change; `""` when it has none (an entity then follows its device's area) |
+| `current_own_area_name` | string | set-area preview: that area's name |
 | `dashboard` | string | a dashboard's url_path |
 | `dashboards` | object | `grep`: the dashboard half of the search |
 | `data` | string | the service call's data, as sent |
@@ -3528,11 +3528,11 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `moved_at` | string | when a trash batch was moved (ISO 8601) |
 | `name` | string | a display name |
 | `never` | array | `policy review`: what the profile never allows |
-| `new_area` | string | deprecated → `new_area_id`: the area after the change, as `Name (id)`; `null` for --clear |
-| `new_area_id` | string | set-area preview: the area id after the change; `null` for --clear |
-| `new_area_name` | string | set-area preview: that area's name; `null` for --clear |
+| `new_area` | string | deprecated → `new_own_area_id`: the area after the change, as `Name (id)`; `null` for --clear |
 | `new_label_ids` | array | set-label preview: label ids after the change |
 | `new_labels` | array | deprecated → `new_label_ids`: label ids after the change |
+| `new_own_area_id` | string | set-area preview: the entity's or device's own area id after the change; `null` for --clear (an entity then follows its device's area) |
+| `new_own_area_name` | string | set-area preview: that area's name; `null` for --clear |
 | `not_searched` | string | where references were not searched |
 | `notes` | array | notes on the verdict |
 | `occupied` | bool | a trash batch's path is taken; a restore would refuse |
@@ -3646,7 +3646,8 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `via_unlinked` | array | devices whose `via_device` link the delete removes |
 | `views` | number | `dash save` totals: views |
 | `views` | object | `dash save` summary: view changes |
-| `warnings` | array | what went wrong around the answer without stopping it; may come with any object answer |
+| `warning` | string | `config show --probe-options-flow`: what the probe did to the instance — it persisted options and reloaded the entry; one string about this answer, from the command itself. The run's log warnings are `warnings`, an array, which `config show` may carry beside it |
+| `warnings` | array | what went wrong around the answer without stopping it, one string each: a write's own and the run's log warnings (`"<message> (key=value)"`); may come with any object answer of hactl's own — never inside a document passed through from Home Assistant (`dash show`, `trace show --full`, `svc call --return`), whose warnings go to stderr |
 | `what_if` | bool | the answer is for a hypothetical policy |
 | `when` | string | when (ISO 8601) |
 | `where` | string | `dash save` diff: where the item is |

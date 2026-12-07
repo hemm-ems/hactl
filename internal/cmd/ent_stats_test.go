@@ -202,7 +202,7 @@ func TestEntHistStatsSaysWhyThereAreNone(t *testing.T) {
 		want  string
 	}{
 		{"real entity without state_class", "sensor.temp", true, "has no long-term statistics"},
-		{"no such entity", "sensor.nope", false, "no live state and no long-term statistics"},
+		{"no such entity", "sensor.nope", false, `no entity matches "sensor.nope" (compared with: entity_ids with a live state or long-term statistics)`},
 		{"unknown external id", "tibber:nope", false, "energy show"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -566,7 +566,7 @@ func TestEntHistUnknownEntityPointsAtItsStatistics(t *testing.T) {
 	if err == nil {
 		t.Fatal("unknown entity answered nil")
 	}
-	for _, want := range []string{"no live state", "it has long-term statistics", "hactl ent hist sensor.gone --long-term --since 401d"} {
+	for _, want := range []string{"entity_ids with a live state or recorded history", "it has long-term statistics", "hactl ent hist sensor.gone --long-term --since 401d"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q: %v", want, err)
 		}

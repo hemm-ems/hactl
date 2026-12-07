@@ -82,7 +82,7 @@ func runSvcCall(ctx context.Context, w io.Writer, target string) error {
 	desc, probeErr := client.LookupService(ctx, domain, service)
 	switch {
 	case errors.Is(probeErr, haapi.ErrServiceNotRegistered):
-		return fmt.Errorf("service %s.%s is not registered in Home Assistant — check the domain and spelling (HA lists them under Developer Tools → Actions)", domain, service)
+		return serviceMiss(domain, service)
 	case probeErr != nil:
 		slog.Warn("could not check the service registry; the plan below is unverified", "error", probeErr)
 	default:
@@ -126,6 +126,7 @@ func runSvcCall(ctx context.Context, w io.Writer, target string) error {
 			return fmt.Errorf("calling %s.%s: %w", domain, service, callErr)
 		}
 		if flagJSON {
+			markPassthroughDocument()
 			_, _ = w.Write(resp)
 			_, _ = fmt.Fprintln(w)
 		} else {

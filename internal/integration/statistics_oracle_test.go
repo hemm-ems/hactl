@@ -230,7 +230,7 @@ func TestStatisticsTextAndErrors(t *testing.T) {
 		t.Errorf("sun.sun --long-term: err = %v", err)
 	}
 	_, err = runHactlErr(t, "ent", "hist", "sensor.oracle_stats_nope", "--long-term")
-	if err == nil || !strings.Contains(err.Error(), "no live state and no long-term statistics") {
+	if err == nil || !strings.Contains(err.Error(), `no entity matches "sensor.oracle_stats_nope"`) {
 		t.Errorf("unknown entity --long-term: err = %v", err)
 	}
 	_, err = runHactlErr(t, "ent", "hist", statsExternalID)

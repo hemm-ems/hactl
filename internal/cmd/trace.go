@@ -99,7 +99,10 @@ func runTraceShow(ctx context.Context, w io.Writer, traceID string) error {
 	}
 
 	if flagFull {
-		// Full: pretty-print the raw JSON
+		// Full: pretty-print the raw JSON — Home Assistant's trace, whole.
+		if flagJSON {
+			markPassthroughDocument()
+		}
 		var pretty json.RawMessage
 		if jsonErr := json.Unmarshal(rawJSON, &pretty); jsonErr != nil {
 			// Fallback: write raw

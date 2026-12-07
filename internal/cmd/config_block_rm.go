@@ -125,7 +125,19 @@ func configBlockRmError(file string, err error, confirmed bool) error {
 // client took out of its error envelope (D-330) and left otherwise untouched
 // (D-266).
 func companionFailure(action string, err error) *configRmFailedError {
-	return &configRmFailedError{err: err, text: fmt.Sprintf("%s: %v", action, err)}
+	return &configRmFailedError{
+		err: err, text: fmt.Sprintf("%s: %v", action, err),
+		// A route's own 404 names what the caller referred to; aiohttp's
+		// bare one is a companion without the route (companionLacksRoute).
+		miss: isNotFound(err) && !isBareRouteMiss(err),
+	}
+}
+
+// isBareRouteMiss is aiohttp's own 404 — no route at that path — whose text no
+// route of the companion writes.
+func isBareRouteMiss(err error) bool {
+	var se *haapi.HTTPStatusError
+	return errors.As(err, &se) && se.Status == http.StatusNotFound && se.Body == "404: Not Found"
 }
 
 // companionLacksRoute is the error for a companion that does not serve the

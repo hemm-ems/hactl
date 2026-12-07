@@ -42,7 +42,7 @@ func TestSvcCallDryRunRefusesAServiceHADoesNotHave(t *testing.T) {
 	if err == nil {
 		t.Fatalf("previewed a service Home Assistant does not register:\n%s", out)
 	}
-	if !strings.Contains(err.Error(), "not registered") {
+	if !strings.Contains(err.Error(), `no service matches "homeassistant.check_configg" (compared with: the services Home Assistant registers)`) {
 		t.Errorf("the refusal must name the reason, got: %v", err)
 	}
 	if strings.Contains(out, "would call") {

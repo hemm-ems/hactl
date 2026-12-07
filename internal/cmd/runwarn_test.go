@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -103,7 +104,7 @@ func TestWarningsAreCollectedWhateverTheLogLevel(t *testing.T) {
 	slog.Warn("registry not read", "error", "boom")
 	slog.Info("not a warning")
 	slog.With("family", "ent").Error("hard failure")
-	got := end()
+	got := end().lines()
 
 	want := []string{"registry not read (error=boom)", "hard failure (family=ent)"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
@@ -119,7 +120,7 @@ func TestWarningsAreCollectedWhateverTheLogLevel(t *testing.T) {
 	// Outside a run nothing is collected, and a later run starts empty.
 	slog.Warn("between runs")
 	end = beginRunWarnings(nil)
-	if got := end(); len(got) != 0 {
+	if got := end().lines(); len(got) != 0 {
 		t.Errorf("a fresh run starts with %q", got)
 	}
 }
@@ -188,5 +189,98 @@ func TestMCPCallCarriesTheRunsWarnings(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "could not fetch error log") {
 		t.Errorf("the MCP call's stderr lacks the run's warning:\n%s", errOut.String())
+	}
+}
+
+// TestWarningsLeftOutOfADocumentStillReachStderr: an answer that does not
+// take `warnings` — a passthrough document, an array — leaves them on
+// stderr; when the log level kept them off stderr, they are written there at
+// the end of the run, so a --json caller loses none. The document's bytes do
+// not change.
+func TestWarningsLeftOutOfADocumentStillReachStderr(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelError})))
+	oldJSON, oldPass := flagJSON, passthroughOutput
+	t.Cleanup(func() { flagJSON, passthroughOutput = oldJSON, oldPass })
+	flagJSON = true
+
+	for _, tc := range []struct {
+		name        string
+		doc         string
+		passthrough bool
+	}{
+		{"passthrough object", `{"views": []}` + "\n", true},
+		{"array", `[{"a": 1}]` + "\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			passthroughOutput = tc.passthrough
+			var stderr bytes.Buffer
+			end := beginRunWarnings(&stderr)
+			slog.Warn("websocket connection failed, retrying once", "error", "busy")
+			w := end()
+			if stderr.Len() != 0 {
+				t.Fatalf("a Warn reached stderr though the process logs at Error: %q", stderr.String())
+			}
+			buf := bytes.NewBufferString(tc.doc)
+			attachRunWarnings(buf, w)
+			if buf.String() != tc.doc {
+				t.Errorf("the document changed:\n%s", buf.String())
+			}
+			if want := "warning: websocket connection failed, retrying once (error=busy)\n"; stderr.String() != want {
+				t.Errorf("stderr = %q, want %q", stderr.String(), want)
+			}
+		})
+	}
+}
+
+// TestRunWarningsAreBounded: a loop that warns once per id is one entry with
+// a count, and a run carries at most maxRunWarnings distinct warnings, then
+// says how many more there were.
+func TestRunWarningsAreBounded(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+
+	end := beginRunWarnings(nil)
+	for i := range 40 {
+		slog.Warn("could not fetch trace detail", "run_id", strconv.Itoa(i))
+	}
+	for i := range maxRunWarnings + 5 {
+		slog.Warn(fmt.Sprintf("distinct warning %d", i))
+	}
+	got := end().lines()
+	if len(got) != maxRunWarnings+1 {
+		t.Fatalf("got %d lines, want %d: %q", len(got), maxRunWarnings+1, got)
+	}
+	if got[0] != "could not fetch trace detail (run_id=0) — and 39 more like it" {
+		t.Errorf("the repeated warning reads %q", got[0])
+	}
+	if last := got[len(got)-1]; last != "… 6 more warnings" {
+		t.Errorf("the bound reads %q", last)
+	}
+}
+
+// TestMCPServerRunCollectsNothingBetweenCalls: `hactl mcp`'s own run lasts as
+// long as the server, so it collects nothing — each call collects its own.
+func TestMCPServerRunCollectsNothingBetweenCalls(t *testing.T) {
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+
+	endServer := beginRunWarnings(nil)
+	stopCollectingRunWarnings()
+	slog.Warn("between calls")
+	endCall := beginRunWarnings(&bytes.Buffer{})
+	slog.Warn("during a call")
+	call := endCall().lines()
+	slog.Warn("after the call")
+	server := endServer().lines()
+
+	if strings.Join(call, "|") != "during a call" {
+		t.Errorf("the call collected %q", call)
+	}
+	if len(server) != 0 {
+		t.Errorf("the server's run collected %q", server)
 	}
 }
