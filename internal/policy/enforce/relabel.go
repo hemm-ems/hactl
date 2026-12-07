@@ -277,7 +277,9 @@ func registryIndex(reg *reqmap.Registries) *registry.Index {
 // containersOf is every container the registry entity rowID is reachable
 // through as entityID: the id itself, its and its device's labels, its
 // effective area (its own, else its device's — H-8), that area's floor and
-// labels.
+// labels. The row is looked up by id, so of two rows with one entity_id the
+// last listed is read (the hand-written index took the caller's row); Home
+// Assistant's registry never lists an entity_id twice.
 func containersOf(idx *registry.Index, rowID, entityID string) map[string]container {
 	e, _ := idx.Entity(rowID)
 	d, _ := idx.Device(e.DeviceID)

@@ -111,3 +111,29 @@ func entityIDs(rows []haapi.EntityRegistryEntry) []string {
 	}
 	return out
 }
+
+// TestListsAreCopies: a caller that sorts, filters in place or appends to a
+// list the index returned changes its own copy, never the index — the rows a
+// later lookup or another command reads.
+func TestListsAreCopies(t *testing.T) {
+	ix := registry.New(edgeRows())
+	ents, devs, ofDev := ix.Entities(), ix.Devices(), ix.EntitiesOfDevice("d_hall")
+	ents[0].AreaID = "garden"
+	devs[0].AreaID = "garden"
+	ofDev[1].DeviceID = ""
+	_ = append(ofDev[:1], haapi.EntityRegistryEntry{EntityID: "e.intruder"})
+	if got := ix.Entities()[0].AreaID; got != "kitchen" {
+		t.Errorf("writing Entities()'s answer changed the index: %q", got)
+	}
+	if got := ix.Devices()[0].AreaID; got != "hall" {
+		t.Errorf("writing Devices()'s answer changed the index: %q", got)
+	}
+	if got := ix.EntitiesOfDevice("d_hall"); got[1].EntityID != "e.inherit" || got[1].DeviceID != "d_hall" {
+		t.Errorf("writing EntitiesOfDevice's answer changed the index: %v", got[1])
+	}
+	labels := registry.New(registry.Rows{Labels: []haapi.LabelEntry{{LabelID: "l", Name: "L"}}})
+	labels.Labels()[0].Name = "changed"
+	if got := labels.Labels()[0].Name; got != "L" {
+		t.Errorf("writing Labels()'s answer changed the index: %q", got)
+	}
+}

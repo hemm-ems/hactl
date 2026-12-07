@@ -551,9 +551,11 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 			}
 			keys := make([]string, 0, len(s.Sites))
 			for _, site := range s.Sites {
-				// A per-function key carries its occurrence count (D-371);
+				// A per-function key carries its occurrence count (D-371),
+				// an effectivearea exemption the digest of its code (D-393);
 				// what this test asks is whether the function is found.
 				base, _, _ := strings.Cut(site.Key, " ×")
+				base, _, _ = strings.Cut(base, "@")
 				keys = append(keys, base)
 			}
 			for _, want := range tc.wantKeys {

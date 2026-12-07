@@ -83,7 +83,7 @@ func checkProbePlan(ctx context.Context, p *writePlan) *enforce.DeniedError {
 	if sessionOf(ctx).orphan { // fail closed: the probe is skipped (D-394)
 		return &enforce.DeniedError{
 			Layer: enforce.LayerCommand, Action: p.action,
-			Denied: []enforce.Denial{{Resource: p.action, Rule: "fail-closed: " + errOrphanPlan(p.action).Error()}},
+			Denied: []enforce.Denial{{Resource: p.action, Rule: "fail-closed: " + errOrphan(p.action).Error()}},
 		}
 	}
 	sess := policySessionOf(ctx)

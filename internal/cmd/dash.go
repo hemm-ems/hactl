@@ -251,6 +251,9 @@ func classifyDashboardConfig(ctx context.Context, ws *haapi.WSClient, urlPath st
 // so the plan sees a view the profile may not read (D-153) and the snapshot
 // backs up all of it. With no profile it is classifyDashboardConfig (D-58).
 func storedDashboardConfig(ctx context.Context, ws *haapi.WSClient, urlPath string) (dashboardConfigState, json.RawMessage, error) {
+	if sessionOf(ctx).orphan { // whose read this is cannot be told (D-394)
+		return dashConfigUnclassifiable, nil, errOrphan("read " + dashDisplayPath(urlPath) + "'s stored config for a write's plan")
+	}
 	sess := policySessionOf(ctx)
 	if sess == nil {
 		return classifyDashboardConfig(ctx, ws, urlPath)
@@ -830,7 +833,7 @@ func runDashSave(ctx context.Context, w io.Writer, urlPath string) error {
 	// for all of it when the config cannot be read. With no profile nothing
 	// is checked (D-58).
 	var note *planPolicyNote
-	if policySessionOf(ctx) != nil {
+	if policyInEffect(ctx) {
 		planStored := stored // unreadable: nil, checked whole
 		if state == dashConfigAbsent {
 			planStored = reqmap.EmptyDashboard
@@ -1221,7 +1224,7 @@ func runDashReplace(ctx context.Context, w io.Writer, oldVal, newVal, urlPath st
 	// config it was made from, checked in the preview and again before the
 	// save. With no profile nothing is checked (D-58).
 	var note *planPolicyNote
-	if policySessionOf(ctx) != nil {
+	if policyInEffect(ctx) {
 		// Diffed against the stored config as the request layer sees it, not
 		// the read the rewrite was made from: a view the profile may not read
 		// was dropped from that one (D-140), and saving without it deletes it

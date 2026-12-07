@@ -160,12 +160,12 @@ func sessionOf(ctx context.Context) *Session {
 // and nowhere else: false in the binary, so a lost session fails closed.
 var detachedSessionsAllowed bool
 
-// errOrphanPlan is the refusal of a policy check made on a context that
-// carries no invocation session (D-394).
-func errOrphanPlan(action string) error {
-	return fmt.Errorf("refusing to %s: its policy check ran outside a command invocation "+
+// errOrphan is the refusal of what an orphan session is asked to decide or
+// load (D-394): a policy check, a policy-dependent read, the configuration.
+func errOrphan(action string) error {
+	return fmt.Errorf("refusing to %s: it ran outside a command invocation "+
 		"(the context carries no session), so whether a policy profile applies cannot be told — "+
-		"nothing was written; this is a hactl defect, please report it", action)
+		"nothing was sent or written; this is a hactl defect, please report it", action)
 }
 
 // beginSession adopts the invocation's session in the root's pre-run: the
@@ -198,6 +198,12 @@ func beginSession(cmd *cobra.Command) *Session {
 // load the directories they write themselves), so reading them once answers
 // what reading them at every site answered.
 func (s *Session) Config() (*config.Config, error) {
+	// An orphan has no configuration to give (D-394): it installed no
+	// request gate, so a client built from it would reach Home Assistant
+	// unchecked whatever the policy file says.
+	if s.orphan && !s.cfgLoaded {
+		return nil, errOrphan("load the instance configuration")
+	}
 	if !s.cfgLoaded {
 		s.cfg, s.cfgErr = config.Load(s.dir)
 		s.cfgLoaded = true

@@ -15,7 +15,11 @@
 // the module (D-390), and this package adds lookups, not a second shape.
 package registry
 
-import "github.com/hemm-ems/hactl/internal/haapi"
+import (
+	"slices"
+
+	"github.com/hemm-ems/hactl/internal/haapi"
+)
 
 // Rows are the registry lists an Index is built from. A list left nil is a
 // registry that was not read: lookups into it find nothing, and an entity
@@ -66,14 +70,18 @@ func New(rows Rows) *Index {
 	return ix
 }
 
+// The lists below are copies: a caller sorts, filters in place or appends to
+// its own slice, never to the rows a later lookup reads. The lists are a few
+// thousand rows at most and each is taken once per command.
+
 // Entities are the entity rows in the order Home Assistant listed them.
-func (ix *Index) Entities() []haapi.EntityRegistryEntry { return ix.rows.Entities }
+func (ix *Index) Entities() []haapi.EntityRegistryEntry { return slices.Clone(ix.rows.Entities) }
 
 // Devices are the device rows in the order Home Assistant listed them.
-func (ix *Index) Devices() []haapi.DeviceRegistryEntry { return ix.rows.Devices }
+func (ix *Index) Devices() []haapi.DeviceRegistryEntry { return slices.Clone(ix.rows.Devices) }
 
 // Labels are the label rows in the order Home Assistant listed them.
-func (ix *Index) Labels() []haapi.LabelEntry { return ix.rows.Labels }
+func (ix *Index) Labels() []haapi.LabelEntry { return slices.Clone(ix.rows.Labels) }
 
 // Entity is the entity registry row of entityID.
 func (ix *Index) Entity(entityID string) (haapi.EntityRegistryEntry, bool) {
@@ -101,7 +109,7 @@ func (ix *Index) Label(labelID string) (haapi.LabelEntry, bool) {
 
 // EntitiesOfDevice are the entity rows naming deviceID, in listing order.
 func (ix *Index) EntitiesOfDevice(deviceID string) []haapi.EntityRegistryEntry {
-	return ix.entitiesByDevice[deviceID]
+	return slices.Clone(ix.entitiesByDevice[deviceID])
 }
 
 // InheritsArea reports whether entityID takes its area from its device — it

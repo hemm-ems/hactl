@@ -1,9 +1,13 @@
 package surfaceaudit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
+	"io"
 	"sort"
 	"strings"
 )
@@ -46,8 +50,19 @@ const RegistryPackage = "internal/registry"
 // the rule is therefore red the day it is written, and the way to green is to
 // call the index.
 //
-// Known limit: a computation split across two functions — the entity's area
-// read in one, the device's in a helper — is two half-sites and no site.
+// An exemption is a judgment of one function's code, so the key of a site
+// outside RegistryPackage carries a digest of that code: `<file>:<function>@`
+// and eight hex digits of the SHA-256 of its signature's and body's syntax
+// tree (comments and layout do not count). A change to an exempt
+// function's code makes its row stale and the function unclassified again, so
+// a copy of the rule written INTO an exempt function is red too, and the
+// exemption is re-read before it is renewed.
+//
+// Known limits (D-393): the shape is "one function selects AreaID on both
+// kinds of typed row", so a copy is invisible when it is split across
+// functions (the entity's area read in one, the device's in a helper — two
+// half-sites, no site), or when it reads untyped data (map[string]any,
+// gjson-style paths, raw JSON) instead of row structs.
 func EffectiveAreaSurface(root string) (Surface, error) {
 	files, _, err := loadTypedFiles(root)
 	if err != nil {
@@ -55,6 +70,7 @@ func EffectiveAreaSurface(root string) (Surface, error) {
 	}
 	type hit struct {
 		site           Site
+		decl           ast.Decl
 		entity, device []string
 	}
 	byKey := map[string]*hit{}
@@ -80,7 +96,7 @@ func EffectiveAreaSurface(root string) (Surface, error) {
 			line := tf.pkg.Fset.Position(sel.Pos()).Line
 			h := byKey[key]
 			if h == nil {
-				h = &hit{site: Site{Key: key, File: tf.rel, Line: line}}
+				h = &hit{site: Site{Key: key, File: tf.rel, Line: line}, decl: enclosingDecl(tf.file, sel.Pos())}
 				byKey[key] = h
 			}
 			what := fmt.Sprintf("%s.AreaID at line %d", shortTypeString(fieldOwner(s)), line)
@@ -108,11 +124,76 @@ func EffectiveAreaSurface(root string) (Surface, error) {
 		h := byKey[k]
 		h.site.Note = "entity row " + strings.Join(h.entity, ", ") + "; device row " + strings.Join(h.device, ", ")
 		if !strings.HasPrefix(h.site.File, RegistryPackage+"/") {
+			h.site.Key += "@" + declDigest(h.decl)
 			h.site.RefuseProven = "a function outside " + RegistryPackage + " reading both an entity's and a device's area is a second copy of H-8 — call registry.Index.EffectiveAreaID, or exempt it with why it computes something else"
 		}
 		s.Sites = append(s.Sites, h.site)
 	}
 	return s, nil
+}
+
+// enclosingDecl is the top-level declaration of f holding pos.
+func enclosingDecl(f *ast.File, pos token.Pos) ast.Decl {
+	for _, d := range f.Decls {
+		if d.Pos() <= pos && pos <= d.End() {
+			return d
+		}
+	}
+	return nil
+}
+
+// declDigest is eight hex digits of the SHA-256 of a declaration's code: the
+// syntax tree of a function's receiver, signature and body (its doc comment,
+// the comments inside it and its layout are not part of the tree walked),
+// any other declaration whole — every node's kind, every identifier, literal
+// and operator, in order.
+func declDigest(d ast.Decl) string {
+	var parts []ast.Node
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		if d.Recv != nil {
+			parts = append(parts, d.Recv)
+		}
+		parts = append(parts, d.Type, d.Body)
+	case nil:
+		return "00000000"
+	default:
+		parts = append(parts, d)
+	}
+	h := sha256.New()
+	for _, part := range parts {
+		ast.Inspect(part, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case nil:
+				_, _ = io.WriteString(h, ")")
+				return false
+			case *ast.CommentGroup, *ast.Comment:
+				return false
+			case *ast.Ident:
+				_, _ = fmt.Fprintf(h, "(id %s", n.Name)
+			case *ast.BasicLit:
+				_, _ = fmt.Fprintf(h, "(lit %s", n.Value)
+			case *ast.BinaryExpr:
+				_, _ = fmt.Fprintf(h, "(bin %s", n.Op)
+			case *ast.UnaryExpr:
+				_, _ = fmt.Fprintf(h, "(un %s", n.Op)
+			case *ast.AssignStmt:
+				_, _ = fmt.Fprintf(h, "(as %s", n.Tok)
+			case *ast.IncDecStmt:
+				_, _ = fmt.Fprintf(h, "(incdec %s", n.Tok)
+			case *ast.BranchStmt:
+				_, _ = fmt.Fprintf(h, "(br %s", n.Tok)
+			case *ast.RangeStmt:
+				_, _ = fmt.Fprintf(h, "(range %s", n.Tok)
+			case *ast.GenDecl:
+				_, _ = fmt.Fprintf(h, "(gen %s", n.Tok)
+			default:
+				_, _ = fmt.Fprintf(h, "(%T", n)
+			}
+			return true
+		})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:8]
 }
 
 // fieldOwner is the struct type that declares the field a selection reaches,

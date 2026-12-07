@@ -1666,7 +1666,7 @@ func runEntRename(ctx context.Context, w io.Writer, oldID, newID string) error {
 	// is asked or checked (D-58).
 	var note *planPolicyNote
 	var checked *refCheckedPlan
-	if policySessionOf(ctx) != nil {
+	if policyInEffect(ctx) {
 		plan := newWritePlan("rename entity").
 			add(policy.Edit, policy.KindEntity, oldID, "registry/entity_id").
 			add(policy.Create, policy.KindEntity, newID, "").

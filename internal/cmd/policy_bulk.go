@@ -252,7 +252,7 @@ func (r *refPlacer) owners(ctx context.Context, ch companion.RefChange, oldVal, 
 // answer. With no profile it checks nothing and returns nil.
 func checkRefReplacePlan(ctx context.Context, w io.Writer, cc *companion.Client, oldVal, newVal string,
 	changes []companion.RefChange, dashboards []dashReplacePlan, dryRun bool) (*refCheckedPlan, error) {
-	if policySessionOf(ctx) == nil {
+	if !policyInEffect(ctx) { // an orphan session is in effect, and refused below (D-394)
 		return nil, nil //nolint:nilnil // no profile in effect: nothing is checked (D-58)
 	}
 	plan := newWritePlan(refReplaceAction(oldVal, newVal))
@@ -260,6 +260,9 @@ func checkRefReplacePlan(ctx context.Context, w io.Writer, cc *companion.Client,
 	note, err := checkWritePlan(ctx, w, dryRun, plan)
 	if err != nil {
 		return nil, err
+	}
+	if checked == nil {
+		return nil, errOrphan(plan.action) // unreachable: checkWritePlan refused the orphan
 	}
 	checked.note = note
 	return checked, nil

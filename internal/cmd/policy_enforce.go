@@ -604,7 +604,7 @@ func (p *dryRunPlan) withPolicy(n *planPolicyNote) *dryRunPlan {
 func checkWritePlan(ctx context.Context, w io.Writer, dryRun bool, p *writePlan) (*planPolicyNote, error) {
 	inv := sessionOf(ctx)
 	if inv.orphan {
-		return nil, errOrphanPlan(p.action) // fail closed: a lost session is no proof there is no profile (D-394)
+		return nil, errOrphan(p.action) // fail closed: a lost session is no proof there is no profile (D-394)
 	}
 	st := &inv.policy
 	sess := st.sess
