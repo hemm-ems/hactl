@@ -503,8 +503,8 @@ func TestWriter_Apply_DryRun(t *testing.T) {
 	if !result.DryRun {
 		t.Error("Apply dry-run: DryRun = false, want true")
 	}
-	if result.AutomationID != "test_auto" {
-		t.Errorf("AutomationID = %q, want 'test_auto'", result.AutomationID)
+	if result.ID != "test_auto" {
+		t.Errorf("ID = %q, want 'test_auto'", result.ID)
 	}
 
 	// A dry run must not leave backup files behind
@@ -635,8 +635,8 @@ action: []
 	if err != nil {
 		t.Fatalf("Rollback failed: %v", err)
 	}
-	if result.AutomationID != "test_auto" {
-		t.Errorf("AutomationID = %q, want 'test_auto'", result.AutomationID)
+	if result.ID != "test_auto" {
+		t.Errorf("ID = %q, want 'test_auto'", result.ID)
 	}
 }
 
@@ -658,8 +658,8 @@ func TestWriter_Rollback_EmptyID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rollback(empty ID) failed: %v", err)
 	}
-	if result.AutomationID == "" {
-		t.Error("Rollback(empty ID): AutomationID should be extracted from backup filename")
+	if result.ID == "" {
+		t.Error("Rollback(empty ID): ID should be extracted from backup filename")
 	}
 }
 
@@ -706,7 +706,7 @@ func TestWriter_Backup_CreatesFile(t *testing.T) {
 	backupDir := t.TempDir()
 	w := writerFor(srv, backupDir)
 
-	backupPath, err := w.backup(context.Background(), "my_auto")
+	backupPath, err := w.backup(context.Background(), Object{Kind: Automation, ID: "my_auto"})
 	if err != nil {
 		t.Fatalf("backup failed: %v", err)
 	}
@@ -858,7 +858,7 @@ func TestWriter_Backup_RefusesEmptyRemoteConfig(t *testing.T) {
 	backupDir := t.TempDir()
 	w := writerFor(srv, backupDir)
 
-	if _, err := w.backup(context.Background(), "my_auto"); err == nil {
+	if _, err := w.backup(context.Background(), Object{Kind: Automation, ID: "my_auto"}); err == nil {
 		t.Fatal("backup of a remote config that decoded to nothing succeeded — an empty file would stand in for the user's only undo")
 	} else if !strings.Contains(err.Error(), degeneracy.Marker) {
 		t.Errorf("error %q does not carry the %s marker", err, degeneracy.Marker)

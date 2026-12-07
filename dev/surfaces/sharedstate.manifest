@@ -3,10 +3,11 @@
 # says whether the file could have been somebody else's.
 #
 # The three backup writers this surface was built for are no longer here, and
-# that is the fix: writer.backup, backupScriptConfig and writeDashboardSnapshot
-# all route through backupfile.Write now, so the census collapsed three sites
-# with one defect into one site with one proof. A fourth backup writer would
-# appear here the day it is added.
+# that is the fix: writer.backup (automations and, since D-397, scripts — it
+# replaced backupScriptConfig) and writeDashboardSnapshot route through
+# backupfile.Write now, so the census collapsed three sites with one defect
+# into one site with one proof. A fourth backup writer would appear here the
+# day it is added.
 
 internal/backupfile/backupfile.go:Write = proven: TestWriteNeverOverwritesAnExistingBackup
 

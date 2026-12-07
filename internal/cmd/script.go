@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/hemm-ems/hactl/internal/backupfile"
+	"github.com/hemm-ems/hactl/internal/companion"
 	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/format"
@@ -752,29 +752,38 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 	}
 
 	client := sessionOf(ctx).restFor(cfg)
-	validated, err := validateScriptCandidate(ctx, cfg, candidate.Config)
+	// The script's stored text is the backup (writer.Script), the one this
+	// command diffed against: read once, so the undo is what the diff showed.
+	obj := writer.Object{
+		Kind:   writer.Script,
+		ID:     candidate.ID,
+		Text:   candidate.Content,
+		Config: candidate.Config,
+		Stored: remote.Content,
+	}
+	validated, err := checkScriptCandidate(ctx, cfg, cc, obj)
 	if err != nil {
 		return err
 	}
 	// The verdict is carried, not printed, so the preview can render it as one
 	// field of a machine object instead of a prose line ahead of one.
-	var scriptValidation string
-	switch {
-	case validated:
+	scriptValidation := "skipped (validate_config unavailable)"
+	if validated {
 		scriptValidation = "ok (HA validate_config)"
-	case !flagScriptConfirm:
-		scriptValidation = "skipped (validate_config unavailable)"
-	default:
-		return errors.New("script validation unavailable; refusing confirmed apply")
 	}
 	if flagScriptConfirm && !flagJSON {
 		_, _ = fmt.Fprintf(w, "\nvalidation: %s\n", scriptValidation)
 	}
 
+	// The one write pipeline (D-397): the companion's rehearsal in the
+	// preview; under --confirm the backup (H-5), the write, and the
+	// script.reload hactl sends itself (D-73).
+	result, err := writer.New(client, nil, cc, filepath.Join(cfg.Dir, "backups")).
+		Commit(ctx, obj, flagScriptConfirm, validated)
+	if err != nil {
+		return err
+	}
 	if !flagScriptConfirm {
-		if _, dryErr := cc.WriteScriptDef(ctx, candidate.ID, candidate.Content, true); dryErr != nil {
-			return fmt.Errorf("dry-run script write check: %w", dryErr)
-		}
 		return dryRun("apply script").
 			with("script", candidate.ID).
 			with("validation", scriptValidation).
@@ -782,31 +791,15 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 			render(w)
 	}
 
-	backupPath, err := backupScriptConfig(cfg.Dir, candidate.ID, remote.Content)
-	if err != nil {
-		return err
-	}
-
-	if _, err := cc.WriteScriptDef(ctx, candidate.ID, candidate.Content, false); err != nil {
-		return fmt.Errorf("writing script: %w", err)
-	}
-
-	reloaded := false
-	if _, reloadErr := client.CallService(ctx, scriptReloadDomain, scriptReloadService, nil); reloadErr != nil {
-		slog.Warn("script reload failed, config was written but not activated", "error", reloadErr)
-	} else {
-		reloaded = true
-	}
-
 	res := done("apply script").
 		with("script", candidate.ID).
 		with("validation", scriptValidation).
 		with("changed_lines", writer.ChangedLines(diff)).
-		with("backup", backupPath).
-		with("reloaded", reloaded).
+		with("backup", result.BackupPath).
+		with("reloaded", result.Reloaded).
 		text("applied: %s", candidate.ID).
-		text("backup:  %s", backupPath)
-	if reloaded {
+		text("backup:  %s", result.BackupPath)
+	if result.Reloaded {
 		res = res.text("reload:  ok")
 	}
 	// The resolved entity_id: after a rename in the UI, script.<key> is not
@@ -922,33 +915,18 @@ func scriptDiffHasChanges(lines []string) bool {
 	return writer.HasChanges(lines)
 }
 
-func validateScriptCandidate(ctx context.Context, cfg *config.Config, candidate map[string]any) (bool, error) {
+// checkScriptCandidate is the writer's check of a script candidate, over a
+// WebSocket opened for it alone and closed before anything is written. A
+// WebSocket that cannot be opened leaves the check unrun, which the writer
+// refuses under --confirm (writer.Script).
+func checkScriptCandidate(ctx context.Context, cfg *config.Config, cc *companion.Client, obj writer.Object) (bool, error) {
 	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
 	if err := ws.Connect(ctx); err != nil {
 		slog.Warn("could not connect WebSocket for script validation", "error", err)
-		return false, nil
+		return writer.New(nil, nil, cc, "").Check(ctx, obj, flagScriptConfirm)
 	}
 	defer func() { _ = ws.Close() }()
-
-	results, err := ws.ValidateConfig(ctx, nil, nil, candidate["sequence"])
-	if err != nil {
-		slog.Warn("script validation unavailable", "error", err)
-		return false, nil
-	}
-	if r, ok := results["actions"]; ok && !r.Valid {
-		return false, fmt.Errorf("HA rejected the script sequence: %s", r.Error)
-	}
-	return true, nil
-}
-
-// backupScriptConfig preserves a script's stored text before a confirmed write
-// replaces it. Named through backupfile so it cannot overwrite another
-// caller's recovery point (H-26) — the sibling defect to the automation
-// backup's, in the sibling command, which is why both go through one writer.
-func backupScriptConfig(dir, scriptID, content string) (string, error) {
-	safeID := strings.ReplaceAll(scriptID, string(os.PathSeparator), "_")
-	return backupfile.Write(filepath.Join(dir, "backups"), 0o600, []byte(content),
-		func(stamp string) string { return fmt.Sprintf("%s_script_%s.yaml", stamp, safeID) })
+	return writer.New(nil, ws, cc, "").Check(ctx, obj, flagScriptConfirm)
 }
 
 func runScriptRun(ctx context.Context, w io.Writer, scriptRef string) error {

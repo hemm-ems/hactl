@@ -86,13 +86,13 @@ func runRollback(ctx context.Context, w io.Writer, automationID string) error {
 		if planErr != nil {
 			return planErr
 		}
-		note, checkErr := checkWritePlan(ctx, w, !flagRollbackConfirm, autoRollbackPlan(ctx, plan.AutomationID, plan.BackupPath))
+		note, checkErr := checkWritePlan(ctx, w, !flagRollbackConfirm, autoRollbackPlan(ctx, plan.ID, plan.BackupPath))
 		if checkErr != nil {
 			return checkErr
 		}
 		if !flagRollbackConfirm {
 			return dryRun("roll back automation").
-				with("automation", plan.AutomationID).
+				with("automation", plan.ID).
 				with("from_backup", plan.BackupPath).
 				withPolicy(note).
 				render(w)
@@ -121,12 +121,12 @@ func runRollback(ctx context.Context, w io.Writer, automationID string) error {
 	}
 
 	res := done("roll back automation").
-		with("automation", result.AutomationID).
+		with("automation", result.ID).
 		with("from_backup", result.BackupPath).
 		with("reloaded", result.Reloaded).
 		withIf(result.ReloadError != "", "reload_error", result.ReloadError).
 		withIf(result.Reformatted, "reformatted", true).
-		text("rolled back: %s", result.AutomationID).
+		text("rolled back: %s", result.ID).
 		text("from backup: %s", result.BackupPath)
 	if result.Reloaded {
 		res = res.text("reload:      ok")
