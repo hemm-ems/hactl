@@ -63,12 +63,12 @@ func PartialScopeSurface(root string) (Surface, error) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			reads := calledNames(fn, scopeProducers, skippedRoutes)
+			reads, calls := calledNames(fn, scopeProducers, skippedRoutes)
 			if len(reads) == 0 {
 				continue
 			}
 			s.Sites = append(s.Sites, Site{
-				Key:  f.rel + ":" + fn.Name.Name,
+				Key:  CountedKey(f.rel+":"+fn.Name.Name, calls), // D-371: a second read is a new key
 				File: f.rel,
 				Line: f.fset.Position(fn.Pos()).Line,
 				Note: "reads " + strings.Join(reads, ", ") + ", which can answer over less than it was asked",
@@ -169,7 +169,7 @@ func returnsOneOf(fn *ast.FuncDecl, types map[string]bool) bool {
 
 // calledNames returns the sorted, deduplicated names of the partial-capable
 // reads fn performs, plain calls and method calls alike.
-func calledNames(fn *ast.FuncDecl, funcs, methods map[string]bool) []string {
+func calledNames(fn *ast.FuncDecl, funcs, methods map[string]bool) (names []string, calls int) {
 	seen := map[string]bool{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
@@ -180,10 +180,12 @@ func calledNames(fn *ast.FuncDecl, funcs, methods map[string]bool) []string {
 		case *ast.Ident:
 			if funcs[f.Name] && f.Name != fn.Name.Name {
 				seen[f.Name] = true
+				calls++
 			}
 		case *ast.SelectorExpr:
 			if methods[f.Sel.Name] {
 				seen[f.Sel.Name] = true
+				calls++
 			}
 		}
 		return true
@@ -193,5 +195,5 @@ func calledNames(fn *ast.FuncDecl, funcs, methods map[string]bool) []string {
 		out = append(out, name)
 	}
 	sort.Strings(out)
-	return out
+	return out, calls
 }

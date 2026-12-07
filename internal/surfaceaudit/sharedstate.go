@@ -92,6 +92,7 @@ func SharedStateSurface(root string) (Surface, error) {
 		h := c.byKey[key]
 		sort.Strings(h.calls)
 		h.site.Note = strings.Join(h.calls, "; ")
+		h.site.Key = CountedKey(h.site.Key, len(h.calls)) // D-371: a second call is a new key
 		s.Sites = append(s.Sites, h.site)
 	}
 	return s, nil

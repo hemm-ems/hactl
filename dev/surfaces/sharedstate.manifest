@@ -16,8 +16,8 @@ internal/backupfile/backupfile.go:Write = proven: TestWriteNeverOverwritesAnExis
 # what a caller has already been shown, and losing it costs one duplicate
 # manual injection or one extra refusal. Neither can turn into a write nobody
 # planned, which is the only outcome this law is protecting.
-internal/manual/state.go:saveState = exempt: session bookkeeping, tmp+rename, last-write-wins by design; a lost record costs one duplicate manual delivery and is self-correcting
-internal/cmd/witness.go:saveWitness = exempt: preview bookkeeping, tmp+rename; a lost record costs one extra refusal naming the dry-run to run, which is the fail-safe direction
+internal/manual/state.go:saveState ×2 = exempt: session bookkeeping, tmp+rename, last-write-wins by design; a lost record costs one duplicate manual delivery and is self-correcting
+internal/cmd/witness.go:saveWitness ×2 = exempt: preview bookkeeping, tmp+rename; a lost record costs one extra refusal naming the dry-run to run, which is the fail-safe direction
 
 # --- the policy audit log (D-71) --------------------------------------------
 # Append-only, opened without O_TRUNC: two hactl processes appending to it at

@@ -4,7 +4,9 @@
 # This is a VIOLATION surface, the mirror image of preview.manifest:
 # internal/surfaceaudit.ResultSurface lists only the --confirm-gated
 # entrypoints that print their result straight to the caller's stdout with no
-# --json branch above the line. Empty is the goal. The extractor is guarded
+# --json branch above the line — in the entrypoint itself, or one hop down in
+# a same-package helper the entrypoint hands its writer to unguarded (D-372:
+# writeWireguardAction renders three writes' results). Empty is the goal. The extractor is guarded
 # against silently matching nothing by TestResultExtractorFlagsProseOnConfirm,
 # which feeds it a known-bad function, rather than by a non-empty check.
 #

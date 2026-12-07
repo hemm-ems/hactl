@@ -56,7 +56,15 @@ func annotate(cmd *cobra.Command, key, value string) *cobra.Command {
 }
 
 // writeFlag marks cmd's local flag name as one that makes its run a write.
+//
+// The flag must have no shorthand: flagSetOnLine reads the line for `--name`
+// only, so `-p` would run the write on a read-only MCP server (review
+// 2026-12-06, W3a P3). Both are programming errors, and refused at init.
 func writeFlag(cmd *cobra.Command, name string) {
+	if f := cmd.Flags().Lookup(name); f != nil && f.Shorthand != "" {
+		panic("writeFlag: --" + name + " has the shorthand -" + f.Shorthand +
+			", which the MCP write check does not read; a write flag is spelled in full only")
+	}
 	if err := cmd.Flags().SetAnnotation(name, writeFlagAnnotation, []string{"true"}); err != nil {
 		panic("writeFlag: " + err.Error()) // a programming error: the flag is not defined
 	}

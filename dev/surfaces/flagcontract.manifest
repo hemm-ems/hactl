@@ -3,9 +3,12 @@
 # two inputs name the same thing, passing both ends the command
 # (INVARIANTS.md H-25).
 #
-# The surface is the live cobra tree, walked by sharedFlagSites: every flag name
-# MORE THAN ONE command offers — inherited from an ancestor, declared again
-# lower down, or both. A flag one command declares and nothing else sees is on
+# The surface is the live cobra tree, walked by sharedFlagSites: every
+# DECLARATION of a flag name MORE THAN ONE command offers — inherited from an
+# ancestor, declared again lower down, or both. A site is keyed
+# `--<flag> (<declaring command>)`: the root's persistent `--json` is
+# `--json (hactl)`, and a local flag that shadows a root flag is always a site
+# of its own (D-370). A flag one command declares and nothing else sees is on
 # the command that reads it by construction; there is nowhere for it to be inert
 # and nothing for it to disagree with. Every defect behind this file needed a
 # second command:
@@ -31,46 +34,214 @@
 # over the live flag set — because a value out of range is a property of the flag
 # rather than of the commands that share it.
 #
+# Why per declaration rather than per name (D-370): keyed by name, a third
+# command offering an existing spelling hid under the row the first two had
+# earned. `log --clear` meaning "wipe the cache" and doing nothing passed under
+# `--clear = proven: TestUnmakeSurfaceIsClosed`, and `ent hist --stats`
+# (long-term statistics) shadowed the global `--stats` (response size) under a
+# row proven by a test of the global one (review 2026-12-06, M4a). Now a new
+# declaration is a new site the day it appears, and each row cites a test that
+# runs the command that declares it. A `…SurfaceIsClosed` closure gate is never
+# a proof here: it says another surface's sites have rows, not that this
+# command acts on this flag (Check reports it as misbound).
+#
 # A `debt` row here is usually one of two shapes, and both are worth reading as
 # work rather than as noise: a flag whose declaring commands all act on it while
 # no single gate says so, and a flag whose spelling carries two meanings that
-# would be a breaking CLI change to separate.
-#ceiling 8
+# would be a breaking CLI change to separate. A two-meanings debt is carried by
+# every declaration of the pair, so the ceiling counts declarations.
+#ceiling 15
 
---allow-heavy   = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
---allow-partial = proven: TestPartialScopeSurfaceIsClosed
---area          = proven: TestFilterFlagsAgreeOnCase
---as            = proven: TestPolicyAsIsTheSameWhatIfOnShowAndCheck
---clear         = proven: TestUnmakeSurfaceIsClosed
---color         = debt: two meanings, one spelling — the root's is a documented no-op every command inherits, `label create`'s is the label's own colour and silently shadows it. Recorded rather than fixed: renaming either is a breaking CLI change.
---component     = proven: TestFilterSurfaceIsClosed
---confirm       = proven: TestConfirmSurfaceIsClosed
---data          = debt: `svc call` and `config flow-step` both take a JSON object and each validates it against a different schema (D-20 for the service, HA's flow schema for the step); no gate holds the two readings to one meaning.
---dir           = proven: TestLoad_ExplicitDirNamesThePathItTried
---domain        = debt: three listings filter by it and `tpl create` names the domain to WRITE — one referent, two verbs. The filters are held to the D-2 pole by TestFilterFlagsAgreeOnCase; nothing gates the pair.
---force-refs    = proven: TestForceRefsIsHonouredByEveryCommandThatOffersIt
---failing       = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
---file          = debt: eleven commands read an input document from it. `tpl eval`'s was the one that named the same input as a positional and is refused since H-25; no gate quantifies over the other ten.
---full          = proven: TestFullNeverTruncates
---icon          = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
---json          = proven: TestJSONContract
---label         = proven: TestFilterFlagsAgreeOnCase
---level         = debt: two meanings, one spelling — `companion logs --level` is a minimum log level, `floor create --level` is the storey number. Both are established CLI surface.
---max           = proven: TestMaxRefusesARunLargerThanItInsteadOfCuttingIt
---name          = proven: TestFilterFlagsAgreeOnCase
---options       = proven: TestFlowLookupErrorExplainsThe404Everywhere
---orphaned      = proven: TestOrphanedMeansWhatStatsLsLists
---pattern       = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
---raw           = proven: TestOutputFormatSurfaceIsClosed
---remove        = proven: TestUnmakeSurfaceIsClosed
---restored      = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
---since         = proven: TestSinceIsDeclaredOnlyOnTheCommandsThatReadIt
---dead          = proven: TestDeadMeansOneWindowEverywhere
---stats         = proven: TestVersionStats
---timeout       = proven: TestTransportSurfaceIsClosed
---tokens        = proven: TestRunWithOutput_TokensFlag
---tokensmax     = proven: TestProseOutputIsStillTokenCapped
---top           = debt: honoured by every command that renders a table and inert on the rest — clause 1's other half, which `--since` closed and this flag has not. Moving it to its consumers is the same change and would take `--full` with it; deliberately not made here.
---tunnel        = exempt: declared once, on the `companion wireguard` group, and inherited by four subcommands that each address a tunnel. The group itself only prints help, so there is no second declaration and no second meaning to reconcile.
---unique        = debt: `log --unique` and `cc logs --unique` deduplicate through the same analyze path and only the `log` side is asserted.
---token = exempt: two owner bootstraps take the instance token here — `setup` the token itself or -, `agent add` only - (read from the terminal); one referent, the instance token, and neither runs over MCP
+--allow-heavy (hactl auto ls) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
+--allow-heavy (hactl changes) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
+--allow-heavy (hactl device ls) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
+--allow-heavy (hactl ent ls) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
+--allow-heavy (hactl script ls) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
+
+--allow-partial (hactl config delete) = proven: TestConfigDeleteRefusesAPartialSearch
+--allow-partial (hactl dash grep) = proven: TestRunDashGrep_PartialIsStatedAndRefusesUnderJSON
+--allow-partial (hactl device delete) = proven: TestDeviceDeleteRefusesAPartialSearch
+--allow-partial (hactl ent delete) = proven: TestEntDeleteRefusesAPartialSearch
+--allow-partial (hactl ent rename) = proven: TestEntRenameRefusesWhenTheConfigHalfSkippedAFile
+--allow-partial (hactl grep) = proven: TestGrepPartialIsStatedAndRefusesUnderJSON
+--allow-partial (hactl policy lint) = proven: TestPolicyLintAllowPartialNeverHidesAFinding
+--allow-partial (hactl ref replace) = proven: TestRunRefReplace_UnscannableDashboardRefusesUnlessAllowPartial
+--allow-partial (hactl ref scan) = proven: TestRunRefScan_PartialRefusesUnderJSONUnlessAllowPartial
+--allow-partial (hactl ref validate) = proven: TestRunRefValidate_UnreadableRegistryRefusesUnlessAllowPartial
+--allow-partial (hactl stats clear) = proven: TestStatsClearPartialSearchRefusesUnlessAllowed
+
+--area (hactl device ls) = proven: TestFilterFlagsAgreeOnCase
+--area (hactl ent ls) = proven: TestFilterFlagsAgreeOnCase
+
+--as (hactl policy check) = proven: TestPolicyAsIsTheSameWhatIfOnShowAndCheck
+--as (hactl policy show) = proven: TestPolicyAsIsTheSameWhatIfOnShowAndCheck
+
+--clear (hactl device set-area) = proven: TestRunDeviceSetArea_ClearRemovesTheArea
+--clear (hactl ent set-area) = proven: TestRunEntSetArea_ClearRemovesTheArea
+
+--color (hactl label create) = debt: two meanings, one spelling — the root's is a documented no-op every command inherits, `label create`'s is the label's own colour and silently shadows it. Recorded rather than fixed: renaming either is a breaking CLI change.
+--color (hactl) = debt: two meanings, one spelling — the root's is a documented no-op every command inherits, `label create`'s is the label's own colour and silently shadows it. Recorded rather than fixed: renaming either is a breaking CLI change.
+
+--component (hactl companion logs) = proven: TestCompanionLogsForwardsItsFilters
+--component (hactl log) = proven: TestRunLog_ComponentFilter
+
+--confirm (hactl area create) = proven: TestJSONConfirmContract
+--confirm (hactl area delete) = proven: TestJSONConfirmContract
+--confirm (hactl auto apply) = proven: TestRunAutoApply_Confirm
+--confirm (hactl auto create) = proven: TestJSONConfirmContract
+--confirm (hactl auto delete) = proven: TestJSONConfirmContract
+--confirm (hactl auto rollback) = proven: TestRunRollback_WithBackup
+--confirm (hactl companion wireguard config) = proven: TestJSONConfirmContract
+--confirm (hactl companion wireguard down) = proven: TestJSONConfirmContract
+--confirm (hactl companion wireguard up) = proven: TestJSONConfirmContract
+--confirm (hactl config block-rm) = proven: TestConfigBlockRmConfirmReadsBack
+--confirm (hactl config delete) = proven: TestJSONConfirmContract
+--confirm (hactl config flow-start) = proven: TestRunConfigFlowStart
+--confirm (hactl config flow-step) = proven: TestRunConfigFlowStep_JSON
+--confirm (hactl config options) = proven: TestRunConfigOptions
+--confirm (hactl config rm) = proven: TestConfigRmConfirmReportsTheTrashAndTheRestore
+--confirm (hactl config trash empty) = proven: TestConfigTrashEmptyConfirmReadsBack
+--confirm (hactl config trash restore) = proven: TestConfigTrashRestoreConfirmReadsBack
+--confirm (hactl dash create) = proven: TestJSONConfirmContract
+--confirm (hactl dash delete) = proven: TestJSONConfirmContract
+--confirm (hactl dash replace) = proven: TestJSONConfirmContract
+--confirm (hactl dash save) = proven: TestJSONConfirmContract
+--confirm (hactl device delete) = proven: TestJSONConfirmContract
+--confirm (hactl device set-area) = proven: TestJSONConfirmContract
+--confirm (hactl device set-label) = proven: TestJSONConfirmContract
+--confirm (hactl ent delete) = proven: TestEntDeleteJSONPlanAndResult
+--confirm (hactl ent rename) = proven: TestE2EEntRenameCLI
+--confirm (hactl ent set-area) = proven: TestJSONConfirmContract
+--confirm (hactl ent set-label) = proven: TestJSONConfirmContract
+--confirm (hactl floor create) = proven: TestJSONConfirmContract
+--confirm (hactl floor delete) = proven: TestJSONConfirmContract
+--confirm (hactl helper create) = proven: TestJSONConfirmContract
+--confirm (hactl helper delete) = proven: TestJSONConfirmContract
+--confirm (hactl label create) = proven: TestJSONConfirmContract
+--confirm (hactl label delete) = proven: TestJSONConfirmContract
+--confirm (hactl ref replace) = proven: TestRefReplaceConfirmChecksADryRunFirst
+--confirm (hactl rollback) = proven: TestRunRollback_WithBackup
+--confirm (hactl script apply) = proven: TestJSONConfirmContract
+--confirm (hactl script create) = proven: TestJSONConfirmContract
+--confirm (hactl script delete) = proven: TestJSONConfirmContract
+--confirm (hactl script run) = proven: TestJSONConfirmContract
+--confirm (hactl stats clear) = proven: TestStatsClearJSONPlanAndResult
+--confirm (hactl stats merge) = proven: TestStatsMergeWritesInOrder
+--confirm (hactl svc call) = proven: TestJSONConfirmContract
+--confirm (hactl tpl create) = proven: TestJSONConfirmContract
+--confirm (hactl tpl delete) = proven: TestJSONConfirmContract
+
+--data (hactl config flow-step) = debt: `svc call` and `config flow-step` both take a JSON object and each validates it against a different schema (D-20 for the service, HA's flow schema for the step); no gate holds the two readings to one meaning.
+--data (hactl svc call) = debt: `svc call` and `config flow-step` both take a JSON object and each validates it against a different schema (D-20 for the service, HA's flow schema for the step); no gate holds the two readings to one meaning.
+
+--dead (hactl device ls) = proven: TestDeadMeansOneWindowEverywhere
+--dead (hactl ent ls) = proven: TestDeadMeansOneWindowEverywhere
+
+--dir (hactl) = proven: TestLoad_ExplicitDirNamesThePathItTried
+
+--domain (hactl config entries) = proven: TestFilterFlagsAgreeOnCase
+--domain (hactl ent delete) = proven: TestEntDeleteBulkNeedsANarrowing
+--domain (hactl ent ls) = proven: TestFilterFlagsAgreeOnCase
+--domain (hactl helper ls) = proven: TestFilterFlagsAgreeOnCase
+--domain (hactl tpl create) = debt: names the domain to WRITE where the four other declarations name a domain to narrow by — one referent, two verbs. The filters are held to the D-2 pole by TestFilterFlagsAgreeOnCase; nothing gates the pair.
+
+--failing (hactl auto ls) = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
+--failing (hactl script ls) = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
+
+--file (hactl auto apply) = proven: TestRunAutoApply_Confirm
+--file (hactl auto create) = proven: TestJSONConfirmContract
+--file (hactl auto diff) = proven: TestRunAutoDiff_WithChanges
+--file (hactl companion wireguard config) = proven: TestJSONConfirmContract
+--file (hactl dash save) = proven: TestJSONConfirmContract
+--file (hactl helper create) = proven: TestJSONConfirmContract
+--file (hactl policy check) = proven: TestPolicyFileFlagCheck
+--file (hactl policy lint) = proven: TestPolicyFileFlagLintBrokenDraft
+--file (hactl policy review) = proven: TestPolicyReviewEdges
+--file (hactl policy show) = proven: TestPolicyFileFlagShow
+--file (hactl script apply) = proven: TestJSONConfirmContract
+--file (hactl script create) = proven: TestJSONConfirmContract
+--file (hactl script diff) = debt: reads the local script document to compare, as `script apply` reads the one it writes; no test drives `script diff --file`, so the shared variable is the only thing holding the two declarations to one meaning.
+--file (hactl tpl create) = proven: TestJSONConfirmContract
+--file (hactl tpl eval) = debt: reads the template to evaluate; the one way its meaning drifted — a file AND a positional template, the file silently winning — is refused since H-25, but no unit test drives `tpl eval --file` itself.
+
+--force-refs (hactl config delete) = proven: TestForceRefsIsHonouredByEveryCommandThatOffersIt
+--force-refs (hactl device delete) = proven: TestForceRefsIsHonouredByEveryCommandThatOffersIt
+--force-refs (hactl ent delete) = proven: TestForceRefsIsHonouredByEveryCommandThatOffersIt
+--force-refs (hactl stats clear) = proven: TestForceRefsIsHonouredByEveryCommandThatOffersIt
+
+--full (hactl) = proven: TestFullNeverTruncates
+
+--icon (hactl area create) = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
+--icon (hactl dash create) = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
+--icon (hactl floor create) = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
+--icon (hactl label create) = debt: four registry creates pass it to Home Assistant unchanged and each asserts its own round trip; no gate holds the four to one meaning.
+
+--json (hactl) = proven: TestJSONContract
+
+--label (hactl auto ls) = proven: TestFilterFlagsAgreeOnCase
+--label (hactl device ls) = proven: TestFilterFlagsAgreeOnCase
+--label (hactl ent ls) = proven: TestFilterFlagsAgreeOnCase
+--label (hactl script ls) = proven: TestFilterFlagsAgreeOnCase
+
+--level (hactl companion logs) = debt: two meanings, one spelling — `companion logs --level` is a minimum log level, `floor create --level` is the storey number. Both are established CLI surface.
+--level (hactl floor create) = debt: two meanings, one spelling — `companion logs --level` is a minimum log level, `floor create --level` is the storey number. Both are established CLI surface.
+
+--max (hactl ent delete) = proven: TestEntDeleteMaxRefusesInsteadOfCutting
+--max (hactl stats clear) = proven: TestMaxRefusesARunLargerThanItInsteadOfCuttingIt
+
+--name (hactl device ls) = proven: TestFilterFlagsAgreeOnCase
+--name (hactl helper ls) = proven: TestFilterFlagsAgreeOnCase
+
+--options (hactl config flow-inspect) = proven: TestFlowLookupErrorExplainsThe404Everywhere
+--options (hactl config flow-step) = proven: TestFlowLookupErrorExplainsThe404Everywhere
+
+--orphaned (hactl stats clear) = proven: TestOrphanedMeansWhatStatsLsLists
+--orphaned (hactl stats ls) = proven: TestOrphanedMeansWhatStatsLsLists
+
+--pattern (hactl auto ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+--pattern (hactl device ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+--pattern (hactl ent delete) = proven: TestEntDeleteSelectionRefusesWhatItCannotSelect
+--pattern (hactl ent ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+--pattern (hactl helper ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+--pattern (hactl script ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+--pattern (hactl stats clear) = proven: TestStatsClearSelectionRefusesWhatItCannotSelect
+--pattern (hactl stats ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+
+--raw (hactl config file) = proven: TestRunConfigFile_ResolveAndRaw
+--raw (hactl dash show) = proven: TestDashShowRefusesConflictingOutputFormats
+
+--remove (hactl device set-label) = proven: TestRunDeviceSetLabel_RemoveTakesOneLabelOff
+--remove (hactl ent set-label) = proven: TestRunEntSetLabel_RemoveTakesOneLabelOff
+
+--restored (hactl auto ls) = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
+--restored (hactl ent delete) = proven: TestEntDeleteSelectionRefusesWhatItCannotSelect
+--restored (hactl ent ls) = proven: TestEveryNarrowedListingSaysWhatNarrowedIt
+
+--since (hactl auto ls) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl cc logs) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl changes) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl companion logs) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl ent anomalies) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl ent hist) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl ent who) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl log) = proven: TestEveryCommandDeclaringSinceReadsIt
+--since (hactl script ls) = proven: TestEveryCommandDeclaringSinceReadsIt
+
+--stats (hactl ent hist) = debt: two meanings, one spelling — the root's `--stats` is the response size and token estimate every command inherits; `ent hist --stats` reads Home Assistant's long-term statistics instead of the state history, and shadows it on that one command. Recorded rather than fixed: renaming either is a breaking CLI change.
+--stats (hactl) = proven: TestVersionStats
+
+--timeout (hactl) = proven: TestATimeoutThatCannotBoundNeverReachesATransport
+
+--token (hactl agent add) = exempt: two owner bootstraps take the instance token here — `setup` the token itself or -, `agent add` only - (read from the terminal); one referent, the instance token, and neither runs over MCP
+--token (hactl setup) = exempt: two owner bootstraps take the instance token here — `setup` the token itself or -, `agent add` only - (read from the terminal); one referent, the instance token, and neither runs over MCP
+
+--tokens (hactl) = proven: TestRunWithOutput_TokensFlag
+
+--tokensmax (hactl) = proven: TestProseOutputIsStillTokenCapped
+
+--top (hactl) = debt: honoured by every command that renders a table and inert on the rest — clause 1's other half, which `--since` closed and this flag has not. Moving it to its consumers is the same change and would take `--full` with it; deliberately not made here.
+
+--tunnel (hactl companion wireguard) = exempt: declared once, on the `companion wireguard` group, and inherited by four subcommands that each address a tunnel. The group itself only prints help, so there is no second declaration and no second meaning to reconcile.
+
+--unique (hactl cc logs) = proven: TestRunCCLogs_Unique
+--unique (hactl log) = proven: TestRunLog_Unique

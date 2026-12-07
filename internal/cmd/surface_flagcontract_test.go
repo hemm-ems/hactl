@@ -12,9 +12,11 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// sharedFlagSites is the extractor: every flag name MORE THAN ONE command in
-// the live tree offers — inherited from an ancestor, or declared again lower
-// down, or both.
+// sharedFlagSites is the extractor: every DECLARATION of a flag name more than
+// one command offers — inherited from an ancestor, or declared again lower
+// down, or both. A site is one declaration, keyed `--<name> (<declaring
+// command>)`: the root's persistent `--json` is `--json (hactl)`, and a local
+// flag that shadows it is a site of its own (D-370).
 //
 // The set is narrowed to shared names on purpose, and the narrowing is the
 // design rather than a convenience. A flag one command declares and nothing
@@ -35,17 +37,28 @@ import (
 // "does this spelling mean one thing, and does every command that offers it act
 // on it?" — which is H-25 in the only place it can be broken.
 //
+// The site is the declaration, not the name, because the name is what a new
+// offerer hides behind. Keyed by name, `log --clear` meaning "wipe the cache"
+// and doing nothing passed under the `--clear` row two `set-area` commands had
+// earned, and `ent hist --stats` (long-term statistics) shadowed the global
+// `--stats` (response size) under a row proven by a test of the global one
+// (review 2026-12-06, M4a). Keyed by declaration, a third command offering an
+// existing spelling is a new site the day it appears, and a row can only cite
+// a test of the command that declares it.
+//
 // Cobra merges an ancestor's persistent flags into a command's set lazily, so
 // LocalFlags() is called first purely to force that merge: without it the walk
 // answers that no command sees `--json`, which is the shape of extractor
 // failure this surface is most exposed to (the sites it would then miss are
 // exactly the global flags it exists for).
 func sharedFlagSites(root *cobra.Command) []surfaceaudit.Site {
-	type reach struct {
-		sees     []string
-		declares []string
+	type declaration struct {
+		cmd  *cobra.Command
+		flag *pflag.Flag
 	}
-	byName := map[string]*reach{}
+	sees := map[string]int{}
+	reach := map[*pflag.Flag]int{}
+	decls := map[string][]declaration{}
 	walkCommandTree(root, func(c *cobra.Command) {
 		_ = c.LocalFlags() // forces cobra's persistent-flag merge; see above
 		c.Flags().VisitAll(func(f *pflag.Flag) {
@@ -54,39 +67,50 @@ func sharedFlagSites(root *cobra.Command) []surfaceaudit.Site {
 			if f.Hidden || f.Name == "help" {
 				return
 			}
-			r := byName[f.Name]
-			if r == nil {
-				r = &reach{}
-				byName[f.Name] = r
-			}
-			r.sees = append(r.sees, c.CommandPath())
+			sees[f.Name]++
+			reach[f]++
 			if declaresFlag(c, f.Name, "") {
-				r.declares = append(r.declares, c.CommandPath())
+				decls[f.Name] = append(decls[f.Name], declaration{cmd: c, flag: f})
 			}
 		})
 	})
 
 	var sites []surfaceaudit.Site
-	for name, r := range byName {
-		if len(r.sees) < 2 {
+	for name, ds := range decls {
+		if sees[name] < 2 {
 			continue
 		}
-		sort.Strings(r.declares)
-		note := fmt.Sprintf("%d commands see it; declared by %s", len(r.sees), listOrCount(r.declares))
-		sites = append(sites, surfaceaudit.Site{Key: "--" + name, File: "cobra tree", Note: note})
+		for _, d := range ds {
+			path := d.cmd.CommandPath()
+			kind := "local"
+			if d.cmd.PersistentFlags().Lookup(name) == d.flag {
+				kind = "persistent"
+			}
+			note := fmt.Sprintf("%s on %s; %d command(s) see this declaration", kind, path, reach[d.flag])
+			if shadowed := shadowedBy(d.cmd, d.flag); shadowed != "" {
+				note += "; shadows the one " + shadowed + " declares"
+			}
+			sites = append(sites, surfaceaudit.Site{Key: flagSiteKey(name, path), File: "cobra tree", Note: note})
+		}
 	}
 	sort.Slice(sites, func(i, j int) bool { return sites[i].Key < sites[j].Key })
 	return sites
 }
 
-// listOrCount names the declaring commands while the list is still something a
-// reader takes in, and counts them once it is not.
-func listOrCount(where []string) string {
-	const listed = 5
-	if len(where) <= listed {
-		return strings.Join(where, ", ")
+// shadowedBy names the nearest ancestor whose persistent flag of the same name
+// this declaration hides, or "".
+func shadowedBy(c *cobra.Command, f *pflag.Flag) string {
+	for p := c.Parent(); p != nil; p = p.Parent() {
+		if pf := p.PersistentFlags().Lookup(f.Name); pf != nil && pf != f {
+			return p.CommandPath()
+		}
 	}
-	return fmt.Sprintf("%s, and %d more", strings.Join(where[:listed], ", "), len(where)-listed)
+	return ""
+}
+
+// flagSiteKey spells a declaration the way the manifest does.
+func flagSiteKey(name, commandPath string) string {
+	return "--" + name + " (" + commandPath + ")"
 }
 
 func flagContractSurface(root *cobra.Command) surfaceaudit.Surface {
@@ -141,14 +165,11 @@ func TestSharedFlagExtractorSeesASecondDeclaration(t *testing.T) {
 	a.Flags().Bool("mine", false, "")
 	fake.AddCommand(a, b)
 
-	got := map[string]bool{}
-	for _, s := range sharedFlagSites(fake) {
-		got[s.Key] = true
+	got := flagSiteKeys(fake)
+	if !got["--shared (hactl a)"] || !got["--shared (hactl b)"] {
+		t.Errorf("extractor missed a declaration of a flag two commands declare; sites %v", got)
 	}
-	if !got["--shared"] {
-		t.Error("extractor missed a flag two commands declare")
-	}
-	if got["--mine"] {
+	if got["--mine (hactl a)"] {
 		t.Error("extractor flagged a flag only one command declares")
 	}
 
@@ -156,12 +177,54 @@ func TestSharedFlagExtractorSeesASecondDeclaration(t *testing.T) {
 	// `--since` had — and it is one site rather than one per command.
 	fake.PersistentFlags().Bool("global", false, "")
 	var globals int
-	for _, s := range sharedFlagSites(fake) {
-		if s.Key == "--global" {
+	for k := range flagSiteKeys(fake) {
+		if strings.HasPrefix(k, "--global ") {
 			globals++
 		}
 	}
 	if globals != 1 {
 		t.Errorf("an inherited flag produced %d sites, want exactly 1", globals)
 	}
+}
+
+// TestSharedFlagExtractorKeysEachDeclaration — D-370, the two shapes the name
+// key hid (review 2026-12-06, M4a): a third command offering an existing
+// spelling, and a local flag shadowing a root flag. Each is a site of its own,
+// so the manifest is silent about it until somebody says what it means there.
+func TestSharedFlagExtractorKeysEachDeclaration(t *testing.T) {
+	fake := &cobra.Command{Use: "hactl"}
+	fake.PersistentFlags().Bool("stats", false, "response size")
+	a := &cobra.Command{Use: "a", Run: func(*cobra.Command, []string) {}}
+	b := &cobra.Command{Use: "b", Run: func(*cobra.Command, []string) {}}
+	hist := &cobra.Command{Use: "hist", Run: func(*cobra.Command, []string) {}}
+	a.Flags().Bool("clear", false, "unset the area")
+	b.Flags().Bool("clear", false, "unset the area")
+	hist.Flags().Bool("stats", false, "long-term statistics")
+	fake.AddCommand(a, b, hist)
+
+	before := flagSiteKeys(fake)
+	if !before["--stats (hactl)"] || !before["--stats (hactl hist)"] {
+		t.Errorf("a local flag shadowing a root flag is not its own site; sites %v", before)
+	}
+	for _, s := range sharedFlagSites(fake) {
+		if s.Key == "--stats (hactl hist)" && !strings.Contains(s.Note, "shadows the one hactl declares") {
+			t.Errorf("the shadow's note does not say what it shadows: %q", s.Note)
+		}
+	}
+
+	logCmd := &cobra.Command{Use: "log", Run: func(*cobra.Command, []string) {}}
+	logCmd.Flags().Bool("clear", false, "wipe the log cache")
+	fake.AddCommand(logCmd)
+	after := flagSiteKeys(fake)
+	if !after["--clear (hactl log)"] || before["--clear (hactl log)"] {
+		t.Errorf("a third command offering --clear is not a new site; before %v, after %v", before, after)
+	}
+}
+
+func flagSiteKeys(root *cobra.Command) map[string]bool {
+	got := map[string]bool{}
+	for _, s := range sharedFlagSites(root) {
+		got[s.Key] = true
+	}
+	return got
 }

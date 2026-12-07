@@ -3,7 +3,7 @@
 #
 # The surface is derived by internal/surfaceaudit.TruncationSurface: any
 # function containing `<something> + <ellipsis>`. Sites are keyed by the
-# enclosing function.
+# enclosing function, with `×N` when it makes N > 1 cuts (D-371).
 #
 # Finding #14 reported one site — the log family's message column. There were
 # six, in five files, each written from memory in the same shape:

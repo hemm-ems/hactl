@@ -76,6 +76,14 @@ func confirmDriven(f *confirmFixture) map[string][]string {
 		"helper delete": {"guest_mode"},
 		"auto create":   {"--file", f.autoFile},
 		"auto delete":   {"morning"},
+		// The three tunnel writes have no HA-side state to fake, but their
+		// --json result is the companion's answer re-encoded by
+		// writeWireguardAction, and that is what the sweep checks. They sat
+		// in confirmNotDriven until D-372 (review 2026-12-06, M1d): a prose
+		// line in that helper passed every gate.
+		"companion wireguard config": {"--file", f.wgConfFile},
+		"companion wireguard up":     nil,
+		"companion wireguard down":   nil,
 	}
 }
 
@@ -88,24 +96,21 @@ func confirmDriven(f *confirmFixture) map[string][]string {
 // surface cannot is that the bytes really parse; the distinction the surface
 // can make and the sweep cannot is that no site was forgotten.
 var confirmNotDriven = map[string]string{
-	"auto apply":                 "writer.Apply drives HA's automation config API through internal/writer with a backup directory and a validate_config round trip; the confirmed branch renders through done() and is exercised end to end by TestAutoApplyRollbackRoundTrip",
-	"auto rollback":              "needs a backup file written by a previous confirmed apply; the rollback path is exercised end to end by TestAutoApplyRollbackRoundTrip",
-	"rollback":                   "the deprecated alias dispatches to the same runRollback and the same flag variable as auto rollback, so driving it here would assert the same function twice",
-	"ent delete":                 "the confirmed half removes a registry entry and then reads the registry back until it is gone; this fixture's registry is a static answer, so every confirmed run would end in the left-behind warning instead of the result. TestEntDeleteJSONPlanAndResult drives both halves under --json against a registry that forgets what it removed, and TestE2EEntDeleteRemovesAGhost against a real HA",
-	"stats clear":                "the confirmed half clears statistics and then reads the metadata back until they are gone; this fixture serves no statistics, so there is nothing a run could select. TestStatsClearJSONPlanAndResult drives both halves under --json against a recorder that forgets what it clears, and TestStatsClearOrphanedRoundTrip against a real HA",
-	"stats merge":                "the confirmed half writes rows and then reads them back; this fixture serves no statistics. TestExperimentalCommandsSayItEverywhere and TestStatsMergeWritesInOrder drive it under --json against a recorder that holds what it is sent, and TestStatsMergeCLI against a real HA",
-	"ent rename":                 "a rename is two writes (registry + every reference) and reports through the shared ref-replace table, which renders as JSON already; TestE2EEntRenameCLI drives it against a real HA and a real companion",
-	"ref replace":                "reports through the same shared ref-replace table as ent rename, which honours --json on both branches; the confirmed run additionally needs writable dashboards",
-	"config flow-start":          "a config flow is server-side state HA hands out and expires; the result goes through renderFlowResult, which writes HA's own JSON document verbatim under --json",
-	"config flow-step":           "same renderFlowResult path, and a step needs a live flow id from a flow HA actually started",
-	"config options":             "same renderFlowResult path, over an options flow that only exists while HA holds it open",
-	"config rm":                  "this fixture's companion stub serves no DELETE /v1/config/file or tree walk; TestConfigRmPreviewShowsTheFirstTopAndTheRest and TestConfigRmConfirmReportsTheTrashAndTheRestore drive both halves under --json against a companion that answers the dry run, the move and the trash readback, and TestE2EConfigRmOrphanFileAndDirReachTheTrash against a real one",
-	"config trash restore":       "this fixture's companion stub serves no POST /v1/config/trash/restore; TestConfigTrashRestorePreview and TestConfigTrashRestoreConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the restore and both read-backs, and TestE2EConfigTrashRoundTripFileAndDir against a real one",
-	"config block-rm":            "this fixture's companion stub serves no DELETE /v1/config/block or raw file read; TestConfigBlockRmPreview and TestConfigBlockRmConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the removal and both raw reads, and TestE2EConfigBlockRmShellCommandChild against a real one",
-	"config trash empty":         "this fixture's companion stub serves no POST /v1/config/trash/empty; TestConfigTrashEmptyPreview and TestConfigTrashEmptyConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the deletion and the trash read-back, and TestE2EConfigTrashEmptyAfterConfigRm against a real one",
-	"companion wireguard config": "writes a .conf inside the add-on container; the tunnel is not HA state and the command's result comes from the companion's own JSON response",
-	"companion wireguard up":     "starts an interface inside the add-on container; same absence of any HA-side state to fake",
-	"companion wireguard down":   "stops that interface; same absence of any HA-side state to fake",
+	"auto apply":           "writer.Apply drives HA's automation config API through internal/writer with a backup directory and a validate_config round trip; the confirmed branch renders through done() and is exercised end to end by TestAutoApplyRollbackRoundTrip",
+	"auto rollback":        "needs a backup file written by a previous confirmed apply; the rollback path is exercised end to end by TestAutoApplyRollbackRoundTrip",
+	"rollback":             "the deprecated alias dispatches to the same runRollback and the same flag variable as auto rollback, so driving it here would assert the same function twice",
+	"ent delete":           "the confirmed half removes a registry entry and then reads the registry back until it is gone; this fixture's registry is a static answer, so every confirmed run would end in the left-behind warning instead of the result. TestEntDeleteJSONPlanAndResult drives both halves under --json against a registry that forgets what it removed, and TestE2EEntDeleteRemovesAGhost against a real HA",
+	"stats clear":          "the confirmed half clears statistics and then reads the metadata back until they are gone; this fixture serves no statistics, so there is nothing a run could select. TestStatsClearJSONPlanAndResult drives both halves under --json against a recorder that forgets what it clears, and TestStatsClearOrphanedRoundTrip against a real HA",
+	"stats merge":          "the confirmed half writes rows and then reads them back; this fixture serves no statistics. TestExperimentalCommandsSayItEverywhere and TestStatsMergeWritesInOrder drive it under --json against a recorder that holds what it is sent, and TestStatsMergeCLI against a real HA",
+	"ent rename":           "a rename is two writes (registry + every reference) and reports through the shared ref-replace table, which renders as JSON already; TestE2EEntRenameCLI drives it against a real HA and a real companion",
+	"ref replace":          "reports through the same shared ref-replace table as ent rename, which honours --json on both branches; the confirmed run additionally needs writable dashboards",
+	"config flow-start":    "a config flow is server-side state HA hands out and expires; the result goes through renderFlowResult, which writes HA's own JSON document verbatim under --json",
+	"config flow-step":     "same renderFlowResult path, and a step needs a live flow id from a flow HA actually started",
+	"config options":       "same renderFlowResult path, over an options flow that only exists while HA holds it open",
+	"config rm":            "this fixture's companion stub serves no DELETE /v1/config/file or tree walk; TestConfigRmPreviewShowsTheFirstTopAndTheRest and TestConfigRmConfirmReportsTheTrashAndTheRestore drive both halves under --json against a companion that answers the dry run, the move and the trash readback, and TestE2EConfigRmOrphanFileAndDirReachTheTrash against a real one",
+	"config trash restore": "this fixture's companion stub serves no POST /v1/config/trash/restore; TestConfigTrashRestorePreview and TestConfigTrashRestoreConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the restore and both read-backs, and TestE2EConfigTrashRoundTripFileAndDir against a real one",
+	"config block-rm":      "this fixture's companion stub serves no DELETE /v1/config/block or raw file read; TestConfigBlockRmPreview and TestConfigBlockRmConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the removal and both raw reads, and TestE2EConfigBlockRmShellCommandChild against a real one",
+	"config trash empty":   "this fixture's companion stub serves no POST /v1/config/trash/empty; TestConfigTrashEmptyPreview and TestConfigTrashEmptyConfirmReadsBack drive both halves under --json against a companion that answers the dry run, the deletion and the trash read-back, and TestE2EConfigTrashEmptyAfterConfigRm against a real one",
 }
 
 // confirmFixture is the write-capable sibling of contractFixture: one fake HA
@@ -118,6 +123,7 @@ type confirmFixture struct {
 	scriptFile     string
 	helperFile     string
 	autoFile       string
+	wgConfFile     string
 }
 
 // buildConfirmFixture stands up a fake HA whose registries, services, lovelace
@@ -267,6 +273,7 @@ func buildConfirmFixture(t *testing.T) *confirmFixture {
 		scriptFile:     write("script.yaml", "wakeup:\n  alias: Wake Up\n  sequence:\n    - delay: \"00:00:01\"\n"),
 		helperFile:     write("helper.yaml", "guest_mode:\n  name: Guest Mode\n"),
 		autoFile:       write("auto.yaml", "id: morning\nalias: Morning Routine\ntriggers: []\nactions: []\n"),
+		wgConfFile:     write("wg0.conf", "[Interface]\nPrivateKey = fixture\nAddress = 10.0.0.2/32\n"),
 	}
 }
 
@@ -289,6 +296,16 @@ func startConfirmCompanion(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/v1/status", func(w http.ResponseWriter, _ *http.Request) {
 		ok(w, `{"version":"2026.7.8","supervisor_reachable":true,"has_ha_cli":true,"config_writable":true,"ingress_active":false,"auth_mode":"bearer"}`)
 	})
+	// The tunnel writes, answered as the add-on does (WireGuardActionResponse).
+	for _, action := range []string{"config", "start", "stop"} {
+		mux.HandleFunc("/v1/wireguard/"+action, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			ok(w, `{"status":"ok","tunnel":"wg0"}`)
+		})
+	}
 	mux.HandleFunc("/v1/config/template", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:

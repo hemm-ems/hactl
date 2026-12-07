@@ -83,6 +83,29 @@ type Site struct {
 	// Note is extractor-supplied context printed beside the key, so the
 	// report explains itself without the reader opening the file.
 	Note string
+	// RefuseProven, when set, is why no test can prove this site: the
+	// extractor has already seen that the rule does not hold here (a retry
+	// loop that never asks the shared predicate, a listing with no filter
+	// flag). A `proven:` row on such a site is a claim the extractor refutes,
+	// and Check reports it as misbound rather than counting it (D-370).
+	RefuseProven string
+}
+
+// CountedKey is the key of a site that stands for n occurrences in one place:
+// the key itself for one, `<key> ×<n>` for more.
+//
+// Extractors that key by function (maprange, clock, truncation, decode, retry
+// and the others whose unit of review is the function) use it so that a
+// disposition is a statement about a known number of occurrences. Without the
+// count, an exempt row for a function's one sorted map walk silently covered
+// a second, rendering walk added to the same function months later (review
+// 2026-12-06, M6b); with it, the second occurrence changes the key, the old
+// row goes stale and the new key is unclassified — both red (D-371).
+func CountedKey(key string, n int) string {
+	if n <= 1 {
+		return key
+	}
+	return fmt.Sprintf("%s ×%d", key, n)
 }
 
 // Surface is the complete set of sites a rule must reach, plus the name the
@@ -242,6 +265,10 @@ type Result struct {
 	Phantom []string
 	// ThinReason dispositions have a reason too short to be one.
 	ThinReason []string
+	// Misbound proofs name a test that exists but cannot be the proof the
+	// row claims: another surface's closure gate, or any test on a site the
+	// extractor says no test can prove (D-370).
+	Misbound []string
 	// Debt sites are knowingly unproven. Reported, not failed — unless the
 	// surface carries more than its ceiling.
 	Debt []string
@@ -256,7 +283,7 @@ type Result struct {
 // Failed reports whether the gate must go red.
 func (r Result) Failed() bool {
 	return len(r.Unclassified) > 0 || len(r.Stale) > 0 || len(r.Phantom) > 0 ||
-		len(r.ThinReason) > 0 || len(r.Debt) > r.Ceiling
+		len(r.ThinReason) > 0 || len(r.Misbound) > 0 || len(r.Debt) > r.Ceiling
 }
 
 // Check binds a surface to its manifest.
@@ -283,6 +310,11 @@ func Check(s Surface, m *Manifest, proofExists func(string) bool) Result {
 				res.Phantom = append(res.Phantom, fmt.Sprintf(
 					"%s:%d: %s = proven: %s — no test by that name exists in any tier",
 					m.Path, d.Line, site.Key, d.Detail))
+				continue
+			}
+			if why := misbound(s, site, d.Detail); why != "" {
+				res.Misbound = append(res.Misbound, fmt.Sprintf(
+					"%s:%d: %s = proven: %s — %s", m.Path, d.Line, site.Key, d.Detail, why))
 				continue
 			}
 			res.Proven++
@@ -316,8 +348,33 @@ func Check(s Surface, m *Manifest, proofExists func(string) bool) Result {
 	sort.Strings(res.Stale)
 	sort.Strings(res.Phantom)
 	sort.Strings(res.ThinReason)
+	sort.Strings(res.Misbound)
 	sort.Strings(res.Debt)
 	return res
+}
+
+// closureGateSuffix ends the name of every surface's closure gate.
+const closureGateSuffix = "SurfaceIsClosed"
+
+// misbound reports why a proof that exists still cannot be this site's proof,
+// or "" when it can.
+//
+// A closure gate (`Test…SurfaceIsClosed`) proves that every site of ITS
+// surface has a row — never that the rule of another surface holds at a site.
+// Seven flagcontract rows cited one (`--clear = proven:
+// TestUnmakeSurfaceIsClosed`, a gate about `set-*` commands that never looks
+// at what a third command does with `--clear`), and the binding, being name
+// existence, accepted them all (review 2026-12-06, M14). The invariant ledger
+// is the one place a closure gate is the proof: there the claim IS that a gate
+// quantifies over the law's set.
+func misbound(s Surface, site Site, proof string) string {
+	if site.RefuseProven != "" {
+		return "this site cannot be proven: " + site.RefuseProven
+	}
+	if s.Name != "invariant" && strings.HasSuffix(proof, closureGateSuffix) {
+		return "a closure gate proves only that its own surface's sites have rows; cite a test that exercises this site"
+	}
+	return ""
 }
 
 // Report renders a Result for a failing gate. It always ends with the manifest
@@ -346,6 +403,7 @@ func (r Result) Report() string {
 		{"stale entries — the ledger no longer describes the code", r.Stale},
 		{"phantom proofs — a disposition names a test that does not exist", r.Phantom},
 		{"reasons too thin to be reasons", r.ThinReason},
+		{"misbound proofs — the test exists but cannot prove this site", r.Misbound},
 	} {
 		if len(group.items) == 0 {
 			continue

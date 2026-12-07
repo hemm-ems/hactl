@@ -27,7 +27,7 @@ internal/cmd/ent.go:findAreaNeighbors = proven: TestDedupeAndSortRelated_Canonic
 internal/cmd/ent.go:findDeviceSiblings = proven: TestDedupeAndSortRelated_Canonical
 internal/cmd/flow.go:sortedKeys = proven: TestRenderFlowResult_ErrorsAreDeterministic
 internal/haapi/flow.go:parseMenuOptions = proven: TestRenderFlowResult_MenuStep
-internal/haapi/servicedata.go:(*ServiceDescriptor).AcceptedFields = proven: TestAcceptedFieldsFlattensSectionsAndIsSorted
+internal/haapi/servicedata.go:(*ServiceDescriptor).AcceptedFields ×2 = proven: TestAcceptedFieldsFlattensSectionsAndIsSorted
 internal/haapi/servicedata.go:(*ServiceDescriptor).UnknownFields = proven: TestUnknownFieldsRefusesWhatHomeAssistantRefuses
 internal/cmd/wireguard_cmd.go:writeWireguardMonitor = proven: TestWriteWireguardStatus_ResolvedRenderIsDeterministic
 
@@ -35,7 +35,7 @@ internal/cmd/wireguard_cmd.go:writeWireguardMonitor = proven: TestWriteWireguard
 internal/cmd/flow.go:fetchEntryOwnership = exempt: sums device counts per entry into a map; addition commutes, and the render loop walks the sorted-by-HA entries slice, never this map
 internal/cmd/ent_delete.go:entityRefSummary = exempt: sums the number of reference locations over every entity into one count; addition commutes, and nothing from the map is rendered in its order
 internal/cmd/script.go:scriptTraceKeys = exempt: collects the registry rows only to build a map from each script's entity_id to its trace key; every key is a function of its own row (the map's key is the entity_id, so no two rows compete), and nothing is rendered in the walk's order
-internal/cmd/stats.go:runStatsLs = exempt: collects the statistic ids of the metadata and the validation into one slice that is sort.Strings-ed before anything reads it
+internal/cmd/stats.go:runStatsLs ×2 = exempt: collects the statistic ids of the metadata and the validation into one slice that is sort.Strings-ed before anything reads it
 internal/cmd/stats.go:searchStatisticReferences = exempt: sorts each id's reference slice in place; the walk writes no output, and every reader looks the slices up by id
 internal/cmd/stats.go:statsClearSelect = exempt: collects the orphan candidates into a slice that is sort.Strings-ed before it is returned
 internal/cmd/stats.go:walkEnergyStrings = proven: TestWalkEnergyStringsFindsEveryKey
@@ -52,17 +52,18 @@ internal/surfaceaudit/surface.go:Check = exempt: the stale-entry sweep appends t
 internal/testaudit/assertions.go:scanDir = exempt: ScanRepo sorts the combined tests by file and line before any caller reads them
 
 # --- walks whose order is structurally unobservable ---------------------------
-internal/cmd/cache.go:refreshTracesFromHA = exempt: rows land in SQLite and every read back out orders by start_time in the query, so the walk's order never reaches an answer
+internal/cmd/cache.go:refreshTracesFromHA ×2 = exempt: rows land in SQLite and every read back out orders by start_time in the query, so the walk's order never reaches an answer
 internal/cmd/helper.go:helperCreateID = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
 internal/cmd/label.go:matchingLabelIDs = exempt: builds a set of label ids consumed by membership checks only; iteration order cannot reach output
 internal/cmd/script.go:normalizeScriptCreateYAML = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
 internal/cmd/script.go:normalizeScriptYAML = exempt: entered only when len(top) == 1, so the walk visits exactly one key — there is no order to observe
 internal/manual/state.go:loadSession = exempt: TTL eviction deletes expired sessions during the walk; nothing renders and the surviving set is order-independent
 internal/surfaceaudit/scan.go:callArgsMention = exempt: membership scan returning a bool; no order is observable in the answer
+internal/surfaceaudit/scan.go:ResultSurface = exempt: copies the merged sites out of the per-line map into a slice that is sort.Slice-d by key before the surface is returned, so the site order is a function of the code rather than of map order
 internal/surfaceaudit/partialscope.go:calledNames = exempt: the names collected from the set are sorted before they are returned, so the site note is a function of the code rather than of map order
 internal/hatest/recorder.go:verifyRecorderSchema = exempt: presence check over required columns; which missing column aborts first may vary, but that is the test rig refusing to run, never a command's answer
 internal/testaudit/assertions.go:(*pkgScope).lookup = exempt: searches for a package-level func by name; Go allows one declaration per package, so every order finds the same answer
-internal/testaudit/assertions.go:mergeNames = exempt: set union consumed by membership checks only; no order is observable
+internal/testaudit/assertions.go:mergeNames ×2 = exempt: set union consumed by membership checks only; no order is observable
 pkg/ids/ids.go:(*Registry).Load = exempt: rebuilds the reverse index; Mint refuses colliding short ids, so the pairs are unique and insertion order is immaterial
 
 internal/haapi/flow.go:parseSelector = exempt: the walk is guarded to a map of exactly one entry — HA's `selector` object is `{"<kind>": {…}}` and anything else is refused before it — so there is no order for a canonicalisation to fix
@@ -70,13 +71,13 @@ internal/cmd/witness.go:loadWitness = exempt: the walk copies unexpired previews
 internal/realdata/helpers.go:HelperDomains = exempt: the walk builds a slice that is sort.Strings'd before it is returned, so the order of the walk is unobservable to every caller
 internal/realdata/helpers.go:StorageCollections = exempt: the walk builds a map keyed by domain, one output file per key, and each file's item list is sorted by id before encoding — no output of this function is a function of the walk's order
 internal/realdata/leak.go:Contains = proven: TestLeakReportIsOrderedByLocationNotByMapWalk
-internal/realdata/configtext.go:ShapeDrift = proven: TestShapeDriftIsOrderedNotMapWalked
+internal/realdata/configtext.go:ShapeDrift ×3 = proven: TestShapeDriftIsOrderedNotMapWalked
 internal/realdata/bootability.go:ExclusionReport = proven: TestExclusionReportIsOrderedNotMapWalked
 
 # --- the policy request classifier (internal/policy/reqmap) -------------------
 internal/policy/reqmap/types.go:(*checkSet).list = proven: TestServiceChecksAreSortedAndUnique
 internal/policy/lint_registry.go:sortedKeys = exempt: the walk builds a slice that is sort.Strings'd before it is returned
-internal/policy/reqmap/dashboard.go:DiffDashboard = proven: TestDiffDashboard
+internal/policy/reqmap/dashboard.go:DiffDashboard ×2 = proven: TestDiffDashboard
 internal/policy/reqmap/service.go:serviceReach = proven: TestServiceCallMapping
 internal/policy/reqmap/service.go:walkData = exempt: the walk only collects the mapping's keys, which are sort.Strings'd before any is visited
 internal/policy/reqmap/wsmap.go:changedKeys = exempt: the walk builds a slice that is sort.Strings'd before it is returned
@@ -87,12 +88,12 @@ internal/companion/refusal.go:refusalMessage = exempt: walks the error envelope'
 internal/policy/reqmap/companionmap.go:mapTrashEmpty = exempt: collects the body's unknown field names and sorts them before naming them, so no order reaches the refusal
 internal/policy/reqmap/dashboard.go:withoutViews = exempt: copies one map into another; the result is a map, compared with reflect.DeepEqual, never ranged
 internal/policy/reqmap/refowner.go:RefChangeIncluderOwners = exempt: collects the config files' names into a slice that is slices.Sort'ed before any file is parsed, so the owners come out in one order (D-105)
-internal/surfaceaudit/policy.go:builderHelpers = exempt: a monotone fixpoint over caller sets that answers a set (map membership only); every visiting order reaches the same least fixpoint, and nothing it returns is ranged into output
+internal/surfaceaudit/policy.go:builderHelpers ×3 = exempt: a monotone fixpoint over caller sets that answers a set (map membership only); every visiting order reaches the same least fixpoint, and nothing it returns is ranged into output
 internal/surfaceaudit/policy.go:onlyCalledBy = exempt: an all-of membership test returning a bool; no order is observable in the answer
 internal/surfaceaudit/policycmd.go:PolicyCommandSites = exempt: collects the declared sinks that no longer exist and sort.Strings-es them before the error renders
 internal/surfaceaudit/policycmd.go:(*callGraph).sinksReached = exempt: the sinks reached are collected and sort.Strings-ed before the site note renders, so the note is a function of the code, not of the walk
 internal/surfaceaudit/policycmd.go:(*callGraph).indexStoredFuncs = exempt: fills a global-to-functions index only ever ranged as a set into the reachability walk, and gives each stored function literal a key that depends on the function alone; no visiting order is observable in what the census reports, which is sorted
-internal/surfaceaudit/policycmd.go:newCallGraph = exempt: builds indexes (by key, by file:line, the module's concrete types) that are only looked up or tested for membership; the one answer that depends on what they hold, a command's reached sinks, is sorted before it renders
+internal/surfaceaudit/policycmd.go:newCallGraph ×2 = exempt: builds indexes (by key, by file:line, the module's concrete types) that are only looked up or tested for membership; the one answer that depends on what they hold, a command's reached sinks, is sorted before it renders
 internal/policy/enforce/session.go:(*Session).gather = exempt: copies the reach question's selectors from one map into another; the walk renders nothing and the order of a map's insertion has no meaning
 internal/policy/enforce/hafetch.go:(*HAFetcher).Services = exempt: copies each domain's service names into a set the reach filter only tests for membership (D-211); no order is kept or reaches any output
 internal/policy/enforce/readfilter.go:(*Session).MaskedKeys = exempt: collects the masked addresses and sorts them with sort.Strings before returning, so the trailer's count (D-216) never sees map order
@@ -109,7 +110,7 @@ internal/policy/enforce/readfilter.go:(*answerFilter).serviceDomain = exempt: th
 internal/policy/enforce/readfilter.go:(*answerFilter).statistics = exempt: the walk decides each key on its own (drop or mask), counts are sums, and the result is re-encoded by encoding/json, which writes a map's keys sorted — nothing depends on iteration order
 internal/policy/enforce/readfilter.go:energyStats = exempt: collects ids an energy source names into lists the caller only tests for membership (all must be readable); their order reaches no output
 internal/surfaceaudit/policy.go:productFiles = exempt: collects the union of every release target's product files into a set whose keys are sort.Strings-ed before anything parses or reports them
-internal/policy/reqmap/candidate.go:CandidateUses = proven: TestCandidateUsesIsCanonical
+internal/policy/reqmap/candidate.go:CandidateUses ×2 = proven: TestCandidateUsesIsCanonical
 internal/policy/reqmap/candidate.go:sortedMapKeys = proven: TestCandidateUsesIsCanonical
 internal/policy/reqmap/candidate.go:rebindsReserved = exempt: answers whether any assigned name is reserved — a bool that does not depend on the order the set is walked in
 internal/policy/enforce/relabel.go:gainedContainers = exempt: builds each entity's gained containers as a set difference and sorts every list by its string before anything reads it
@@ -119,11 +120,11 @@ internal/policy/reqmap/servicefields.go:sortedKeys = exempt: collects a set's ke
 internal/policy/enforce/readfilter.go:(*answerFilter).traceRun = exempt: decides each top-level key of the run on its own (mask or keep), counts are sums over addresses, and the result is re-encoded by encoding/json, which writes a map's keys sorted — nothing depends on iteration order
 internal/policy/enforce/readfilter.go:(*answerFilter).maskMembers = exempt: the walk decides each key on its own (mask or keep), counts are sums over addresses, and the result is re-encoded by encoding/json, which writes a map's keys sorted — nothing depends on iteration order
 internal/policy/reqmap/template.go:pyStr = exempt: collects a dict's keys and sort.Strings them before rendering it as Python's repr would
-internal/policy/reqmap/tplnames.go:TemplateNameTable = exempt: builds a name-to-bool table from fixed sets; every write is to a distinct key, so the table is the same whatever order the sets are walked in
+internal/policy/reqmap/tplnames.go:TemplateNameTable ×3 = exempt: builds a name-to-bool table from fixed sets; every write is to a distinct key, so the table is the same whatever order the sets are walked in
 internal/policy/reqmap/template.go:collectVarDef = exempt: marks a script's fields as defined — a set whose content does not depend on the order its keys are walked in
 internal/statsmerge/plan.go:timeline = exempt: collects the hours' slots and slices.SortFunc orders them by hour, which is the map's key and therefore unique
 internal/surfaceaudit/policycmd.go:(*callGraph).moduleFuncs = exempt: collects every function with a body from ssautil.AllFunctions and sorts the slice by position (then name) before anything walks it, so every derivation over it visits in source order
-internal/surfaceaudit/retry.go:RetrySurface = exempt: the sinks found are a set, the missing ones are sort.Strings-ed before the error renders, and the sites and their notes are sorted before the surface is returned
+internal/surfaceaudit/retry.go:RetrySurface ×4 = exempt: the sinks found are a set, the missing ones are sort.Strings-ed before the error renders, and the sites and their notes are sorted before the surface is returned
 internal/surfaceaudit/retry.go:newRetryAnalysis = exempt: builds sets (sinks by function, reaches-sink, reaches-wire, below-a-sink, consults-the-predicate) by monotone propagation; every visiting order reaches the same fixpoint and only membership is ever asked
 internal/surfaceaudit/retry.go:(*retryAnalysis).markBelow = exempt: seeds a breadth-first walk from the sink set and answers a set; the order of the queue changes nothing that is marked
 internal/surfaceaudit/retry.go:nonIdempotentSinks = exempt: ranges its own map only to sort and dedupe each value in place; the map is returned as an index, looked up by key
