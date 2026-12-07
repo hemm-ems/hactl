@@ -43,8 +43,10 @@ import (
 // earned, and `ent hist --stats` (long-term statistics) shadowed the global
 // `--stats` (response size) under a row proven by a test of the global one
 // (review 2026-12-06, M4a). Keyed by declaration, a third command offering an
-// existing spelling is a new site the day it appears, and a row can only cite
-// a test of the command that declares it.
+// existing spelling is a new site the day it appears, and its row is written
+// for that command. Which test a row cites is the author's claim, read in
+// review: the gate checks that the test exists and is not a closure gate, not
+// that it drives the declaring command (D-370, corrected by D-374).
 //
 // Cobra merges an ancestor's persistent flags into a command's set lazily, so
 // LocalFlags() is called first purely to force that merge: without it the walk

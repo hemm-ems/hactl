@@ -30,8 +30,8 @@
 # as complete. There is none in the tree today; the honest statement is that
 # nothing would catch one.
 #
-# The ceiling is the number of sites known to be unproven. It may fall without
-# ceremony and may only rise by editing this line on purpose.
+# The ceiling is the number of sites known to be unproven. It is the live count,
+# exactly: a debt row added or proven moves it in the same edit (D-374).
 #ceiling 0
 
 internal/format/format.go:Clip = proven: TestClip_NeverCutsARuneInHalf

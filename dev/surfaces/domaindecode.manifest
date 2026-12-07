@@ -36,8 +36,8 @@
 # is a reason somebody had to write down rather than a fact anyone had checked.
 #
 # The ceiling is zero and there is no debt: every site is either proven by the
-# H-21 tests or exempt for a structural reason. It may only rise by editing this
-# line on purpose.
+# H-21 tests or exempt for a structural reason. It moves only with a debt
+# row, in the same edit (D-374).
 #ceiling 0
 
 # --- the domain schemas themselves --------------------------------------------

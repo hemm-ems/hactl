@@ -252,6 +252,14 @@ Without the backup the previous config is unrecoverable, so `auto rollback`
 would have nothing to restore; warning and writing anyway traded the user's
 only undo for a log line that `HACTL_LOG_LEVEL` routinely hides.
 
+Scope, as the code stands: four commands write an automation through the
+companion — `auto apply` (`Writer.ApplyContent`), `auto rollback`/`rollback`
+(`Writer.Rollback`), `auto create` and `auto delete`. Only `auto apply` takes
+hactl's per-automation backup, the one `auto rollback` restores; the other
+three rely on the companion's own backup of the file before it is changed
+(companion C-5). Nothing in this repository derives the set of automation
+writes, so the law is debt in `dev/surfaces/invariant.manifest` (D-374).
+
 - Enforced by: `internal/writer/writer_test.go`
   (`TestWriter_Apply_BackupFailureAborts`)
 
@@ -2199,12 +2207,14 @@ distinction the manifest's one `exempt` line has to make.
 
 ## H-29 — Every request hactl sends carries a policy verdict, and a write command checks its whole plan before its first write
 
-**DRAFT (phase 2 of the permission policy, `SPEC-permissions.md` §4).** This
-entry states the law and its gate before either is built, as the checklist
-above asks: the set is derived, the sites are dispositioned in
-`dev/surfaces/policy.manifest`, and the enforcing test is named once it has been
-watched to fail. Until then the manifest is a contract nothing loads, and this
-law is debt in `dev/surfaces/invariant.manifest`.
+**Phase 2 of the permission policy (`SPEC-permissions.md` §4), shipped in
+v2026.11.1.** This entry was written as a draft before its gate was built, as
+the checklist above asks; it left draft when every `cmd` line of
+`dev/surfaces/policy.manifest` was proven (stage 2b, 2026-11-01) and every read
+line was proven or exempt (W-2, 2026-11-05). `TestPolicySurfaceIsClosed`
+derives both sets the law speaks about — every request the binary can send,
+and every command that can write — and is its row in
+`dev/surfaces/invariant.manifest` (D-374).
 
 A policy (D-51 to D-82) is a guardrail against mistakes, so it is only as good
 as its coverage: a request the policy never sees is a request it allows. hactl
@@ -2295,8 +2305,13 @@ file they land in, nor file writes against typed entries the change path
 cannot name (D-77, phase 4). And it holds against mistakes, not intent: the
 token in `.env` can do everything (D-51).
 
-**Planned enforcement (draft names, to be watched to fail before they are
-cited below):**
+**Enforcement as planned while this law was a draft** (the draft's names; what
+was built and watched to fail is under "Enforced by" below — every planned test
+exists under its planned name except `TestPreviewRefusesWhatConfirmRefuses`:
+the single deny-everything walk over the tree was never written, and preview
+parity is proven per family instead, by the `…RefusedByItsPlan` tests,
+`TestTypedPlansAreTheSameInPreviewAndConfirm` and
+`TestRegistryFamilyRefusesItsPlanNamingTheRule`, D-374):
 
 - `TestPolicySurfaceIsClosed` over `dev/surfaces/policy.manifest`: the request
   set derived from the source (every `sendCommand` type and direct
@@ -2361,7 +2376,9 @@ cited below):**
   (area/label/group targets against `extract_from_target`) and E-7 bulk
   (`ref replace` with one denied file writes nothing).
 
-**Watched to fail** (the step this law owes before it leaves draft): add a
+**Watched to fail** (the step this law owed before it left draft; each was
+done, against the tests named under "Enforced by" rather than the draft's
+`TestPreviewRefusesWhatConfirmRefuses`): add a
 websocket command type to `haapi` without a mapping row — the gate must go red
 as unclassified, and at runtime the request must be refused; delete one
 command's plan check — `TestPreviewRefusesWhatConfirmRefuses` must go red on
@@ -2369,10 +2386,10 @@ exactly that command; drop one resource from one command's plan (the orphan
 registry remove, `script.reload`) — `TestEveryConfirmedRequestIsInThePlan`
 must go red on exactly that command.
 
-- Enforced by: DRAFT — the gate, the mapping, the hooks and the command
-  layer's plan API exist; one command (`label create`, the reference) checks
-  its plan, the other families wire theirs in stage 2b, so this law stays a
-  draft until every `cmd` line of `dev/surfaces/policy.manifest` is proven.
+- Enforced by: TestPolicySurfaceIsClosed over `dev/surfaces/policy.manifest`
+  (both sets derived; every line proven or exempt), with the history of how
+  each half was built and watched to fail. `label create` was the reference
+  command; every other family wired its plan in stage 2b.
   Built in stage 2b core (2026-11-01): the policy is loaded in the root's
   pre-run once per invocation and per MCP call, and only while a profile is
   in effect is a session started and the request gate (`internal/policy/

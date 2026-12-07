@@ -10,8 +10,8 @@
 # correct each of them — the shortest ledger is the one where the rule has only
 # one place left to be wrong.
 #
-# The ceiling is the number of sites known to be unproven. It may fall without
-# ceremony and may only rise by editing this line on purpose.
+# The ceiling is the number of sites known to be unproven. It is the live count,
+# exactly: a debt row added or proven moves it in the same edit (D-374).
 #ceiling 0
 
 internal/clock/render.go:Short ×2 = proven: TestShortConvertsTheWireZone

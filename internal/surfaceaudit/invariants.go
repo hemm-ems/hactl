@@ -20,10 +20,33 @@ type Invariant struct {
 	Line  int
 	// Cites are the test names the section names as its enforcement.
 	Cites []string
+	// Paths are the repository paths the enforcement names
+	// (`internal/cmd/ent_test.go`, `dev/surfaces/policy.manifest`), each with
+	// the line it is on.
+	Paths []PathCite
+}
+
+// PathCite is one repository path an "Enforced by:" list names.
+type PathCite struct {
+	Path string
+	Line int
 }
 
 var (
 	invariantHeading = regexp.MustCompile(`^##\s+(H-\d+)\s+[—-]\s+(.*)$`)
+	// lawHeading is any Markdown heading that names a law, in any spelling a
+	// person might type: `## H-30: …`, `##H-30 …`, `### H-30 — …`. Every one
+	// of them must be the canonical heading above, or the law it introduces
+	// is invisible to the invariant surface — a review probe added
+	// `## H-30: …` with no manifest row and every gate stayed green (lane D,
+	// M8b).
+	lawHeading = regexp.MustCompile(`^\s{0,3}#{1,6}\s*H\s*-?\s*\d`)
+	// repoPath is a path an "Enforced by:" list names, rooted at one of the
+	// repository's top-level directories. The roots are listed rather than
+	// read from disk, so a citation whose first segment is itself a typo
+	// (`interal/cmd/…`) is not silently taken for prose — it does not match
+	// and the reviewer sees it; one that does match must exist.
+	repoPath = regexp.MustCompile("(?:^|[\\s`(\\[,;])((?:cmd|dev|docs|integrations|internal|pkg|testdata)/[A-Za-z0-9_./*-]*[A-Za-z0-9_*])")
 	// A citation is a Go test identifier: `Test` followed by an upper-case
 	// letter. The bound matters — without it the plural "Tests" in prose parses
 	// as a citation and the gate reports the document's own English as a defect.
@@ -51,8 +74,13 @@ func ParseInvariants(root string) ([]Invariant, error) {
 	inCitations := false
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var malformed []string
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Text()
+		if lawHeading.MatchString(line) && !invariantHeading.MatchString(line) {
+			malformed = append(malformed, fmt.Sprintf("%s:%d: %q", InvariantsFile, n, line))
+			continue
+		}
 		if m := invariantHeading.FindStringSubmatch(line); m != nil {
 			if cur != nil {
 				out = append(out, *cur)
@@ -69,6 +97,10 @@ func ParseInvariants(root string) ([]Invariant, error) {
 		}
 		if inCitations {
 			cur.Cites = append(cur.Cites, testIdent.FindAllString(line, -1)...)
+			for _, m := range repoPath.FindAllStringSubmatch(line, -1) {
+				p := strings.TrimRight(m[1], ".")
+				cur.Paths = append(cur.Paths, PathCite{Path: p, Line: n})
+			}
 		}
 	}
 	if cur != nil {
@@ -77,10 +109,47 @@ func ParseInvariants(root string) ([]Invariant, error) {
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", InvariantsFile, err)
 	}
+	if len(malformed) > 0 {
+		return nil, fmt.Errorf("a law heading that does not parse as `## H-<n> — <law>` would escape the invariant surface:\n  %s",
+			strings.Join(malformed, "\n  "))
+	}
 	for i := range out {
 		out[i].Cites = dedupe(out[i].Cites)
 	}
 	return out, nil
+}
+
+// UnresolvedPaths returns the repository paths an "Enforced by:" list names
+// that do not exist under root.
+//
+// Twenty-seven sections cite a test file by path, and the gate used to resolve
+// only the test names: H-27's `internal/cmd/ent_unmake_test.go` renamed to a
+// file that does not exist stayed green (review 2026-12-06, lane D, M9b). A
+// path that does not resolve is the same false claim of proof as a test name
+// that does not. A `*` in a path is a glob and must match at least one file.
+func UnresolvedPaths(root string, invs []Invariant) []string {
+	var out []string
+	for _, inv := range invs {
+		for _, c := range inv.Paths {
+			if pathResolves(root, c.Path) {
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s:%d %s cites %s, which does not exist in this repository",
+				InvariantsFile, c.Line, inv.ID, c.Path))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func pathResolves(root, p string) bool {
+	full := filepath.Join(root, filepath.FromSlash(p))
+	if strings.Contains(p, "*") {
+		matches, err := filepath.Glob(full)
+		return err == nil && len(matches) > 0
+	}
+	_, err := os.Stat(full)
+	return err == nil
 }
 
 func dedupe(in []string) []string {

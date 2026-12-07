@@ -64,9 +64,18 @@ new walk, decode, loop or cut inside a function that already has a row changes
 the key, so the row goes stale and the new key is unclassified, and whoever
 added it says whether the reason still covers both.
 
-`debt:` entries are printed, not failed, up to the `#ceiling`. Raising a ceiling
-is a one-line, greppable, reviewable act with an author. Forgetting a site is
-not an act at all. That asymmetry is the whole design.
+When such a function's count changes — a third walk beside a `×2` row, or a
+walk moved out into a helper — the stale row and the unclassified key share a
+base, and the gate says so: `count changed 2→3 — re-justify the reason`, with
+the old row carried forward as the line to edit, rather than "delete the line"
+and a fresh `= debt:` (D-374).
+
+`debt:` entries are printed, not failed, and the `#ceiling` is their live
+count, exactly (D-374): a ceiling above the debt is headroom that lets the next
+debt row land without anybody touching the number, so it is red too, and the
+report names the ceiling to write. Raising a ceiling is a one-line, greppable,
+reviewable act with an author. Forgetting a site is not an act at all. That
+asymmetry is the whole design.
 
 ## The surfaces
 
@@ -94,11 +103,18 @@ not an act at all. That asymmetry is the whole design.
 | `policy` | the request builders and senders of the hactl binary's packages, and the live cobra tree with an SSA call graph from each command's Run | every request hactl sends carries a policy verdict, and every write command checks its whole plan before its first write (H-29) |
 | `invariant` | `INVARIANTS.md` headings | a universal law is enforced by a gate that quantifies over its set |
 
-Two gates need no manifest, because their failures are never debt:
+Three gates need no manifest, because their failures are never debt:
 
 - `TestInvariantCitationsResolve` — every test named in an "Enforced by:" list
-  exists. A citation that does not resolve is a claim of proof that is false
-  right now.
+  exists, and every repository path it names (`internal/cmd/ent_test.go`,
+  `dev/surfaces/policy.manifest`) is there. A citation that does not resolve
+  is a claim of proof that is false right now. Every `## H-` heading must parse
+  as `## H-<n> — <law>`: a law under a heading the parser cannot read would
+  leave the invariant surface without a word (D-374).
+- `TestImportLayersHold` — every package of the module sits in one layer of a
+  small declared table (`internal/surfaceaudit/layers.go`), imports only
+  layers at or below its own, and no product package imports a test-support
+  package (D-373). A new package is unclassified until somebody places it.
 - `TestFilterFlagsAgreeOnCase` — every filter flag answers the same question
   whatever case the caller typed: case-insensitive, the pole D-2
   (`docs/decisions.md`) decided. The gate asserted only *parity* while no pole

@@ -54,10 +54,12 @@
 //   - phantom — a disposition names a proof that no test in the repository
 //     defines. This is what rots an "Enforced by:" list into decoration.
 //
-// [Debt] entries are reported, not failed, but a surface may not carry more of
-// them than its recorded ceiling. Raising a ceiling is a one-line, greppable,
-// reviewable act; forgetting a site is not an act at all. That asymmetry is the
-// whole design.
+// [Debt] entries are reported, not failed, but a surface carries exactly as
+// many of them as its recorded ceiling — more is red, and so is fewer, because
+// a ceiling above the live count is headroom that lets the next debt row land
+// without anybody touching the number (D-374). Raising a ceiling is a
+// one-line, greppable, reviewable act; forgetting a site is not an act at all.
+// That asymmetry is the whole design.
 package surfaceaudit
 
 import (
@@ -65,7 +67,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -106,6 +110,23 @@ func CountedKey(key string, n int) string {
 		return key
 	}
 	return fmt.Sprintf("%s ×%d", key, n)
+}
+
+// countedKeySuffix matches the ` ×<n>` CountedKey appends.
+var countedKeySuffix = regexp.MustCompile(` ×(\d+)$`)
+
+// SplitCountedKey undoes CountedKey: the key without its count, and the
+// count (1 when the key carries none).
+func SplitCountedKey(key string) (base string, n int) {
+	m := countedKeySuffix.FindStringSubmatchIndex(key)
+	if m == nil {
+		return key, 1
+	}
+	n, err := strconv.Atoi(key[m[2]:m[3]])
+	if err != nil {
+		return key, 1
+	}
+	return key[:m[0]], n
 }
 
 // Surface is the complete set of sites a rule must reach, plus the name the
@@ -173,7 +194,7 @@ const MinReason = 25
 // Manifest is a surface's ledger, parsed from dev/surfaces/<name>.manifest.
 type Manifest struct {
 	Path    string
-	Ceiling int // maximum Debt entries this surface may carry
+	Ceiling int // the Debt entries this surface carries, exactly (D-374)
 	Entries map[string]Disposition
 }
 
@@ -269,8 +290,16 @@ type Result struct {
 	// row claims: another surface's closure gate, or any test on a site the
 	// extractor says no test can prove (D-370).
 	Misbound []string
+	// Recounted pairs a stale row with the unclassified site that replaced
+	// it when the two differ only in their occurrence count (D-371): the
+	// function grew a second walk, or one moved into a helper. Both halves
+	// stay in Stale and Unclassified, so the gate is red exactly as before;
+	// the pairing only changes what the report asks for — re-justify the
+	// row for the new count, never "delete the line" and "add a debt row".
+	Recounted []Recount
 	// Debt sites are knowingly unproven. Reported, not failed — unless the
-	// surface carries more than its ceiling.
+	// surface carries more than its ceiling, or its ceiling is above the
+	// debt it carries (D-374).
 	Debt []string
 	// Ceiling is what the manifest allows.
 	Ceiling int
@@ -280,10 +309,24 @@ type Result struct {
 	Proven, Exempt int
 }
 
+// Recount is one row whose site is still there with a different number of
+// occurrences.
+type Recount struct {
+	OldKey, NewKey string
+	Old, New       int
+	// Disposition is the row as the manifest has it, under OldKey.
+	Disposition Disposition
+}
+
 // Failed reports whether the gate must go red.
+//
+// The ceiling binds in both directions (D-374). Above the debt it is silent
+// headroom: confirm sat at 22 debt under a ceiling of 30, so eight new debt
+// rows could land without anybody touching the number whose edit was meant to
+// be the visible act. A ceiling is the live debt count, exactly.
 func (r Result) Failed() bool {
 	return len(r.Unclassified) > 0 || len(r.Stale) > 0 || len(r.Phantom) > 0 ||
-		len(r.ThinReason) > 0 || len(r.Misbound) > 0 || len(r.Debt) > r.Ceiling
+		len(r.ThinReason) > 0 || len(r.Misbound) > 0 || len(r.Debt) != r.Ceiling
 }
 
 // Check binds a surface to its manifest.
@@ -337,13 +380,50 @@ func Check(s Surface, m *Manifest, proofExists func(string) bool) Result {
 		}
 	}
 
-	for key, d := range m.Entries {
+	// A stale row and an unclassified site with the same key once the count
+	// is set aside are one site whose count changed (D-371): pair them, so
+	// the report asks for the reason to be re-justified rather than for the
+	// line to be deleted and a fresh debt row written.
+	staleByBase := map[string][]string{}
+	for key := range m.Entries {
 		if !seen[key] {
-			res.Stale = append(res.Stale, fmt.Sprintf(
-				"%s:%d: %q is dispositioned but is no longer a site on this surface — delete the line",
-				m.Path, d.Line, key))
+			base, _ := SplitCountedKey(key)
+			staleByBase[base] = append(staleByBase[base], key)
 		}
 	}
+	newByBase := map[string][]string{}
+	for _, site := range res.Unclassified {
+		base, _ := SplitCountedKey(site.Key)
+		newByBase[base] = append(newByBase[base], site.Key)
+	}
+	recounted := map[string]Recount{} // by old key
+	for base, olds := range staleByBase {
+		news := newByBase[base]
+		if len(olds) != 1 || len(news) != 1 {
+			continue
+		}
+		_, o := SplitCountedKey(olds[0])
+		_, n := SplitCountedKey(news[0])
+		rc := Recount{OldKey: olds[0], NewKey: news[0], Old: o, New: n, Disposition: m.Entries[olds[0]]}
+		recounted[olds[0]] = rc
+		res.Recounted = append(res.Recounted, rc)
+	}
+	for key, d := range m.Entries {
+		if seen[key] {
+			continue
+		}
+		if rc, ok := recounted[key]; ok {
+			res.Stale = append(res.Stale, fmt.Sprintf(
+				"%s:%d: %q covered %d occurrence(s); the site is now %q — count changed %d→%d: "+
+					"re-justify the reason for %d, then rename the key",
+				m.Path, d.Line, key, rc.Old, rc.NewKey, rc.Old, rc.New, rc.New))
+			continue
+		}
+		res.Stale = append(res.Stale, fmt.Sprintf(
+			"%s:%d: %q is dispositioned but is no longer a site on this surface — delete the line",
+			m.Path, d.Line, key))
+	}
+	sort.Slice(res.Recounted, func(i, j int) bool { return res.Recounted[i].NewKey < res.Recounted[j].NewKey })
 
 	sort.Strings(res.Stale)
 	sort.Strings(res.Phantom)
@@ -391,8 +471,21 @@ func (r Result) Report() string {
 		for _, s := range r.Unclassified {
 			fmt.Fprintf(&b, "  %s  (%s)  [%s:%d]\n", s.Key, s.Note, s.File, s.Line)
 		}
+		recounted := map[string]Recount{}
+		for _, rc := range r.Recounted {
+			recounted[rc.NewKey] = rc
+		}
 		b.WriteString("\nadd to " + ManifestDir + "/" + r.Surface + ".manifest:\n")
 		for _, s := range r.Unclassified {
+			if rc, ok := recounted[s.Key]; ok {
+				// The site was dispositioned under its old count. Its row is
+				// the starting point, not a fresh debt line: the question is
+				// whether the reason still holds for every occurrence.
+				fmt.Fprintf(&b, "  %s = %s: %s\n", s.Key, rc.Disposition.Kind, rc.Disposition.Detail)
+				fmt.Fprintf(&b, "      ^ count changed %d→%d (was %q) — re-justify the reason for %d, then replace the old line\n",
+					rc.Old, rc.New, rc.OldKey, rc.New)
+				continue
+			}
 			fmt.Fprintf(&b, "  %s = debt: <why nothing proves this yet, %d+ chars>\n", s.Key, MinReason)
 		}
 	}
@@ -413,10 +506,17 @@ func (r Result) Report() string {
 			fmt.Fprintf(&b, "  %s\n", it)
 		}
 	}
-	if len(r.Debt) > r.Ceiling {
+	switch {
+	case len(r.Debt) > r.Ceiling:
 		fmt.Fprintf(&b, "\ndebt %d exceeds the ceiling of %d. Prove a site, or raise the\n", len(r.Debt), r.Ceiling)
 		fmt.Fprintf(&b, "'%s<n>' line in %s on purpose:\n", ceilingPrefix, r.Surface+".manifest")
-	} else if len(r.Debt) > 0 {
+	case len(r.Debt) < r.Ceiling:
+		fmt.Fprintf(&b, "\nthe ceiling of %d is above the %d debt row(s) this surface carries. A ceiling is the\n", r.Ceiling, len(r.Debt))
+		fmt.Fprintf(&b, "live debt count, never headroom (D-374) — lower it: '%s%d' in %s\n", ceilingPrefix, len(r.Debt), r.Surface+".manifest")
+		if len(r.Debt) > 0 {
+			b.WriteString("outstanding debt on this surface:\n")
+		}
+	case len(r.Debt) > 0:
 		b.WriteString("\noutstanding debt on this surface (within ceiling):\n")
 	}
 	for _, d := range r.Debt {

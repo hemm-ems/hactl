@@ -25,8 +25,8 @@
 # from `stats ls` used to leave its proven row green (review 2026-12-06, M3c). `exempt` states why narrowing is pointless for
 # that listing; a reviewer signed each sentence.
 #
-# The ceiling is the number of listings known to be unproven. It may fall
-# without ceremony and may only rise by editing this line on purpose.
+# The ceiling is the number of listings known to be unproven. It is the live
+# count, exactly: a debt row added or proven moves it in the same edit (D-374).
 #ceiling 0
 
 # --- proven: --pattern exists and its probe is held to the D-2 pole -----------

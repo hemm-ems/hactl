@@ -14,8 +14,8 @@
 # the exemption went with it: what an analysis cannot see is usually a shape
 # worth changing rather than a rule worth exempting.
 #
-# The ceiling is the number of sites known to be unproven. It may fall without
-# ceremony and may only rise by editing this line on purpose.
+# The ceiling is the number of sites known to be unproven. It is the live count,
+# exactly: a debt row added or proven moves it in the same edit (D-374).
 #ceiling 0
 
 internal/cmd/dash.go:runDashGrep = exempt: the argument is a search string, not an identifier; "not referenced as a whole value in any dashboard" (with the ent ls --pattern routing, D-10) is the correct answer for a value that appears nowhere
