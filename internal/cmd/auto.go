@@ -1511,10 +1511,11 @@ func runAutoDelete(ctx context.Context, w io.Writer, autoID string) error {
 	// confirmed run would rather than describing a delete that cannot happen.
 	//
 	// Both halves matter, and neither alone is the right test. The companion's
-	// GET matches the config id only, so an automation present in
-	// automations.yaml but not loaded (no live entity) is still resolvable —
-	// and one that is live but yaml-authored without an `id:` still is not,
-	// which is why a live entity alone also counts.
+	// GET resolves a config id (and, from companion v2026.12.1, an alias or an
+	// entity id, answering with the resolved config id — companion D-26), so an
+	// automation present in config but not loaded (no live entity) is still
+	// resolvable — and one that is live but yaml-authored without an `id:` has
+	// no config id to verify, which is why a live entity alone also counts.
 	def, defErr := cc.GetAutomationDef(ctx, companionRef)
 	// A restored ghost resolves as a live entity, and its config is gone: the
 	// companion's 404 is the answer, and the delete it would preview cannot
