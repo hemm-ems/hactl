@@ -153,19 +153,7 @@ func configEntryRegistries(ctx context.Context, ws *haapi.WSClient) (*reqmap.Reg
 	if err != nil {
 		return nil, fmt.Errorf("fetching entity registry: %w", err)
 	}
-	reg := &reqmap.Registries{}
-	for _, d := range devices {
-		reg.Devices = append(reg.Devices, reqmap.RegistryDevice{
-			ID: d.ID, ConfigEntries: d.ConfigEntries, ConfigEntryID: d.ConfigEntryID,
-			ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
-		})
-	}
-	for _, e := range entities {
-		reg.Entities = append(reg.Entities, reqmap.RegistryEntity{
-			EntityID: e.EntityID, DeviceID: e.DeviceID, ConfigEntryID: e.ConfigEntryID, ConfigSubentryID: e.ConfigSubentryID,
-		})
-	}
-	return reg, nil
+	return &reqmap.Registries{Entities: entities, Devices: devices}, nil
 }
 
 // configDeleteReferences is the reference search over the entities the delete

@@ -8,8 +8,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // RuleRegistriesUnread refuses a registry edit whose reach cannot be worked
@@ -91,7 +93,7 @@ func (s *Session) RegistryReachChecks(ctx context.Context, ch RegistryChange) ([
 	if !s.checksIndirect() {
 		return nil, nil
 	}
-	s.gather(ctx, reqmap.Request{}, needs{registries: true})
+	s.gather(ctx, request.Request{}, needs{registries: true})
 	s.mu.Lock()
 	var reg *reqmap.Registries
 	if s.cache.regRead {
@@ -198,13 +200,13 @@ func applyChange(reg *reqmap.Registries, ch RegistryChange) (*reqmap.Registries,
 	}
 	switch {
 	case ch.EntityID != "":
-		i := slices.IndexFunc(next.Entities, func(e reqmap.RegistryEntity) bool { return e.EntityID == ch.EntityID })
+		i := slices.IndexFunc(next.Entities, func(e haapi.EntityRegistryEntry) bool { return e.EntityID == ch.EntityID })
 		if i < 0 {
 			return nil, false
 		}
 		applyEdit(&next.Entities[i].Labels, &next.Entities[i].AreaID, ch)
 	case ch.DeviceID != "":
-		i := slices.IndexFunc(next.Devices, func(d reqmap.RegistryDevice) bool { return d.ID == ch.DeviceID })
+		i := slices.IndexFunc(next.Devices, func(d haapi.DeviceRegistryEntry) bool { return d.ID == ch.DeviceID })
 		if i < 0 {
 			return nil, false
 		}
@@ -246,7 +248,7 @@ func deleteArea(next *reqmap.Registries, area string) {
 			next.Devices[i].AreaID = ""
 		}
 	}
-	next.Areas = slices.DeleteFunc(next.Areas, func(a reqmap.RegistryArea) bool { return a.ID == area })
+	next.Areas = slices.DeleteFunc(next.Areas, func(a haapi.AreaEntry) bool { return a.AreaID == area })
 }
 
 // deleteLabel is Home Assistant's label delete: every entity, device and area
@@ -268,14 +270,14 @@ func deleteLabel(next *reqmap.Registries, label string) {
 
 // regIndex is the registries by id.
 type regIndex struct {
-	areas   map[string]reqmap.RegistryArea
-	devices map[string]reqmap.RegistryDevice
+	areas   map[string]haapi.AreaEntry
+	devices map[string]haapi.DeviceRegistryEntry
 }
 
 func newRegIndex(reg *reqmap.Registries) regIndex {
-	idx := regIndex{areas: map[string]reqmap.RegistryArea{}, devices: map[string]reqmap.RegistryDevice{}}
+	idx := regIndex{areas: map[string]haapi.AreaEntry{}, devices: map[string]haapi.DeviceRegistryEntry{}}
 	for _, a := range reg.Areas {
-		idx.areas[a.ID] = a
+		idx.areas[a.AreaID] = a
 	}
 	for _, d := range reg.Devices {
 		idx.devices[d.ID] = d
@@ -286,7 +288,7 @@ func newRegIndex(reg *reqmap.Registries) regIndex {
 // containersOf is every container entity e (of device d) is reachable
 // through as entityID: the id itself, its and its device's labels, its area
 // (its own, else its device's), that area's floor and labels.
-func (idx regIndex) containersOf(e reqmap.RegistryEntity, d reqmap.RegistryDevice, entityID string) map[string]container {
+func (idx regIndex) containersOf(e haapi.EntityRegistryEntry, d haapi.DeviceRegistryEntry, entityID string) map[string]container {
 	out := map[string]container{}
 	add := func(kind, id string) {
 		if id != "" {

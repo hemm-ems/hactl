@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // targetKeys are the target selectors of a service call (D-59). They are read
@@ -85,8 +87,8 @@ func reachParams(sel map[string][]any) map[string]any {
 // with `expand_group: true` (D-59); nil when the call names no target, or only
 // `entity_id: all`, which is never sent and is classified locally. A request
 // that is not a service call, or whose body is not a JSON object, is an error.
-func ReachQuery(req Request) (map[string]any, error) {
-	if req.Transport != REST || upper(req.Method) != "POST" {
+func ReachQuery(req request.Request) (map[string]any, error) {
+	if req.Transport != request.REST || upper(req.Method) != "POST" {
 		return nil, errors.New("not a service call")
 	}
 	path, _, _ := strings.Cut(req.Path, "?")
@@ -374,7 +376,7 @@ var helperPlatforms = map[string]bool{
 // the check is kind-wide (`<kind>:*`, denied by any deny of the kind) — a
 // superset, never less.
 func (cs *cascade) addTypedControl(ids []string, live *LiveStates, reg *Registries) {
-	byID := map[string]RegistryEntity{}
+	byID := map[string]haapi.EntityRegistryEntry{}
 	if reg != nil {
 		for _, e := range reg.Entities {
 			byID[e.EntityID] = e
@@ -411,7 +413,7 @@ func (cs *cascade) addTypedUnread(domain string) {
 }
 
 // addTypedRow adds the typed address a registry row names.
-func (cs *cascade) addTypedRow(domain, object string, row RegistryEntity) {
+func (cs *cascade) addTypedRow(domain, object string, row haapi.EntityRegistryEntry) {
 	switch {
 	case domain == "script":
 		cs.addDenyOnly(policy.KindScript, row.UniqueID)

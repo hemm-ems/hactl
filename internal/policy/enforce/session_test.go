@@ -14,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // --- fixtures ---------------------------------------------------------------------
@@ -289,7 +291,7 @@ func TestUnwritableAuditLogRefuses(t *testing.T) {
 		if !errors.As(err, &ref) || len(ref.Denied) != 1 || ref.Denied[0].Rule != enforce.RuleAuditUnwritable {
 			t.Errorf("dry_run=%v: plan with an unwritable audit log = %v %+v", dryRun, err, ref)
 		}
-		err = s.Check(context.Background(), reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}})
+		err = s.Check(context.Background(), request.Request{Transport: request.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}})
 		if !errors.As(err, &ref) || ref.Denied[0].Rule != enforce.RuleAuditUnwritable {
 			t.Errorf("dry_run=%v: request with an unwritable audit log = %v", dryRun, err)
 		}
@@ -304,10 +306,10 @@ func TestUnwritableAuditLogRefuses(t *testing.T) {
 func TestRequestLayerDecidesWritesOnly(t *testing.T) {
 	s, dir := newSession(t, agentDenyLabelX, nil)
 	ctx := context.Background()
-	pass := []reqmap.Request{
-		{Transport: reqmap.WS, Type: "config/area_registry/list"},
-		{Transport: reqmap.WS, Type: "auth", Params: map[string]any{"access_token": "t"}},
-		{Transport: reqmap.Companion, Method: "GET", Path: "/v1/health"},
+	pass := []request.Request{
+		{Transport: request.WS, Type: "config/area_registry/list"},
+		{Transport: request.WS, Type: "auth", Params: map[string]any{"access_token": "t"}},
+		{Transport: request.Companion, Method: "GET", Path: "/v1/health"},
 	}
 	for _, r := range pass {
 		if err := s.Check(ctx, r); err != nil {
@@ -317,7 +319,7 @@ func TestRequestLayerDecidesWritesOnly(t *testing.T) {
 	// An unmapped read is refused from W-2 on (D-145) — not audited (D-146),
 	// and not the invocation's refusal: a command that carried on past it
 	// showed less, which the trailer counts.
-	readErr := s.Check(ctx, reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/no_such_read"})
+	readErr := s.Check(ctx, request.Request{Transport: request.REST, Method: "GET", Path: "/api/no_such_read"})
 	var readRef *enforce.DeniedError
 	if !errors.As(readErr, &readRef) || !readRef.Read || !strings.HasPrefix(readRef.Denied[0].Rule, "fail-closed: unmapped request") {
 		t.Errorf("an unmapped GET: %v, want a fail-closed read refusal (D-145)", readErr)
@@ -328,10 +330,10 @@ func TestRequestLayerDecidesWritesOnly(t *testing.T) {
 	if s.RefusedMidRun() != nil {
 		t.Fatal("a read refusal was recorded as the invocation's refusal")
 	}
-	for _, r := range []reqmap.Request{
-		{Transport: reqmap.WS, Type: "no_such/command"},
-		{Transport: reqmap.REST, Method: "POST", Path: "/api/no_such_write", Body: []byte(`{}`)},
-		{Transport: reqmap.REST, Method: "POST", Path: "/api/services/../config", Body: []byte(`{}`)},
+	for _, r := range []request.Request{
+		{Transport: request.WS, Type: "no_such/command"},
+		{Transport: request.REST, Method: "POST", Path: "/api/no_such_write", Body: []byte(`{}`)},
+		{Transport: request.REST, Method: "POST", Path: "/api/services/../config", Body: []byte(`{}`)},
 	} {
 		err := s.Check(ctx, r)
 		var ref *enforce.DeniedError
@@ -343,11 +345,11 @@ func TestRequestLayerDecidesWritesOnly(t *testing.T) {
 		t.Error("the request-layer refusal was not kept for the end of the invocation")
 	}
 	// A denied write names what was already written.
-	err := s.Check(ctx, reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/wireguard/stop", Body: []byte(`{}`)})
+	err := s.Check(ctx, request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/wireguard/stop", Body: []byte(`{}`)})
 	if err != nil {
 		t.Fatalf("an allowed write was refused: %v", err)
 	}
-	err = s.Check(ctx, reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}})
+	err = s.Check(ctx, request.Request{Transport: request.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}})
 	var ref *enforce.DeniedError
 	if !errors.As(err, &ref) || ref.Layer != enforce.LayerRequest || !slices.Equal(ref.Written, []string{"control system:wireguard"}) {
 		t.Fatalf("denied write: %v %+v", err, ref)
@@ -378,8 +380,8 @@ profiles:
     deny:
       "entity:lock.*": [control]
 `
-	call := func(data string) reqmap.Request {
-		return reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/light/turn_on", Body: []byte(data)}
+	call := func(data string) request.Request {
+		return request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/light/turn_on", Body: []byte(data)}
 	}
 	f := &fakeFetcher{
 		live:  []string{"light.a", "light.b", "lock.door"},
@@ -411,7 +413,7 @@ profiles:
 	}
 	f4 := &fakeFetcher{}
 	s4, _ := newSession(t, body, f4)
-	if err := s4.Check(context.Background(), reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/homeassistant/check_config", Body: []byte(`{}`)}); err != nil {
+	if err := s4.Check(context.Background(), request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/homeassistant/check_config", Body: []byte(`{}`)}); err != nil {
 		t.Errorf("a target-less service was refused: %v", err)
 	}
 	if len(f4.asked) != 0 {
@@ -425,7 +427,7 @@ profiles:
 func TestFetchedFactsAreDroppedAfterAWrite(t *testing.T) {
 	f := &fakeFetcher{reg: &reqmap.Registries{}, complete: true}
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a: {}\n", f)
-	del := reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/delete", Params: map[string]any{"label_id": "x"}}
+	del := request.Request{Transport: request.WS, Type: "config/label_registry/delete", Params: map[string]any{"label_id": "x"}}
 	for range 2 {
 		if err := s.Check(context.Background(), del); err != nil {
 			t.Fatal(err)
@@ -442,36 +444,36 @@ func TestFetchedFactsAreDroppedAfterAWrite(t *testing.T) {
 func TestObservedFactsAuthorise(t *testing.T) {
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    deny:\n      \"config_entry:other/options\": [edit]\n", nil)
 	ctx := context.Background()
-	del := reqmap.Request{Transport: reqmap.Companion, Method: "DELETE", Path: "/v1/config/automation?id=heating"}
+	del := request.Request{Transport: request.Companion, Method: "DELETE", Path: "/v1/config/automation?id=heating"}
 	var ref *enforce.DeniedError
 	if err := s.Check(ctx, del); !errors.As(err, &ref) || !strings.Contains(ref.Denied[0].Rule, "not verified") {
 		t.Fatalf("an unverified automation delete: %v", err)
 	}
 	// An answer for an alias, not the id asked, verifies nothing.
-	s.Observe(reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/config/automation?id=heating"}, []byte(`{"id":"other","content":""}`))
+	s.Observe(request.Request{Transport: request.Companion, Method: "GET", Path: "/v1/config/automation?id=heating"}, []byte(`{"id":"other","content":""}`))
 	if err := s.Check(ctx, del); err == nil {
 		t.Fatal("an answer naming another id verified the delete")
 	}
-	s.Observe(reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/config/automation?id=heating"}, []byte(`{"id":"heating","content":""}`))
+	s.Observe(request.Request{Transport: request.Companion, Method: "GET", Path: "/v1/config/automation?id=heating"}, []byte(`{"id":"heating","content":""}`))
 	if err := s.Check(ctx, del); err != nil {
 		t.Errorf("a verified automation delete: %v", err)
 	}
 
-	step := reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/config/config_entries/options/flow/f1", Body: []byte(`{}`)}
+	step := request.Request{Transport: request.REST, Method: "POST", Path: "/api/config/config_entries/options/flow/f1", Body: []byte(`{}`)}
 	if err := s.Check(ctx, step); err == nil {
 		t.Fatal("an options step without its start answer was allowed although a deny covers one entry's options (kind-wide, A-5)")
 	}
-	s.Observe(reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/config/config_entries/options/flow", Body: []byte(`{"handler":"mine"}`)},
+	s.Observe(request.Request{Transport: request.REST, Method: "POST", Path: "/api/config/config_entries/options/flow", Body: []byte(`{"handler":"mine"}`)},
 		[]byte(`{"flow_id":"f1","handler":"mine"}`))
 	if err := s.Check(ctx, step); err != nil {
 		t.Errorf("an options step of an observed flow: %v", err)
 	}
 
-	confirmed := reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/ref/replace", Body: []byte(`{"old":"light.a","new":"light.b","dry_run":false}`)}
+	confirmed := request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/ref/replace", Body: []byte(`{"old":"light.a","new":"light.b","dry_run":false}`)}
 	if err := s.Check(ctx, confirmed); err == nil {
 		t.Fatal("a confirmed ref/replace without a checked dry run was allowed")
 	}
-	dry := reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/ref/replace", Body: []byte(`{"old":"light.a","new":"light.b","dry_run":true}`)}
+	dry := request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/ref/replace", Body: []byte(`{"old":"light.a","new":"light.b","dry_run":true}`)}
 	if err := s.Check(ctx, dry); err != nil {
 		t.Fatal(err)
 	}
@@ -489,8 +491,8 @@ func TestObservedFactsAuthorise(t *testing.T) {
 func TestConfigRmIsMappedThroughItsDryRun(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    deny:\n      \"file:appdaemon/secrets/**\": [delete]\n", nil)
-	rm := func(path, dryRun string) reqmap.Request {
-		return reqmap.Request{Transport: reqmap.Companion, Method: "DELETE", Path: "/v1/config/file?path=" + path + "&dry_run=" + dryRun}
+	rm := func(path, dryRun string) request.Request {
+		return request.Request{Transport: request.Companion, Method: "DELETE", Path: "/v1/config/file?path=" + path + "&dry_run=" + dryRun}
 	}
 	var ref *enforce.DeniedError
 	if err := s.Check(ctx, rm("notebooks", "false")); !errors.As(err, &ref) || !strings.Contains(ref.Denied[0].Rule, "config rm without a checked dry run") {
@@ -523,8 +525,8 @@ func TestConfigRmIsMappedThroughItsDryRun(t *testing.T) {
 func TestTrashRestoreIsMappedThroughItsDryRun(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    allow:\n      \"file:**\": [write]\n    deny:\n      \"file:appdaemon/secrets/**\": [create]\n", nil)
-	restore := func(id string, dryRun bool) reqmap.Request {
-		return reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/config/trash/restore",
+	restore := func(id string, dryRun bool) request.Request {
+		return request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/config/trash/restore",
 			Body: []byte(`{"trash_id":"` + id + `","dry_run":` + strconv.FormatBool(dryRun) + `}`)}
 	}
 	const a, b, h = "20261129T143005Z", "20261129T150210Z", "20261129T160000Z"
@@ -559,14 +561,14 @@ func TestTrashRestoreIsMappedThroughItsDryRun(t *testing.T) {
 // same passes without a new verdict; one that maps elsewhere is refused.
 func TestRedirectHopThatMapsDifferentlyIsRefused(t *testing.T) {
 	s, dir := newSession(t, agentDenyLabelX, nil)
-	orig := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}
-	if err := s.CheckHop(context.Background(), orig, reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}); err != nil {
+	orig := request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}
+	if err := s.CheckHop(context.Background(), orig, request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}); err != nil {
 		t.Errorf("a hop that maps the same: %v", err)
 	}
 	if l := auditLines(t, dir); len(l) != 0 {
 		t.Errorf("a same-mapping hop was audited: %v", l)
 	}
-	err := s.CheckHop(context.Background(), orig, reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/config"})
+	err := s.CheckHop(context.Background(), orig, request.Request{Transport: request.REST, Method: "GET", Path: "/api/config"})
 	var ref *enforce.DeniedError
 	if !errors.As(err, &ref) || ref.Denied[0].Rule != enforce.RuleHopDiffers {
 		t.Errorf("a hop that maps differently: %v", err)
@@ -581,10 +583,10 @@ func TestRecorderSeesPlanAndRequests(t *testing.T) {
 	if _, err := s.CheckPlan(enforce.Plan{Action: "create label", Checks: []reqmap.Check{kindWide(policy.Create, policy.KindLabel)}}, false, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Check(context.Background(), reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}}); err != nil {
+	if err := s.Check(context.Background(), request.Request{Transport: request.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Check(context.Background(), reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/list"}); err != nil {
+	if err := s.Check(context.Background(), request.Request{Transport: request.WS, Type: "config/label_registry/list"}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(rec.plan, []string{"create label:*"}) || !slices.Equal(rec.requests, []string{"create label:*"}) {
@@ -600,7 +602,7 @@ func (r *recorder) PlanChecked(cs []reqmap.Check) {
 	}
 }
 
-func (r *recorder) RequestChecked(_ reqmap.Request, cs []reqmap.Check) {
+func (r *recorder) RequestChecked(_ request.Request, cs []reqmap.Check) {
 	for _, c := range cs {
 		r.requests = append(r.requests, c.String())
 	}
@@ -645,7 +647,7 @@ func TestServiceCallChecksIsTheRequestLayersMapping(t *testing.T) {
 	f := &fakeFetcher{
 		live:  []string{"light.a", "script.wake"},
 		reach: map[string][]string{`{"area_id":["hall"]}`: {"light.a", "script.wake"}},
-		reg:   &reqmap.Registries{Entities: []reqmap.RegistryEntity{{EntityID: "script.wake", UniqueID: "morning"}}}, complete: true,
+		reg:   &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{{EntityID: "script.wake", UniqueID: "morning"}}}, complete: true,
 	}
 	s, _ := newSession(t, policyAllowAll, f)
 	checks, denial := s.ServiceCallChecks(context.Background(), "homeassistant", "turn_on", map[string]any{"area_id": "hall"})
@@ -660,7 +662,7 @@ func TestServiceCallChecksIsTheRequestLayersMapping(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("checks\n  got  %q\n  want %q", got, want)
 	}
-	req := reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/homeassistant/turn_on", Body: []byte(`{"area_id":"hall"}`)}
+	req := request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/homeassistant/turn_on", Body: []byte(`{"area_id":"hall"}`)}
 	if res := reqmap.Classify(req, &reqmap.Facts{Live: &reqmap.LiveStates{EntityIDs: f.live}, Reach: &reqmap.Reach{EntityIDs: f.reach[`{"area_id":["hall"]}`]}, Registries: f.reg}); !slices.Equal(res.Strings(), want) {
 		t.Errorf("the request layer maps the same call to %q", res.Strings())
 	}

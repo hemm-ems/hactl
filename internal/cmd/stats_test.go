@@ -19,6 +19,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // ---------------------------------------------------------------------------
@@ -861,7 +862,7 @@ func TestStatsClearPlanIsWhatTheRequestLayerMaps(t *testing.T) {
 		for i, id := range ids {
 			raw[i] = id
 		}
-		res := reqmap.Classify(reqmap.Request{Transport: reqmap.WS, Type: "recorder/clear_statistics",
+		res := reqmap.Classify(request.Request{Transport: request.WS, Type: "recorder/clear_statistics",
 			Params: map[string]any{"statistic_ids": raw}}, &reqmap.Facts{})
 		var got []string
 		for _, c := range plan.checks {

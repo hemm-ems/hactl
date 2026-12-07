@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 )
 
@@ -113,7 +114,7 @@ func reloadConfigEntry(cs *cascade, data map[string]any, _ *liveIndex, reg *Regi
 		cs.err = refuse("config entry reach unknown", "the registries were not read in this invocation, so the entities %s reloads cannot be named", cs.service)
 		return
 	}
-	devices := map[string]RegistryDevice{}
+	devices := map[string]haapi.DeviceRegistryEntry{}
 	for _, d := range reg.Devices {
 		devices[d.ID] = d
 	}
@@ -168,11 +169,11 @@ func targetedDevices(sel map[string][]any, reg *Registries) []string {
 	areaIDs, floors, labels := set("area_id"), set("floor_id"), set("label_id")
 	for _, a := range reg.Areas {
 		if floors[a.FloorID] && a.FloorID != "" {
-			areaIDs[a.ID] = true
+			areaIDs[a.AreaID] = true
 		}
 		for _, l := range a.Labels {
 			if labels[l] {
-				areaIDs[a.ID] = true
+				areaIDs[a.AreaID] = true
 			}
 		}
 	}

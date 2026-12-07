@@ -23,6 +23,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Enforcement at the CLI (manual "Enforcement (writes)", H-29). label create is
@@ -493,7 +494,7 @@ func TestRequestLayerRefusalEndsTheInvocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refusal := sess.Check(context.Background(), reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}})
+	refusal := sess.Check(context.Background(), request.Request{Transport: request.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}})
 	if refusal == nil {
 		t.Fatal("the denied request was allowed")
 	}
@@ -579,7 +580,7 @@ type coverageRecorder struct {
 
 func (r *coverageRecorder) PlanChecked(cs []reqmap.Check) { r.plan = append(r.plan, cs...) }
 
-func (r *coverageRecorder) RequestChecked(_ reqmap.Request, cs []reqmap.Check) {
+func (r *coverageRecorder) RequestChecked(_ request.Request, cs []reqmap.Check) {
 	r.requests = append(r.requests, cs...)
 }
 

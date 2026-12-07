@@ -103,7 +103,7 @@ asymmetry is the whole design.
 | `policy` | the request builders and senders of the hactl binary's packages, and the live cobra tree with an SSA call graph from each command's Run | every request hactl sends carries a policy verdict, and every write command checks its whole plan before its first write (H-29) |
 | `invariant` | `INVARIANTS.md` headings | a universal law is enforced by a gate that quantifies over its set |
 
-Three gates need no manifest, because their failures are never debt:
+Four gates need no manifest, because their failures are never debt:
 
 - `TestInvariantCitationsResolve` — every test named in an "Enforced by:" list
   exists, and every repository path it names (`internal/cmd/ent_test.go`,
@@ -115,6 +115,12 @@ Three gates need no manifest, because their failures are never debt:
   small declared table (`internal/surfaceaudit/layers.go`), imports only
   layers at or below its own, and no product package imports a test-support
   package (D-373). A new package is unclassified until somebody places it.
+- `TestTransportLinksNoPolicyModel` — the transports (`internal/haapi`,
+  `internal/companion`) link neither `internal/policy`,
+  `internal/policy/reqmap` nor `internal/glob`, by any chain of imports
+  (`LinkBans` in the same file, D-390): they carry the request value of the
+  leaf `internal/policy/request` through the `reqgate` seam, and the policy
+  model that decides it sits above them.
 - `TestFilterFlagsAgreeOnCase` — every filter flag answers the same question
   whatever case the caller typed: case-insensitive, the pole D-2
   (`docs/decisions.md`) decided. The gate asserted only *parity* while no pole

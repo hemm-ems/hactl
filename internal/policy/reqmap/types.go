@@ -2,53 +2,13 @@ package reqmap
 
 import (
 	"encoding/json"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 )
-
-// Transport is the family a request belongs to. It decides which rows can name
-// it: a companion request is matched by its logical route only, never as an HA
-// REST path, even though under Ingress both ride the same HTTP transport
-// (D-74).
-type Transport string
-
-// The three request families hactl sends.
-const (
-	// WS is a Home Assistant websocket message.
-	WS Transport = "ws"
-	// REST is a Home Assistant HTTP API request (haapi.Client).
-	REST Transport = "rest"
-	// Companion is a companion add-on request (companion.Client), by logical
-	// route.
-	Companion Transport = "companion"
-)
-
-// Request is one outgoing request, as it will be sent.
-type Request struct {
-	// Transport selects the row family.
-	Transport Transport
-
-	// Type is the websocket message type (WS only).
-	Type string
-	// Params is the websocket message without `type` and `id` (WS only).
-	Params map[string]any
-
-	// Method is the HTTP method (REST and Companion), in any case.
-	Method string
-	// Path is the request path. For REST it is the escaped path as it goes on
-	// the wire (url.URL.EscapedPath); for Companion it is the logical route
-	// (`/v1/config/automation`), never the transport prefix an Ingress URL
-	// carries. A query string after `?` is allowed and is not part of the key.
-	Path string
-	// Query holds query parameters in addition to any in Path.
-	Query url.Values
-	// Body is the request body (REST JSON; companion JSON or YAML text).
-	Body []byte
-}
 
 // Disposition is what the classifier concluded about a request.
 type Disposition int
@@ -289,56 +249,12 @@ type Reach struct {
 	Err       error
 }
 
-// Registries are the registry rows a cascade or a script lookup needs.
+// Registries are the registry rows a cascade or a script lookup needs, as
+// haapi reads them (D-390).
 type Registries struct {
-	Entities []RegistryEntity
-	Devices  []RegistryDevice
-	Areas    []RegistryArea
-}
-
-// RegistryEntity is one entity registry row.
-type RegistryEntity struct {
-	// ID is the registry entry's own id (a uuid). A device action names its
-	// target entity by it (D-137).
-	ID       string
-	EntityID string
-	// DeviceID is the device the entity belongs to; "" for none.
-	DeviceID string
-	// Platform is the integration that provides the entity (`template`,
-	// `input_boolean`, `script`, …): it tells a helper or a template entity
-	// apart from other entities of its domain (D-107).
-	Platform      string
-	UniqueID      string
-	ConfigEntryID string
-	// ConfigSubentryID is the subentry of ConfigEntryID, "" for none: a
-	// device remove takes the entities of its own entry and subentry (D-252).
-	ConfigSubentryID string
-	AreaID           string
-	Labels           []string
-}
-
-// RegistryDevice is one device registry row.
-type RegistryDevice struct {
-	ID            string
-	AreaID        string
-	Labels        []string
-	ConfigEntries []string
-	// ConfigEntryID and ConfigSubentryID are the one entry (and subentry) the
-	// device belongs to, ParentDeviceID the device a child device belongs to
-	// — what a device remove takes with it (D-252).
-	ConfigEntryID    string
-	ConfigSubentryID string
-	ParentDeviceID   string
-	// Identifiers are the device's [domain, id] pairs: a ZHA device's IEEE
-	// address is one, the address zha.remove names it by (D-291).
-	Identifiers [][]string
-}
-
-// RegistryArea is one area registry row.
-type RegistryArea struct {
-	ID      string
-	FloorID string
-	Labels  []string
+	Entities []haapi.EntityRegistryEntry
+	Devices  []haapi.DeviceRegistryEntry
+	Areas    []haapi.AreaEntry
 }
 
 // StoredDashboard is a dashboard config as read in this invocation. A nil

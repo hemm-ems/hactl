@@ -12,17 +12,17 @@ import (
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 type countingGate struct {
 	mu       sync.Mutex
-	checks   []reqmap.Request
+	checks   []request.Request
 	observed int
 	refuse   bool
 }
 
-func (g *countingGate) Check(_ context.Context, r reqmap.Request) error {
+func (g *countingGate) Check(_ context.Context, r request.Request) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.checks = append(g.checks, r)
@@ -32,15 +32,15 @@ func (g *countingGate) Check(_ context.Context, r reqmap.Request) error {
 	return nil
 }
 
-func (g *countingGate) CheckHop(context.Context, reqmap.Request, reqmap.Request) error {
+func (g *countingGate) CheckHop(context.Context, request.Request, request.Request) error {
 	return errors.New("no redirect expected")
 }
 
-func (g *countingGate) Filter(_ context.Context, _ reqmap.Request, resp []byte) ([]byte, error) {
+func (g *countingGate) Filter(_ context.Context, _ request.Request, resp []byte) ([]byte, error) {
 	return resp, nil
 }
 
-func (g *countingGate) Observe(reqmap.Request, []byte) {
+func (g *countingGate) Observe(request.Request, []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.observed++
@@ -81,7 +81,7 @@ func TestCompanionRequestGetsOneVerdictOnEveryTransport(t *testing.T) {
 				t.Fatalf("%d verdicts, want exactly one: %+v", len(g.checks), g.checks)
 			}
 			c := g.checks[0]
-			if c.Transport != reqmap.Companion || c.Method != http.MethodPut || c.Path != "/v1/config/script?dry_run=false&id=morning" {
+			if c.Transport != request.Companion || c.Method != http.MethodPut || c.Path != "/v1/config/script?dry_run=false&id=morning" {
 				t.Errorf("verdict asked for %+v, want the logical route", c)
 			}
 			if g.observed != 1 {
@@ -111,7 +111,7 @@ func TestRefusedCompanionRequestIsNeverSent(t *testing.T) {
 // redirect is the transport's own prefix rule.
 type hopAllowingGate struct{ countingGate }
 
-func (*hopAllowingGate) CheckHop(context.Context, reqmap.Request, reqmap.Request) error { return nil }
+func (*hopAllowingGate) CheckHop(context.Context, request.Request, request.Request) error { return nil }
 
 // TestRedirectOutOfTheIngressPrefixIsRefused (D-74): a same-origin redirect
 // from the companion's Ingress path to a path outside it maps the same logical

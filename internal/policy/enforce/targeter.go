@@ -9,6 +9,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // targeting is whether something that targets a container can switch an
@@ -47,7 +48,7 @@ func (s *Session) askTargeted(ctx context.Context, c container, domain string) t
 	if !ok || s.fetcher == nil {
 		return targeting{targeted: true} // cannot ask: counts as targeting
 	}
-	s.gather(ctx, reqmap.Request{}, needs{live: true, registries: true, services: true})
+	s.gather(ctx, request.Request{}, needs{live: true, registries: true, services: true})
 	rel, err := tf.Related(own(ctx), c.kind, c.id)
 	if err != nil {
 		return targeting{targeted: true}

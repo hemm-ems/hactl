@@ -14,6 +14,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // The idle guard's default window (D-253, Jan 2026-11-26).
@@ -174,9 +175,9 @@ func runDeviceDelete(ctx context.Context, w io.Writer, ref string, idleSet bool)
 
 // deviceRemoveRequest is the websocket message `device delete` sends
 // (haapi.WSClient.DeviceRegistryRemove).
-func deviceRemoveRequest(deviceID string) reqmap.Request {
-	return reqmap.Request{
-		Transport: reqmap.WS,
+func deviceRemoveRequest(deviceID string) request.Request {
+	return request.Request{
+		Transport: request.WS,
 		Type:      "config/device_registry/remove",
 		Params:    map[string]any{"device_id": deviceID},
 	}
@@ -271,20 +272,11 @@ func deviceRemoveAlternative(entry *configEntry) string {
 // deviceRemoveRegistries hands the registries this command read to the
 // cascade the policy row computes, so preview and plan agree by construction.
 func deviceRemoveRegistries(rc *deviceRegistryContext) *reqmap.Registries {
-	reg := &reqmap.Registries{}
-	for _, d := range rc.devices {
-		reg.Devices = append(reg.Devices, reqmap.RegistryDevice{
-			ID: d.ID, ConfigEntryID: d.ConfigEntryID, ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
-		})
-	}
+	reg := &reqmap.Registries{Devices: rc.devices}
 	// Only an entity on a device can go with one: walk the devices, in the
 	// registry's order, and each one's entities.
 	for _, d := range rc.devices {
-		for _, e := range rc.entityByID[d.ID] {
-			reg.Entities = append(reg.Entities, reqmap.RegistryEntity{
-				EntityID: e.EntityID, DeviceID: e.DeviceID, ConfigEntryID: e.ConfigEntryID, ConfigSubentryID: e.ConfigSubentryID,
-			})
-		}
+		reg.Entities = append(reg.Entities, rc.entityByID[d.ID]...)
 	}
 	return reg
 }

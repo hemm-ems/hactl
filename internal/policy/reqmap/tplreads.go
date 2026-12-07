@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 )
 
@@ -810,14 +811,14 @@ func (a *tplAnalysis) registryLookup(fn string, pos []jNode, args jArgs, label s
 func registryScope(fn, id string, reg *Registries) (areas, devices, entities []string, why string) {
 	switch fn {
 	case "area_entities", "area_devices":
-		if !slices.ContainsFunc(reg.Areas, func(r RegistryArea) bool { return r.ID == id }) {
+		if !slices.ContainsFunc(reg.Areas, func(r haapi.AreaEntry) bool { return r.AreaID == id }) {
 			return nil, nil, nil, "with a name or an unknown area"
 		}
 		areas = []string{id}
 	case "floor_entities", "floor_areas":
 		for _, r := range reg.Areas {
 			if r.FloorID == id {
-				areas = append(areas, r.ID)
+				areas = append(areas, r.AreaID)
 			}
 		}
 		if len(areas) == 0 {
@@ -826,7 +827,7 @@ func registryScope(fn, id string, reg *Registries) (areas, devices, entities []s
 	case "label_entities", "label_devices", "label_areas":
 		for _, r := range reg.Areas {
 			if slices.Contains(r.Labels, id) {
-				areas = append(areas, r.ID)
+				areas = append(areas, r.AreaID)
 			}
 		}
 		for _, d := range reg.Devices {

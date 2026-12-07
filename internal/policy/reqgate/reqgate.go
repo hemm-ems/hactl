@@ -22,7 +22,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Gate decides the requests of one command invocation.
@@ -30,24 +30,24 @@ type Gate interface {
 	// Check decides one logical request before it is sent. A non-nil error
 	// refuses it: the request must not be sent, and the error is returned to
 	// the caller as is.
-	Check(ctx context.Context, req reqmap.Request) error
+	Check(ctx context.Context, req request.Request) error
 	// CheckHop decides a redirect hop of a request Check allowed: the hop is
 	// mapped again, and refused when it maps differently (D-74). It records no
 	// second verdict for a hop that maps the same.
-	CheckHop(ctx context.Context, orig, hop reqmap.Request) error
+	CheckHop(ctx context.Context, orig, hop request.Request) error
 	// Observe hands the gate the successful answer to a request it checked,
 	// so a fact this invocation established (a verified automation id, an
 	// options flow's handler, a checked ref/replace dry run, a dashboard's
 	// stored config) can authorise a later request of the same invocation
 	// under the same policy (D-72).
-	Observe(req reqmap.Request, resp []byte)
+	Observe(req request.Request, resp []byte)
 	// Filter is what the caller may decode of a successful answer to a
 	// request Check allowed (W-2, D-138): the answer with the rows the policy
 	// hides dropped and the parts it masks reading `<denied>`, or an error
 	// refusing it when the address only the answer carries is denied. The
 	// client returns the filtered bytes, never the raw ones, so no command
 	// holds a denied value (H-21). Observe still sees the raw answer.
-	Filter(ctx context.Context, req reqmap.Request, resp []byte) ([]byte, error)
+	Filter(ctx context.Context, req request.Request, resp []byte) ([]byte, error)
 }
 
 type ownKey struct{}
@@ -106,7 +106,7 @@ func Current() Gate {
 // prefix the client hangs its routes under, so a redirect hop can be mapped
 // back to a logical route.
 type Checked struct {
-	Request reqmap.Request
+	Request request.Request
 	// WirePath is the escaped path and query the decided request was built
 	// with; a request on the same context with the same method and wire path
 	// is a retry of it.

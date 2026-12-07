@@ -1,6 +1,7 @@
 package reqmap
 
 import (
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 )
 
@@ -26,7 +27,7 @@ func DeviceRemoveCascade(reg *Registries, deviceID string) DeviceRemoval {
 	if reg == nil {
 		return out
 	}
-	owner := map[string]RegistryDevice{}
+	owner := map[string]haapi.DeviceRegistryEntry{}
 	for _, d := range reg.Devices {
 		if d.ID == deviceID {
 			owner[d.ID] = d
@@ -75,7 +76,7 @@ func ConfigEntryRemoveCascade(reg *Registries, entryID string) ConfigEntryRemova
 	if reg == nil {
 		return out
 	}
-	gone := map[string]RegistryDevice{}
+	gone := map[string]haapi.DeviceRegistryEntry{}
 	for _, d := range reg.Devices {
 		owned := d.ConfigEntryID == entryID ||
 			(d.ConfigEntryID == "" && len(d.ConfigEntries) == 1 && d.ConfigEntries[0] == entryID)

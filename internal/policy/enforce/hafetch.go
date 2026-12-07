@@ -255,23 +255,12 @@ func (f *HAFetcher) Registries(ctx context.Context) (*reqmap.Registries, bool, e
 	if err != nil {
 		return nil, false, err
 	}
-	reg := &reqmap.Registries{}
-	for _, e := range ents {
-		reg.Entities = append(reg.Entities, reqmap.RegistryEntity{
-			ID: e.ID, EntityID: e.EntityID, DeviceID: e.DeviceID, UniqueID: e.UniqueID, Platform: e.Platform, ConfigEntryID: e.ConfigEntryID,
-			ConfigSubentryID: e.ConfigSubentryID, AreaID: e.AreaID, Labels: e.Labels,
-		})
+	// A device's config entries are its own read's (DeviceConfigEntries), whose
+	// completeness answers complete.
+	for i := range devs {
+		devs[i].ConfigEntries = devEntries[devs[i].ID]
 	}
-	for _, d := range devs {
-		reg.Devices = append(reg.Devices, reqmap.RegistryDevice{
-			ID: d.ID, AreaID: d.AreaID, Labels: d.Labels, ConfigEntries: devEntries[d.ID],
-			ConfigEntryID: d.ConfigEntryID, ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
-			Identifiers: d.Identifiers,
-		})
-	}
-	for _, a := range areas {
-		reg.Areas = append(reg.Areas, reqmap.RegistryArea{ID: a.AreaID, FloorID: a.FloorID, Labels: a.Labels})
-	}
+	reg := &reqmap.Registries{Entities: ents, Devices: devs, Areas: areas}
 	return reg, complete, nil
 }
 

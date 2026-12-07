@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // ---------------------------------------------------------------------------
@@ -876,12 +877,12 @@ func requestsOfCall(call *ast.CallExpr, fn *ast.FuncDecl, name, dir string, http
 	}
 	if dir == haapiDir && !isBuilder(dir, name) {
 		if m, isB := haapiBuilders[method]; isB {
-			return httpKeys(reqmap.REST, m, call, fn)
+			return httpKeys(request.REST, m, call, fn)
 		}
 	}
 	if dir == companionDir && !isBuilder(dir, name) {
 		if m, isB := companionBuilders[method]; isB {
-			return httpKeys(reqmap.Companion, m, call, fn)
+			return httpKeys(request.Companion, m, call, fn)
 		}
 	}
 	return nil, nil
@@ -1055,7 +1056,7 @@ func supervisorKeys(call *ast.CallExpr, fn *ast.FuncDecl) ([]string, error) {
 	}
 	var keys []string
 	for _, tmpl := range exprTemplates(call.Args[1], fn, 0) {
-		key, ok := reqmap.MatchTemplate(reqmap.WS, m, tmpl)
+		key, ok := reqmap.MatchTemplate(request.WS, m, tmpl)
 		if !ok {
 			key = "ws supervisor/api " + m + " " + tmpl
 		}
@@ -1142,7 +1143,7 @@ func isStringLit(e ast.Expr) bool {
 	return ok && b.Kind == token.STRING
 }
 
-func httpKeys(tr reqmap.Transport, method string, call *ast.CallExpr, fn *ast.FuncDecl) ([]string, error) {
+func httpKeys(tr request.Transport, method string, call *ast.CallExpr, fn *ast.FuncDecl) ([]string, error) {
 	if len(call.Args) < 2 {
 		return nil, fmt.Errorf("request builder called with %d arguments", len(call.Args))
 	}

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
 
@@ -43,7 +44,7 @@ func TestDeviceRemoveCascade(t *testing.T) {
 // helper of this entry sits on it.
 func TestConfigEntryRemoveCascade(t *testing.T) {
 	reg := &reqmap.Registries{
-		Devices: []reqmap.RegistryDevice{
+		Devices: []haapi.DeviceRegistryEntry{
 			{ID: "hub", ConfigEntryID: "ks", ConfigEntries: []string{"ks"}},
 			{ID: "outlet", ConfigEntryID: "ks", ParentDeviceID: "hub"},
 			{ID: "child_other", ConfigEntryID: "other", ParentDeviceID: "hub"},
@@ -51,7 +52,7 @@ func TestConfigEntryRemoveCascade(t *testing.T) {
 			{ID: "old_only", ConfigEntries: []string{"ks"}},
 			{ID: "old_shared", ConfigEntries: []string{"ks", "demo"}},
 		},
-		Entities: []reqmap.RegistryEntity{
+		Entities: []haapi.EntityRegistryEntry{
 			{EntityID: "switch.hub", DeviceID: "hub", ConfigEntryID: "ks"},
 			{EntityID: "sensor.tpl_on_hub", DeviceID: "hub", ConfigEntryID: "tpl"},
 			{EntityID: "sensor.ks_loose", ConfigEntryID: "ks"},

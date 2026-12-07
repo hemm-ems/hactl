@@ -7,7 +7,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 var liveStates = &reqmap.LiveStates{EntityIDs: []string{
@@ -224,7 +226,7 @@ var serviceVectors = []vector{
 		facts: &reqmap.Facts{
 			Live:  &reqmap.LiveStates{EntityIDs: []string{"script.good_morning", "script.morning"}},
 			Reach: &reqmap.Reach{EntityIDs: []string{"script.morning"}},
-			Registries: &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+			Registries: &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 				{EntityID: "script.good_morning", UniqueID: "gm"},
 				{EntityID: "script.morning", UniqueID: "m"},
 			}},
@@ -238,7 +240,7 @@ var serviceVectors = []vector{
 		facts: &reqmap.Facts{
 			Live:  &reqmap.LiveStates{EntityIDs: []string{"script.good_morning", "script.morning"}},
 			Reach: &reqmap.Reach{EntityIDs: []string{"script.good_morning"}},
-			Registries: &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+			Registries: &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 				{EntityID: "script.morning", UniqueID: "m"},
 				{EntityID: "script.good_morning", UniqueID: "gm"},
 			}},
@@ -308,7 +310,7 @@ var serviceVectors = []vector{
 				"automation.heating_control", "automation.no_id", "script.prod_disarm", "input_boolean.alarm_armed",
 				"input_boolean.renamed", "lock.front_door", "sensor.not_a_helper",
 			}},
-			Registries: &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+			Registries: &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 				{EntityID: "script.prod_disarm", UniqueID: "prod_disarm", Platform: "script"},
 				{EntityID: "input_boolean.alarm_armed", UniqueID: "alarm_armed", Platform: "input_boolean"},
 				{EntityID: "input_boolean.renamed", UniqueID: "guest_mode", Platform: "input_boolean"},
@@ -421,7 +423,7 @@ func TestReachQuery(t *testing.T) {
 			t.Errorf("%s: ReachQuery = %s, want %s", c.name, gj, wj)
 		}
 	}
-	for _, req := range []reqmap.Request{
+	for _, req := range []request.Request{
 		rest("GET", "/api/services/light/turn_on", ""),
 		rest("POST", "/api/template", "{}"),
 		rest("POST", "/api/services/light/../turn_on", "{}"),

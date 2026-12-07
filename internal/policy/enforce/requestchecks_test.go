@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 func checkStrings(cs []reqmap.Check) []string {
@@ -26,13 +28,13 @@ func checkStrings(cs []reqmap.Check) []string {
 // answer, asked once — and a holder the registries name is in it.
 func TestRequestChecksIsTheRequestLayersMapping(t *testing.T) {
 	f := &fakeFetcher{reg: &reqmap.Registries{
-		Entities: []reqmap.RegistryEntity{{EntityID: "light.a", Labels: []string{"night"}}, {EntityID: "light.b"}},
-		Devices:  []reqmap.RegistryDevice{{ID: "d1", Labels: []string{"night"}, ConfigEntries: []string{}}},
-		Areas:    []reqmap.RegistryArea{{ID: "hall", Labels: []string{"night", "x"}}},
+		Entities: []haapi.EntityRegistryEntry{{EntityID: "light.a", Labels: []string{"night"}}, {EntityID: "light.b"}},
+		Devices:  []haapi.DeviceRegistryEntry{{ID: "d1", Labels: []string{"night"}, ConfigEntries: []string{}}},
+		Areas:    []haapi.AreaEntry{{AreaID: "hall", Labels: []string{"night", "x"}}},
 	}, complete: true}
 	rec := &recorder{}
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a: {}\n", f, withRecorder(rec))
-	req := reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/delete", Params: map[string]any{"label_id": "night"}}
+	req := request.Request{Transport: request.WS, Type: "config/label_registry/delete", Params: map[string]any{"label_id": "night"}}
 
 	planned, denial := s.RequestChecks(context.Background(), req)
 	if denial != nil {
@@ -60,10 +62,10 @@ func TestRequestChecksIsTheRequestLayersMapping(t *testing.T) {
 func TestRequestChecksWithoutAnAnswerIsASuperset(t *testing.T) {
 	for name, f := range map[string]*fakeFetcher{
 		"no answer":           {regErr: context.DeadlineExceeded},
-		"incomplete registry": {reg: &reqmap.Registries{Devices: []reqmap.RegistryDevice{{ID: "d1"}}}, complete: false},
+		"incomplete registry": {reg: &reqmap.Registries{Devices: []haapi.DeviceRegistryEntry{{ID: "d1"}}}, complete: false},
 	} {
 		s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a: {}\n", f)
-		req := reqmap.Request{Transport: reqmap.REST, Method: "DELETE", Path: "/api/config/config_entries/entry/e1"}
+		req := request.Request{Transport: request.REST, Method: "DELETE", Path: "/api/config/config_entries/entry/e1"}
 		planned, denial := s.RequestChecks(context.Background(), req)
 		if denial != nil {
 			t.Fatalf("%s: %+v", name, denial)
@@ -81,12 +83,12 @@ func TestRequestChecksWithoutAnAnswerIsASuperset(t *testing.T) {
 func TestRequestChecksRefusesWhatItCannotPlan(t *testing.T) {
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a: {}\n", &fakeFetcher{reg: &reqmap.Registries{}, complete: true})
 	for _, tc := range []struct {
-		req  reqmap.Request
+		req  request.Request
 		rule string
 	}{
-		{reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/delete", Params: map[string]any{"label_id": "a\u200bb"}}, "fail-closed: unmappable"},
-		{reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/list"}, "fail-closed: unmapped request ws config/label_registry/list"},
-		{reqmap.Request{Transport: reqmap.WS, Type: "no/such_type"}, "fail-closed: unmapped request ws no/such_type"},
+		{request.Request{Transport: request.WS, Type: "config/label_registry/delete", Params: map[string]any{"label_id": "a\u200bb"}}, "fail-closed: unmappable"},
+		{request.Request{Transport: request.WS, Type: "config/label_registry/list"}, "fail-closed: unmapped request ws config/label_registry/list"},
+		{request.Request{Transport: request.WS, Type: "no/such_type"}, "fail-closed: unmapped request ws no/such_type"},
 	} {
 		planned, denial := s.RequestChecks(context.Background(), tc.req)
 		if denial == nil || len(planned) != 0 || !strings.HasPrefix(denial.Rule, tc.rule) {
@@ -103,10 +105,10 @@ func withRecorder(r enforce.Recorder) func(*enforce.Options) {
 // config entry reload names the entities it resets from the registries —
 // only from a complete read; an incomplete one refuses.
 func TestRequestChecksReloadConfigEntryNeedsCompleteRegistries(t *testing.T) {
-	reg := &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+	reg := &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "light.a", ConfigEntryID: "ce1"}, {EntityID: "light.b", ConfigEntryID: "ce2"},
 	}}
-	req := reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/homeassistant/reload_config_entry",
+	req := request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/homeassistant/reload_config_entry",
 		Body: []byte(`{"entry_id":"ce1"}`)}
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a: {}\n", &fakeFetcher{reg: reg, complete: true, live: []string{"light.a", "light.b"}})
 	planned, denial := s.RequestChecks(context.Background(), req)
@@ -136,7 +138,7 @@ profiles:
       "entity:light.b": [read]
 `
 	s, _ := newSession(t, pol, &fakeFetcher{reg: &reqmap.Registries{}, complete: true, live: []string{"light.a", "light.b"}})
-	req := reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/template",
+	req := request.Request{Transport: request.REST, Method: "POST", Path: "/api/template",
 		Body: []byte(`{"template":"{{ states.light | count }}"}`)}
 	err := s.Check(context.Background(), req)
 	var ref *enforce.DeniedError
@@ -180,7 +182,7 @@ profiles:
 		t.Helper()
 		s, _ := newSession(t, pol, f)
 		body, _ := json.Marshal(map[string]string{"template": tpl})
-		return s.Check(context.Background(), reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/template", Body: body})
+		return s.Check(context.Background(), request.Request{Transport: request.REST, Method: "POST", Path: "/api/template", Body: body})
 	}
 	refusedBy := func(err error, resource, rule string) bool {
 		var ref *enforce.DeniedError
@@ -285,7 +287,7 @@ profiles:
 	call := func(f enforce.Fetcher, service, body string) error {
 		t.Helper()
 		s, _ := newSession(t, pol, f)
-		return s.Check(context.Background(), reqmap.Request{Transport: reqmap.REST, Method: "POST",
+		return s.Check(context.Background(), request.Request{Transport: request.REST, Method: "POST",
 			Path: "/api/services/homeassistant/" + service, Body: []byte(body)})
 	}
 	refusedForLock := func(err error) bool {

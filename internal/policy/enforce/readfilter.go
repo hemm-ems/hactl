@@ -14,6 +14,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Read enforcement (W-2, D-138..D-147). A read is decided twice: before it is
@@ -177,7 +178,7 @@ func TemplateRead(pol *policy.Policy, r policy.Resource, v policy.Verdict) polic
 
 // checkRead decides what a read names itself, before it is sent (D-138).
 // Reads are not audited (D-146).
-func (s *Session) checkRead(req reqmap.Request, res reqmap.Result) error {
+func (s *Session) checkRead(req request.Request, res reqmap.Result) error {
 	ref := s.newDenial(LayerRequest, s.dryRun, describe(req))
 	ref.Read = true
 	ref.Checked = len(res.Checks)
@@ -219,7 +220,7 @@ func (s *Session) checkRead(req reqmap.Request, res reqmap.Result) error {
 // layer, so the command asks here, under the same read rules, and a denial
 // is refused like any read (D-155). Reads are not audited (D-146).
 func (s *Session) CheckCachedRead(checks []reqmap.Check) error {
-	return s.checkRead(reqmap.Request{Transport: "cache", Method: "GET", Path: "ids.json"}, reqmap.Result{Checks: checks})
+	return s.checkRead(request.Request{Transport: "cache", Method: "GET", Path: "ids.json"}, reqmap.Result{Checks: checks})
 }
 
 // refuseRead records a refused read. It is not the invocation's refusal (a
@@ -242,7 +243,7 @@ func (s *Session) refuseRead(ref *DeniedError) error {
 }
 
 // Filter implements reqgate.Gate: the answer to a read, filtered (D-138).
-func (s *Session) Filter(ctx context.Context, req reqmap.Request, resp []byte) ([]byte, error) {
+func (s *Session) Filter(ctx context.Context, req request.Request, resp []byte) ([]byte, error) {
 	if isOwn(ctx) {
 		return resp, nil // the session's own question
 	}
@@ -756,7 +757,7 @@ func (f *answerFilter) traceValuesDenied(o map[string]json.RawMessage) bool {
 		domain = "automation"
 	}
 	doc, unexpanded := reqmap.ExpandBlueprints(doc, domain, s.blueprintReader(f.ctx))
-	s.gather(f.ctx, reqmap.Request{}, needs{live: true, registries: true})
+	s.gather(f.ctx, request.Request{}, needs{live: true, registries: true})
 	s.mu.Lock()
 	var live *reqmap.LiveStates
 	var reg *reqmap.Registries

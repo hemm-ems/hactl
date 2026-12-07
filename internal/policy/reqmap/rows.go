@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hemm-ems/hactl/internal/policy"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // supervisorType is the websocket type of Home Assistant's generic Supervisor
@@ -15,7 +16,7 @@ const supervisorType = "supervisor/api"
 // row is one line of dev/surfaces/policy.manifest's request half.
 type row struct {
 	key       string
-	transport Transport
+	transport request.Transport
 	wsType    string   // WS rows
 	method    string   // HTTP rows and supervisor rows
 	tmpl      []string // HTTP and supervisor rows: path segments, `{name}` placeholders
@@ -32,22 +33,22 @@ type row struct {
 func (r *row) mutating() bool { return r.disp == Write }
 
 func wsRow(typ string, disp Disposition, fn mapper) *row {
-	return &row{key: "ws " + typ, transport: WS, wsType: typ, disp: disp, mapFn: fn}
+	return &row{key: "ws " + typ, transport: request.WS, wsType: typ, disp: disp, mapFn: fn}
 }
 
 func supRow(method, endpoint string, why string) *row {
 	return &row{
-		key: "ws " + supervisorType + " " + method + " " + endpoint, transport: WS, wsType: supervisorType,
+		key: "ws " + supervisorType + " " + method + " " + endpoint, transport: request.WS, wsType: supervisorType,
 		method: method, tmpl: splitPath(endpoint), disp: Exempt, why: why,
 	}
 }
 
 func restRow(method, tmpl string, disp Disposition, fn mapper) *row {
-	return &row{key: "rest " + method + " " + tmpl, transport: REST, method: method, tmpl: splitPath(tmpl), disp: disp, mapFn: fn}
+	return &row{key: "rest " + method + " " + tmpl, transport: request.REST, method: method, tmpl: splitPath(tmpl), disp: disp, mapFn: fn}
 }
 
 func compRow(method, route string, disp Disposition, fn mapper) *row {
-	return &row{key: "companion " + method + " " + route, transport: Companion, method: method, tmpl: splitPath(route), disp: disp, mapFn: fn}
+	return &row{key: "companion " + method + " " + route, transport: request.Companion, method: method, tmpl: splitPath(route), disp: disp, mapFn: fn}
 }
 
 // shownAnswer marks a Write row whose answer a command prints and never
@@ -205,7 +206,7 @@ type RowInfo struct {
 	// Key is the manifest key (`ws <type>`, `rest <METHOD> <template>`, …).
 	Key string
 	// Transport is the row's family.
-	Transport Transport
+	Transport request.Transport
 	// Disposition is Write, Read or Exempt.
 	Disposition Disposition
 }
@@ -232,14 +233,14 @@ func Rows() []RowInfo {
 // wherever tmpl has one (`{…}`, whatever its name). The closure gate uses it to
 // key a path the source builds by concatenation: the source's names for the
 // dynamic parts are its own, the row's are the contract's.
-func MatchTemplate(transport Transport, method, tmpl string) (string, bool) {
+func MatchTemplate(transport request.Transport, method, tmpl string) (string, bool) {
 	var rows []*row
 	switch transport {
-	case REST:
+	case request.REST:
 		rows = restRows
-	case Companion:
+	case request.Companion:
 		rows = companionRows
-	case WS:
+	case request.WS:
 		rows = supervisorRows
 	}
 	segs := splitPath(strings.SplitN(tmpl, "?", 2)[0])

@@ -10,6 +10,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // The typed write commands' plans (manual, Enforcement: "What each write
@@ -368,7 +369,7 @@ func TestTypedPlansReadBodiesAsTheRequestLayerDoes(t *testing.T) {
 		cases = append(cases, tc{"script " + body, "/v1/config/script", body, scriptCreatePlan(body)})
 	}
 	for _, c := range cases {
-		res := reqmap.Classify(reqmap.Request{Transport: reqmap.Companion, Method: http.MethodPost, Path: c.path, Body: []byte(c.body)}, &reqmap.Facts{})
+		res := reqmap.Classify(request.Request{Transport: request.Companion, Method: http.MethodPost, Path: c.path, Body: []byte(c.body)}, &reqmap.Facts{})
 		var plan []string
 		for _, ch := range c.plan.checks {
 			plan = append(plan, ch.String())

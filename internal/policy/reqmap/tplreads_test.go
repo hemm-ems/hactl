@@ -9,6 +9,9 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/hemm-ems/hactl/internal/haapi"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // readsOf renders an analysis' reads as `<check>[ whole]`, sorted.
@@ -31,13 +34,13 @@ func tplTestFacts() (*LiveStates, *Registries) {
 		Members:   map[string][]string{"group.g": {"light.a"}},
 	}
 	reg := &Registries{
-		Entities: []RegistryEntity{
+		Entities: []haapi.EntityRegistryEntry{
 			{ID: "uuid-light-a", EntityID: "light.a", DeviceID: "dev1"},
 			{EntityID: "lock.front", AreaID: "kitchen"},
 			{EntityID: "sensor.l", Labels: []string{"lbl"}},
 		},
-		Devices: []RegistryDevice{{ID: "dev1", AreaID: "kitchen"}},
-		Areas:   []RegistryArea{{ID: "kitchen", FloorID: "ground"}},
+		Devices: []haapi.DeviceRegistryEntry{{ID: "dev1", AreaID: "kitchen"}},
+		Areas:   []haapi.AreaEntry{{AreaID: "kitchen", FloorID: "ground"}},
 	}
 	return live, reg
 }
@@ -278,18 +281,18 @@ func TestTemplateEvalChecks(t *testing.T) {
 	if _, ok := TemplateEvalChecks("{{ states.light | list }}", nil, nil); ok {
 		t.Error("states.light without the live set: named")
 	}
-	r := Classify(Request{Transport: REST, Method: "POST", Path: "/api/template", Body: []byte(`{"template":"{{ is_state('sun.sun','below_horizon') }}"}`)},
+	r := Classify(request.Request{Transport: request.REST, Method: "POST", Path: "/api/template", Body: []byte(`{"template":"{{ is_state('sun.sun','below_horizon') }}"}`)},
 		&Facts{Live: live, Registries: reg})
 	if r.Disposition != Read || len(r.Checks) != 1 || r.Checks[0].String() != "read entity:sun.sun/state" {
 		t.Errorf("POST /api/template is_state: %v %v", r.Disposition, r.Checks)
 	}
-	r = Classify(Request{Transport: REST, Method: "POST", Path: "/api/template", Body: []byte(`{"template":"{{ now().hour }}"}`)}, nil)
+	r = Classify(request.Request{Transport: request.REST, Method: "POST", Path: "/api/template", Body: []byte(`{"template":"{{ now().hour }}"}`)}, nil)
 	if r.Disposition != Read || len(r.Checks) != 0 {
 		t.Errorf("POST /api/template now().hour: %v %v", r.Disposition, r.Checks)
 	}
 	// What hactl cannot name, and a body it cannot decode, read system:template.
 	for _, body := range []string{`{"template":"{{ device_attr('a','b') }}"}`, `{"template":5}`, `{}`, `not json`} {
-		r = Classify(Request{Transport: REST, Method: "POST", Path: "/api/template", Body: []byte(body)}, nil)
+		r = Classify(request.Request{Transport: request.REST, Method: "POST", Path: "/api/template", Body: []byte(body)}, nil)
 		if len(r.Checks) != 1 || r.Checks[0].String() != "read system:template" {
 			t.Errorf("POST /api/template %s: %v %v", body, r.Disposition, r.Checks)
 		}

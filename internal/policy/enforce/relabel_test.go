@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // targetFetcher answers search/related and the config grep from tables.
@@ -55,14 +57,14 @@ profiles:
 
 func relabelRegistries() *reqmap.Registries {
 	return &reqmap.Registries{
-		Entities: []reqmap.RegistryEntity{
+		Entities: []haapi.EntityRegistryEntry{
 			{EntityID: "input_boolean.guard", Labels: []string{"old"}},
 			{EntityID: "light.hall", DeviceID: "dev1", Labels: []string{"cosy"}},
 			{EntityID: "input_boolean.dev_guard", DeviceID: "dev1"},
 			{EntityID: "input_boolean.own_area", DeviceID: "dev1", AreaID: "kitchen"},
 		},
-		Devices: []reqmap.RegistryDevice{{ID: "dev1", AreaID: "hall"}},
-		Areas:   []reqmap.RegistryArea{{ID: "hall"}, {ID: "kitchen"}, {ID: "garden", FloorID: "ground", Labels: []string{"outside"}}},
+		Devices: []haapi.DeviceRegistryEntry{{ID: "dev1", AreaID: "hall"}},
+		Areas:   []haapi.AreaEntry{{AreaID: "hall"}, {AreaID: "kitchen"}, {AreaID: "garden", FloorID: "ground", Labels: []string{"outside"}}},
 	}
 }
 
@@ -267,8 +269,8 @@ func TestRequestLayerChecksARelabel(t *testing.T) {
 		return &targetFetcher{fakeFetcher: fakeFetcher{reg: relabelRegistries(), complete: true},
 			related: map[string]map[string][]string{"label:cosy": {"automation": {"automation.pg_label"}}}, grepErr: enforce.ErrNoCompanion}
 	}
-	upd := func(params map[string]any) reqmap.Request {
-		return reqmap.Request{Transport: reqmap.WS, Type: "config/entity_registry/update", Params: params}
+	upd := func(params map[string]any) request.Request {
+		return request.Request{Transport: request.WS, Type: "config/entity_registry/update", Params: params}
 	}
 	s, _ := newSession(t, relabelPolicy, newF())
 	err := s.Check(context.Background(), upd(map[string]any{"entity_id": "input_boolean.guard", "labels": []any{"old", "cosy"}}))
@@ -281,7 +283,7 @@ func TestRequestLayerChecksARelabel(t *testing.T) {
 		t.Errorf("labelling the guard into an untargeted label: Check = %v, want allowed", err)
 	}
 	s, _ = newSession(t, relabelPolicy, newF())
-	dev := reqmap.Request{Transport: reqmap.WS, Type: "config/device_registry/update", Params: map[string]any{"device_id": "dev1", "labels": []any{"cosy"}}}
+	dev := request.Request{Transport: request.WS, Type: "config/device_registry/update", Params: map[string]any{"device_id": "dev1", "labels": []any{"cosy"}}}
 	if err := s.Check(context.Background(), dev); !errors.As(err, &ref) || !slices.ContainsFunc(ref.Denied, func(d enforce.Denial) bool {
 		return d.Resource == "entity:input_boolean.dev_guard" && d.Verb == "control"
 	}) {
@@ -289,7 +291,7 @@ func TestRequestLayerChecksARelabel(t *testing.T) {
 	}
 	s, _ = newSession(t, strings.Replace(relabelPolicy, "    allow:\n", "    allow:\n      \"area:*\": [delete]\n", 1), &targetFetcher{fakeFetcher: fakeFetcher{reg: relabelRegistries(), complete: true},
 		related: map[string]map[string][]string{"area:hall": {"script": {"script.pg_hall"}}}, grepErr: enforce.ErrNoCompanion})
-	del := reqmap.Request{Transport: reqmap.WS, Type: "config/area_registry/delete", Params: map[string]any{"area_id": "kitchen"}}
+	del := request.Request{Transport: request.WS, Type: "config/area_registry/delete", Params: map[string]any{"area_id": "kitchen"}}
 	if err := s.Check(context.Background(), del); !errors.As(err, &ref) || !slices.ContainsFunc(ref.Denied, func(d enforce.Denial) bool {
 		return d.Resource == "entity:input_boolean.own_area" && d.Verb == "control"
 	}) {
@@ -353,7 +355,7 @@ profiles:
 	newF := func(withServices bool) affectFetcher {
 		tf := &targetFetcher{
 			fakeFetcher: fakeFetcher{
-				reg: &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+				reg: &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 					{EntityID: "lock.front_door"}, {EntityID: "light.hall"},
 					{EntityID: "script.hall_lock", UniqueID: "hall_lock"},
 				}}, complete: true,
@@ -451,7 +453,7 @@ profiles:
 
 	// The refusal names the targeter after its rule.
 	s, _ := newSession(t, pol, newF(true))
-	err := s.Check(context.Background(), reqmap.Request{Transport: reqmap.WS, Type: "config/entity_registry/update",
+	err := s.Check(context.Background(), request.Request{Transport: request.WS, Type: "config/entity_registry/update",
 		Params: map[string]any{"entity_id": "lock.front_door", "area_id": "hallway"}})
 	if !strings.Contains(refusalText(err), `control entity:lock.front_door — deny "entity:lock.front_door" [control] (line 6) (because automation.hallway_area_lock targets area:hallway)`) {
 		t.Errorf("refusal: %v\n%s", err, refusalText(err))

@@ -6,26 +6,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
-func ws(typ string, params map[string]any) reqmap.Request {
-	return reqmap.Request{Transport: reqmap.WS, Type: typ, Params: params}
+func ws(typ string, params map[string]any) request.Request {
+	return request.Request{Transport: request.WS, Type: typ, Params: params}
 }
 
-func rest(method, path, body string) reqmap.Request {
-	return reqmap.Request{Transport: reqmap.REST, Method: method, Path: path, Body: []byte(body)}
+func rest(method, path, body string) request.Request {
+	return request.Request{Transport: request.REST, Method: method, Path: path, Body: []byte(body)}
 }
 
-func comp(method, path, body string) reqmap.Request {
-	return reqmap.Request{Transport: reqmap.Companion, Method: method, Path: path, Body: []byte(body)}
+func comp(method, path, body string) request.Request {
+	return request.Request{Transport: request.Companion, Method: method, Path: path, Body: []byte(body)}
 }
 
 // vector is one request in, one classification out.
 type vector struct {
 	name   string
-	req    reqmap.Request
+	req    request.Request
 	facts  *reqmap.Facts
 	disp   reqmap.Disposition
 	row    string   // expected row key ("" for unmapped)
@@ -66,19 +68,19 @@ func checkVector(t *testing.T, v vector) {
 }
 
 var registries = &reqmap.Registries{
-	Entities: []reqmap.RegistryEntity{
+	Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "light.kitchen", UniqueID: "u-kitchen", ConfigEntryID: "E1", AreaID: "kitchen", Labels: []string{"night"}},
 		{EntityID: "lock.front_door", UniqueID: "u-lock", ConfigEntryID: "E2", Labels: []string{"night", "secure"}},
 		{EntityID: "script.morning", UniqueID: "morning_routine"},
 		{EntityID: "script.unregistered_uid"},
 	},
-	Devices: []reqmap.RegistryDevice{
+	Devices: []haapi.DeviceRegistryEntry{
 		{ID: "dev1", AreaID: "kitchen", Labels: []string{"night"}, ConfigEntries: []string{"E1", "E9"}},
 		{ID: "dev2", ConfigEntries: []string{"E2"}},
 	},
-	Areas: []reqmap.RegistryArea{
-		{ID: "kitchen", FloorID: "ground", Labels: []string{"night"}},
-		{ID: "attic", FloorID: "top"},
+	Areas: []haapi.AreaEntry{
+		{AreaID: "kitchen", FloorID: "ground", Labels: []string{"night"}},
+		{AreaID: "attic", FloorID: "top"},
 	},
 }
 
@@ -87,14 +89,14 @@ var registries = &reqmap.Registries{
 // strip (detached, not deleted); an entity of the strip's entry but another
 // subentry (detached too); and an unrelated device.
 var deviceRemoveRegistries = &reqmap.Registries{
-	Entities: []reqmap.RegistryEntity{
+	Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "switch.strip", DeviceID: "strip", ConfigEntryID: "KS"},
 		{EntityID: "switch.outlet1", DeviceID: "outlet1", ConfigEntryID: "KS"},
 		{EntityID: "sensor.attached", DeviceID: "strip", ConfigEntryID: "TPL"},
 		{EntityID: "sensor.other_sub", DeviceID: "strip", ConfigEntryID: "KS", ConfigSubentryID: "SUB"},
 		{EntityID: "light.elsewhere", DeviceID: "lamp", ConfigEntryID: "KS"},
 	},
-	Devices: []reqmap.RegistryDevice{
+	Devices: []haapi.DeviceRegistryEntry{
 		{ID: "strip", ConfigEntryID: "KS", ConfigEntries: []string{"KS"}},
 		{ID: "outlet1", ConfigEntryID: "KS", ParentDeviceID: "strip"},
 		{ID: "lamp", ConfigEntryID: "KS", ConfigEntries: []string{"KS"}},
@@ -914,7 +916,7 @@ func TestUnmappedRequests(t *testing.T) {
 		{name: "a companion PUT the deleted client method sent", req: comp("PUT", "/v1/config/file?path=a.yaml", "x: 1"), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request companion PUT /v1/config/file"},
 		{name: "a companion reload hactl never calls", req: comp("POST", "/v1/ha/reload/automation", ""), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
 		{name: "a companion helper PUT hactl never calls", req: comp("PUT", "/v1/config/helper?id=x", "{}"), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
-		{name: "an unknown transport", req: reqmap.Request{Transport: "smoke-signal"}, disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
+		{name: "an unknown transport", req: request.Request{Transport: "smoke-signal"}, disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
 	} {
 		checkVector(t, v)
 	}
@@ -978,19 +980,19 @@ func TestWholePathRule(t *testing.T) {
 // the placeholder names are the row's, not the source's.
 func TestMatchTemplate(t *testing.T) {
 	for _, c := range []struct {
-		tr           reqmap.Transport
+		tr           request.Transport
 		method, tmpl string
 		want         string
 		ok           bool
 	}{
-		{reqmap.REST, "POST", "/api/services/{d}/{s}?return_response=true", "rest POST /api/services/{domain}/{service}", true},
-		{reqmap.REST, "get", "/api/states/{entityID}", "rest GET /api/states/{entity_id}", true},
-		{reqmap.REST, "GET", "/api/states", "rest GET /api/states", true},
-		{reqmap.REST, "GET", "/api/{x}", "", false},
-		{reqmap.REST, "DELETE", "/api/states/{e}", "", false},
-		{reqmap.WS, "GET", "/addons/{s}/info", "ws supervisor/api GET /addons/{slug}/info", true},
-		{reqmap.Companion, "PUT", "/v1/config/script", "companion PUT /v1/config/script", true},
-		{reqmap.Companion, "PUT", "/v1/config/file", "", false},
+		{request.REST, "POST", "/api/services/{d}/{s}?return_response=true", "rest POST /api/services/{domain}/{service}", true},
+		{request.REST, "get", "/api/states/{entityID}", "rest GET /api/states/{entity_id}", true},
+		{request.REST, "GET", "/api/states", "rest GET /api/states", true},
+		{request.REST, "GET", "/api/{x}", "", false},
+		{request.REST, "DELETE", "/api/states/{e}", "", false},
+		{request.WS, "GET", "/addons/{s}/info", "ws supervisor/api GET /addons/{slug}/info", true},
+		{request.Companion, "PUT", "/v1/config/script", "companion PUT /v1/config/script", true},
+		{request.Companion, "PUT", "/v1/config/file", "", false},
 	} {
 		got, ok := reqmap.MatchTemplate(c.tr, c.method, c.tmpl)
 		if got != c.want || ok != c.ok {
@@ -1117,8 +1119,8 @@ func TestADryRunIsMappedAsTheRealWrite(t *testing.T) {
 // owner's `agent add`, which runs without a policy session; under any session
 // the request is refused whatever the policy says (D-149, D-160).
 func TestOwnerOnlyRowRefusesUnderEveryPolicy(t *testing.T) {
-	res := reqmap.Classify(reqmap.Request{
-		Transport: reqmap.WS, Type: "auth/long_lived_access_token",
+	res := reqmap.Classify(request.Request{
+		Transport: request.WS, Type: "auth/long_lived_access_token",
 		Params: map[string]any{"client_name": "hactl agent x", "lifespan": 3650},
 	}, nil)
 	if res.Disposition != reqmap.Unmappable || !res.Refused() || res.Row != "ws auth/long_lived_access_token" ||

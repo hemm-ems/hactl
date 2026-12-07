@@ -15,6 +15,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // The read half of the request layer (W-2), held to
@@ -47,8 +48,8 @@ type vecReadRequest struct {
 	Body      string         `json:"body"`
 }
 
-func (r vecReadRequest) build() reqmap.Request {
-	req := reqmap.Request{Transport: reqmap.Transport(r.Transport), Method: r.Method, Path: r.Path}
+func (r vecReadRequest) build() request.Request {
+	req := request.Request{Transport: request.Transport(r.Transport), Method: r.Method, Path: r.Path}
 	if r.Body != "" {
 		req.Body = []byte(r.Body)
 	}
@@ -250,7 +251,7 @@ profiles:
       "entity:lock.*": [read]
       "entity:sensor.x/attr/secret": [read]
 `, nil)
-	req := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}
+	req := request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}
 	in := `[{"entity_id":"lock.a","state":"x"},{"entity_id":"sensor.x","state":"1.10","attributes":{"secret":1,"p":1.10,"q":0.50,"big":12345678901234567890}}]`
 	out, err := s.Filter(context.Background(), req, []byte(in))
 	if err != nil {
@@ -278,18 +279,18 @@ profiles:
       "entity:lock.*": [read]
 `, nil)
 	for _, c := range []struct {
-		req    reqmap.Request
+		req    request.Request
 		answer string
 	}{
-		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}, `{"entity_id":"lock.a"}`},
-		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}, `["lock.a"]`},
-		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/history/period/x"}, `[{"entity_id":"lock.a"}]`},
-		{reqmap.Request{Transport: reqmap.WS, Type: "recorder/statistics_during_period", Params: map[string]any{}}, `[]`},
-		{reqmap.Request{Transport: reqmap.WS, Type: "recorder/validate_statistics", Params: map[string]any{}}, `[]`},
-		{reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/config/helpers"}, `[]`},
-		{reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/config/helpers"}, `{"helpers":{"a":1}}`},
-		{reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/services"}, `[{"domain":"x","services":[]}]`},
-		{reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/ref/scan"}, `{"hits":[1]}`},
+		{request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}, `{"entity_id":"lock.a"}`},
+		{request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}, `["lock.a"]`},
+		{request.Request{Transport: request.REST, Method: "GET", Path: "/api/history/period/x"}, `[{"entity_id":"lock.a"}]`},
+		{request.Request{Transport: request.WS, Type: "recorder/statistics_during_period", Params: map[string]any{}}, `[]`},
+		{request.Request{Transport: request.WS, Type: "recorder/validate_statistics", Params: map[string]any{}}, `[]`},
+		{request.Request{Transport: request.Companion, Method: "GET", Path: "/v1/config/helpers"}, `[]`},
+		{request.Request{Transport: request.Companion, Method: "GET", Path: "/v1/config/helpers"}, `{"helpers":{"a":1}}`},
+		{request.Request{Transport: request.REST, Method: "GET", Path: "/api/services"}, `[{"domain":"x","services":[]}]`},
+		{request.Request{Transport: request.Companion, Method: "GET", Path: "/v1/ref/scan"}, `{"hits":[1]}`},
 	} {
 		_, err := s.Filter(context.Background(), c.req, []byte(c.answer))
 		var ref *enforce.DeniedError
@@ -359,12 +360,12 @@ profiles:
 		t.Fatalf("plan: %v, want delete dashboard:main/views/secret refused by %q", err, enforce.RuleUnreadViewDelete)
 	}
 	// The request layer diffs the save against the same stored config.
-	save := reqmap.Request{Transport: reqmap.WS, Type: "lovelace/config/save", Params: map[string]any{"url_path": "main", "config": map[string]any{"views": []any{map[string]any{"path": "home"}}}}}
+	save := request.Request{Transport: request.WS, Type: "lovelace/config/save", Params: map[string]any{"url_path": "main", "config": map[string]any{"views": []any{map[string]any{"path": "home"}}}}}
 	if err := s.Check(ctx, save); !errors.As(err, &ref) || ref.Denied[0].Rule != enforce.RuleUnreadViewDelete {
 		t.Fatalf("request: %v, want the same refusal", err)
 	}
 	// A save that keeps the view deletes nothing and passes.
-	keep := reqmap.Request{Transport: reqmap.WS, Type: "lovelace/config/save", Params: map[string]any{"url_path": "main", "config": map[string]any{"views": []any{map[string]any{"path": "home", "title": "x"}, map[string]any{"path": "secret"}}}}}
+	keep := request.Request{Transport: request.WS, Type: "lovelace/config/save", Params: map[string]any{"url_path": "main", "config": map[string]any{"views": []any{map[string]any{"path": "home", "title": "x"}, map[string]any{"path": "secret"}}}}}
 	if err := s.Check(ctx, keep); err != nil {
 		t.Errorf("a save keeping the view: %v", err)
 	}
@@ -384,10 +385,10 @@ profiles:
       "entity:light.a/registry/labels": [edit]
 `
 	ctx := context.Background()
-	one := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states/light.a"}
-	list := reqmap.Request{Transport: reqmap.WS, Type: "config/entity_registry/list"}
+	one := request.Request{Transport: request.REST, Method: "GET", Path: "/api/states/light.a"}
+	list := request.Request{Transport: request.WS, Type: "config/entity_registry/list"}
 	answer := []byte(`[{"entity_id":"light.a","labels":["x"]}]`)
-	unmapped := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/no_such_read"}
+	unmapped := request.Request{Transport: request.REST, Method: "GET", Path: "/api/no_such_read"}
 
 	w, _ := newSession(t, body, nil, func(o *enforce.Options) { o.WriteCommand = true })
 	if err := w.Check(ctx, one); err != nil {
@@ -426,11 +427,11 @@ profiles:
       "entity:sensor.t/attr/secret": [read]
 `, nil)
 	ctx := context.Background()
-	states := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}
-	reg := reqmap.Request{Transport: reqmap.WS, Type: "config/entity_registry/list"}
-	logbook := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/logbook/x"}
+	states := request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}
+	reg := request.Request{Transport: request.WS, Type: "config/entity_registry/list"}
+	logbook := request.Request{Transport: request.REST, Method: "GET", Path: "/api/logbook/x"}
 	for _, c := range []struct {
-		req    reqmap.Request
+		req    request.Request
 		answer string
 	}{
 		{states, `[{"entity_id":"lock.a","state":"x"},{"entity_id":"sensor.t","state":"1","attributes":{"secret":1}}]`},
@@ -453,7 +454,7 @@ profiles:
 func TestFilteringAWriteAsksNothing(t *testing.T) {
 	f := &fakeFetcher{}
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    deny:\n      \"entity:lock.*\": [read]\n", f)
-	req := reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/light/turn_on", Body: []byte(`{"entity_id":"light.a"}`)}
+	req := request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/light/turn_on", Body: []byte(`{"entity_id":"light.a"}`)}
 	answer := []byte(`[{"entity_id":"lock.a","state":"locked"}]`)
 	out, err := s.Filter(context.Background(), req, answer)
 	if err != nil || string(out) != "[]" {
@@ -482,21 +483,21 @@ profiles:
 `
 	for _, c := range []struct {
 		name   string
-		req    reqmap.Request
+		req    request.Request
 		answer string
 		hidden int
 	}{
-		{"four logbook rows of one entity", reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/logbook/x"},
+		{"four logbook rows of one entity", request.Request{Transport: request.REST, Method: "GET", Path: "/api/logbook/x"},
 			`[{"entity_id":"lock.a","state":"on"},{"entity_id":"lock.a","state":"off"},{"entity_id":"lock.a","state":"on"},{"entity_id":"lock.a","state":"off"},{"entity_id":"light.b","state":"on"}]`, 4},
-		{"three history points of one entity", reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/history/period/x"},
+		{"three history points of one entity", request.Request{Transport: request.REST, Method: "GET", Path: "/api/history/period/x"},
 			`[[{"entity_id":"lock.a","state":"on"},{"state":"off"},{"state":"on"}],[{"entity_id":"light.b","state":"on"}]]`, 3},
-		{"two statistics points of one statistic", reqmap.Request{Transport: reqmap.WS, Type: "recorder/statistics_during_period", Params: map[string]any{}},
+		{"two statistics points of one statistic", request.Request{Transport: request.WS, Type: "recorder/statistics_during_period", Params: map[string]any{}},
 			`{"sensor.p":[{"sum":1},{"sum":2}],"sensor.q":[{"sum":3}]}`, 2},
-		{"three traces of one automation", reqmap.Request{Transport: reqmap.WS, Type: "trace/list", Params: map[string]any{"domain": "automation"}},
+		{"three traces of one automation", request.Request{Transport: request.WS, Type: "trace/list", Params: map[string]any{"domain": "automation"}},
 			`[{"domain":"automation","item_id":"prod_x","run_id":"1"},{"domain":"automation","item_id":"prod_x","run_id":"2"},{"domain":"automation","item_id":"prod_x","run_id":"3"},{"domain":"automation","item_id":"ok","run_id":"4"}]`, 3},
-		{"a key hit and a value hit at one path", reqmap.Request{Transport: reqmap.Companion, Method: "GET", Path: "/v1/ref/grep"},
+		{"a key hit and a value hit at one path", request.Request{Transport: request.Companion, Method: "GET", Path: "/v1/ref/grep"},
 			`{"hits":[{"location":"secrets.yaml","path":"a","kind":"key"},{"location":"secrets.yaml","path":"a","kind":"value"}]}`, 2},
-		{"two energy rows naming one statistic", reqmap.Request{Transport: reqmap.WS, Type: "energy/get_prefs"},
+		{"two energy rows naming one statistic", request.Request{Transport: request.WS, Type: "energy/get_prefs"},
 			`{"energy_sources":[{"type":"solar","stat_energy_from":"sensor.p"}],"device_consumption":[{"stat_consumption":"sensor.p"},{"stat_consumption":"sensor.q"}]}`, 2},
 	} {
 		s, _ := newSession(t, body, nil)
@@ -516,7 +517,7 @@ profiles:
 // a string stays hidden (unaddressable, D-141).
 func TestLogbookRowWithoutEntityIsShown(t *testing.T) {
 	s, _ := newSession(t, "version: 1\nactive: a\nprofiles:\n  a:\n    deny:\n      \"entity:lock.*\": [read]\n", nil)
-	logbook := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/logbook/x"}
+	logbook := request.Request{Transport: request.REST, Method: "GET", Path: "/api/logbook/x"}
 	answer := `[{"name":"Home Assistant","message":"started","domain":"homeassistant"},` +
 		`{"name":"Home Assistant","message":"stopped","entity_id":null},` +
 		`{"message":"fired","context_entity_id":"lock.a","context_name":"Front door"},` +
@@ -599,7 +600,7 @@ profiles:
 		return &fakeFetcher{live: []string{"person.anna", "light.hall", "binary_sensor.hall_motion"},
 			attrs: map[string][]string{"person.anna": {"latitude", "longitude", "friendly_name"}}, reg: &reqmap.Registries{}, complete: true}
 	}
-	req := reqmap.Request{Transport: reqmap.WS, Type: "trace/get", Params: map[string]any{"domain": "automation", "item_id": "x", "run_id": "r1"}}
+	req := request.Request{Transport: request.WS, Type: "trace/get", Params: map[string]any{"domain": "automation", "item_id": "x", "run_id": "r1"}}
 	for _, c := range []struct {
 		name, policy, config string
 		masked               bool

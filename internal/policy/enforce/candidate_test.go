@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 const candidatePolicy = `version: 1
@@ -39,7 +41,7 @@ func candidateCheckStrings(cs []reqmap.Check) []string {
 // as the svc call it makes (the service and its target), a mention as read
 // (D-133), the state a trigger compares as its state read (D-202).
 func TestCandidateChecksAreTheServiceCallsItWouldMake(t *testing.T) {
-	reg := &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+	reg := &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "light.hall", Platform: "demo"}, {EntityID: "lock.front", Platform: "demo"}, {EntityID: "binary_sensor.door", Platform: "demo"},
 	}}
 	f := &fakeFetcher{reg: reg, complete: true, live: []string{"light.hall", "lock.front", "binary_sensor.door"}, reach: map[string][]string{
@@ -98,7 +100,7 @@ func TestCandidateChecksOffUnderIndirectUnchecked(t *testing.T) {
 // automation switching an allowed light passes; a templated target is
 // refused fail-closed.
 func TestRequestLayerChecksTheCandidateOnItsOwn(t *testing.T) {
-	reg := &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+	reg := &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "light.hall", Platform: "demo"}, {EntityID: "lock.front", Platform: "demo"},
 	}}
 	newF := func() *fakeFetcher {
@@ -107,12 +109,12 @@ func TestRequestLayerChecksTheCandidateOnItsOwn(t *testing.T) {
 			`{"entity_id":["light.hall"]}`: {"light.hall"},
 		}}
 	}
-	req := func(method, target string) reqmap.Request {
+	req := func(method, target string) request.Request {
 		path := "/v1/config/automation"
 		if method == "PUT" {
 			path += "?id=pg_a"
 		}
-		return reqmap.Request{Transport: reqmap.Companion, Method: method, Path: path,
+		return request.Request{Transport: request.Companion, Method: method, Path: path,
 			Body: []byte("id: pg_a\nalias: a\ntriggers: []\nactions:\n  - action: " + target + "\n")}
 	}
 	for _, method := range []string{"POST", "PUT"} {
@@ -157,7 +159,7 @@ func TestCandidateChecksOffUnderAProfileThatDeniesNothing(t *testing.T) {
 			t.Errorf("deny-nothing profile, %q: checks %v denials %+v asked %q, want nothing", cand, checks, denials, f.asked)
 		}
 		s, _ = newSession(t, nothing, newF())
-		if err := s.Check(context.Background(), reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/config/automation", Body: []byte(cand)}); err != nil {
+		if err := s.Check(context.Background(), request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/config/automation", Body: []byte(cand)}); err != nil {
 			t.Errorf("deny-nothing profile, request layer, %q: %v, want allowed", cand, err)
 		}
 
@@ -187,7 +189,7 @@ actions:
 // and at the request layer alike; a blueprint the session cannot read refuses
 // the write, never passes it.
 func TestCandidateChecksExpandBlueprints(t *testing.T) {
-	reg := &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+	reg := &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "light.hall", Platform: "demo"}, {EntityID: "lock.front", Platform: "demo"},
 	}}
 	newF := func() *fileFetcher {
@@ -221,7 +223,7 @@ func TestCandidateChecksExpandBlueprints(t *testing.T) {
 
 	// The request layer: the same write is refused naming the lock.
 	s, _ = newSession(t, pol, newF())
-	err := s.Check(context.Background(), reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/config/automation", Body: []byte(cand)})
+	err := s.Check(context.Background(), request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/config/automation", Body: []byte(cand)})
 	var ref *enforce.DeniedError
 	if !errors.As(err, &ref) || !slices.ContainsFunc(ref.Denied, func(d enforce.Denial) bool { return d.Resource == "entity:lock.front" }) {
 		t.Errorf("request layer: Check = %v, want a refusal naming entity:lock.front", err)

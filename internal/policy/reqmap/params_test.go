@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // TestQueryParameters — a row addressed by ?id= reads the id from the path's
@@ -14,7 +15,7 @@ import (
 // the code or this test.
 func TestQueryParameters(t *testing.T) {
 	const row = "companion DELETE /v1/config/template"
-	withQuery := func(path string, q url.Values) reqmap.Request {
+	withQuery := func(path string, q url.Values) request.Request {
 		r := comp("DELETE", path, "")
 		r.Query = q
 		return r
