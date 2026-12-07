@@ -92,7 +92,7 @@ func TestPlanRollbackRefusesABackupOfAnotherIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan, err := w.PlanRollback("")
-	if err != nil || plan.AutomationID != "pg_target" {
+	if err != nil || plan.ID != "pg_target" {
 		t.Fatalf("a matching backup: plan %+v, err %v", plan, err)
 	}
 }

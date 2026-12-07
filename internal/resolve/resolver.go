@@ -36,7 +36,9 @@ type Live interface {
 // Resolver turns a reference into the object it names, for every family,
 // over the clients one invocation already holds: the REST client (its
 // WebSocket reads the entity registry), the companion (the template files),
-// and the live states. It constructs no client of its own.
+// and the live states. It builds no client from the configuration; its one
+// connection is the WebSocket the REST client opens for each registry read
+// (rest.WSClient(), connected and closed per read, as every call site did).
 type Resolver struct {
 	rest *haapi.Client
 	cc   *companion.Client
@@ -327,6 +329,9 @@ func scriptCandidates(rows []haapi.EntityRegistryEntry, states []State) []Ref {
 // ---------------------------------------------------------------------------
 
 // errNoCompanion is TemplateRef without the companion that holds the files.
+// No command reaches it today (both tpl call sites connect the companion
+// first); it stays so that New's "cc may be nil" is an error for a template
+// reference rather than a nil dereference.
 var errNoCompanion = errors.New("resolving a template reference needs the companion, and this resolver has none")
 
 // TemplateRef turns any identifier hactl prints for a template entity into

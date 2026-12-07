@@ -4,10 +4,13 @@
 // one thing, is reported in (H-17, D-295..D-298, D-389, D-395).
 //
 // The rules lived in the command package, behind three resolvers with three
-// signatures: one took a REST client, one built its own from the
-// configuration, one opened its own WebSocket. They are one Resolver here, over
-// the clients the invocation already has, with one method per family and one
-// signature for all three: (ctx, verb, ref) → (Target, error).
+// signatures: the automation resolver took a REST client; the script resolver
+// took the configuration and fetched the session's REST client for it
+// (restFor); the template resolver took the configuration and the companion
+// and dialled a WebSocket client of its own from the configuration. They are
+// one Resolver here, over the clients the invocation already has, with one
+// method per family and one signature for all three:
+// (ctx, verb, ref) → (Target, error).
 package resolve
 
 import (

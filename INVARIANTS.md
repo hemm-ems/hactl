@@ -245,9 +245,14 @@ to the entry before the apply, and so is every other entry in the file.
   (`TestAutoWritesRefuseWithoutACompanion`, `make test-int`) pinning that there
   is no fallback to the endpoint that rewrites the file
 
-## H-5 — No automation write without a successful backup
+## H-5 — No automation or script write without a successful backup
 
-`Writer.Apply` returns an error rather than writing when the backup fails.
+The writer (`internal/writer`, `Writer.Commit`) returns an error rather than
+writing when the backup fails. It is the one write pipeline for an automation
+or a script entry (D-397): `writer.Automation` and `writer.Script` are its two
+kinds, and the order — check, then the companion's rehearsal (preview) or the
+backup, the write and the reload (`--confirm`) — is the writer's, not each
+command's.
 Without the backup the previous config is unrecoverable, so `auto rollback`
 would have nothing to restore; warning and writing anyway traded the user's
 only undo for a log line that `HACTL_LOG_LEVEL` routinely hides.
@@ -262,10 +267,14 @@ apply` takes hactl's per-automation backup, the one `auto rollback` restores;
 the other five rely on the companion's own backup of the file before it is
 changed (companion C-5). Nothing in this repository derives the set of
 automation writes, so the law is debt in `dev/surfaces/invariant.manifest`
-(D-374, revised 2026-12-07).
+(D-374, revised 2026-12-07). Scripts: `script apply` writes through the same
+writer (`writer.Script`, D-397) and takes hactl's backup of the text it diffed
+against, `<stamp>_script_<key>.yaml`; `script create` and `script delete` still
+call the companion directly, outside the writer (D-397 lists them).
 
 - Enforced by: `internal/writer/writer_test.go`
-  (`TestWriter_Apply_BackupFailureAborts`)
+  (`TestWriter_Apply_BackupFailureAborts`), `internal/writer/object_test.go`
+  (`TestScriptCommitRefusesToWriteWithoutABackup`)
 
 ## H-6 — A backup belongs to exactly one automation
 
@@ -275,8 +284,14 @@ underscore-delimited segment of it. Segment matching made
 config back under the id the user asked for — one automation's config restored
 over another's. Underscore-suffixed ids are ordinary in real HA configs.
 
+A backup also belongs to exactly one *kind*: `script apply`'s backups
+(`<stamp>_script_<key>.yaml`) share the directory, and the automation rollback
+skips them — by name, with the backup's own `id:` deciding for an automation
+whose config id starts with `script_` (D-398).
+
 - Enforced by: `internal/writer/writer_test.go` (`TestContainsAutoID`, the
-  collision cases)
+  collision cases; `TestFindLatestBackup_SkipsScriptBackups`,
+  `TestFindLatestBackup_AnAutomationCalledScriptKeepsItsBackups`)
 
 ## H-7 — A decode that yields nothing never renders as success
 

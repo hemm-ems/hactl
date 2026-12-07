@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -108,5 +109,14 @@ func TestEditDistance(t *testing.T) {
 		if got := EditDistance(tc.a, tc.b); got != tc.want {
 			t.Errorf("EditDistance(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
+	}
+}
+
+// TestTemplateRefWithoutACompanionIsAnError — New documents cc as optional; a
+// template reference without it is an error, not a nil dereference.
+func TestTemplateRefWithoutACompanionIsAnError(t *testing.T) {
+	_, err := New(nil, nil, nil).TemplateRef(context.Background(), "cat", "x")
+	if !errors.Is(err, errNoCompanion) {
+		t.Errorf("err = %v, want errNoCompanion", err)
 	}
 }

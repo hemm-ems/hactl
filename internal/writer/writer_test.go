@@ -503,8 +503,8 @@ func TestWriter_Apply_DryRun(t *testing.T) {
 	if !result.DryRun {
 		t.Error("Apply dry-run: DryRun = false, want true")
 	}
-	if result.AutomationID != "test_auto" {
-		t.Errorf("AutomationID = %q, want 'test_auto'", result.AutomationID)
+	if result.ID != "test_auto" {
+		t.Errorf("ID = %q, want 'test_auto'", result.ID)
 	}
 
 	// A dry run must not leave backup files behind
@@ -635,8 +635,8 @@ action: []
 	if err != nil {
 		t.Fatalf("Rollback failed: %v", err)
 	}
-	if result.AutomationID != "test_auto" {
-		t.Errorf("AutomationID = %q, want 'test_auto'", result.AutomationID)
+	if result.ID != "test_auto" {
+		t.Errorf("ID = %q, want 'test_auto'", result.ID)
 	}
 }
 
@@ -658,8 +658,8 @@ func TestWriter_Rollback_EmptyID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Rollback(empty ID) failed: %v", err)
 	}
-	if result.AutomationID == "" {
-		t.Error("Rollback(empty ID): AutomationID should be extracted from backup filename")
+	if result.ID == "" {
+		t.Error("Rollback(empty ID): ID should be extracted from backup filename")
 	}
 }
 
@@ -706,7 +706,7 @@ func TestWriter_Backup_CreatesFile(t *testing.T) {
 	backupDir := t.TempDir()
 	w := writerFor(srv, backupDir)
 
-	backupPath, err := w.backup(context.Background(), "my_auto")
+	backupPath, err := w.backup(context.Background(), Object{Kind: Automation, ID: "my_auto"})
 	if err != nil {
 		t.Fatalf("backup failed: %v", err)
 	}
@@ -858,7 +858,7 @@ func TestWriter_Backup_RefusesEmptyRemoteConfig(t *testing.T) {
 	backupDir := t.TempDir()
 	w := writerFor(srv, backupDir)
 
-	if _, err := w.backup(context.Background(), "my_auto"); err == nil {
+	if _, err := w.backup(context.Background(), Object{Kind: Automation, ID: "my_auto"}); err == nil {
 		t.Fatal("backup of a remote config that decoded to nothing succeeded — an empty file would stand in for the user's only undo")
 	} else if !strings.Contains(err.Error(), degeneracy.Marker) {
 		t.Errorf("error %q does not carry the %s marker", err, degeneracy.Marker)
@@ -1021,4 +1021,73 @@ func applyFile(ctx context.Context, w *Writer, automationID, localPath string, c
 		return nil, err
 	}
 	return w.ApplyContent(ctx, automationID, data, confirm)
+}
+
+// writeBackups writes name → content into a fresh backup directory.
+func writeBackups(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// TestFindLatestBackup_SkipsScriptBackups — D-398: `script apply` writes its
+// backups beside the automations' (`<stamp>_script_<key>.yaml`, D-397), and an
+// automation rollback picked them up. A bare `hactl rollback` chose the newest
+// script backup and refused it with an automation-identity error, until the
+// next automation apply; `auto rollback script_x` found script x's backup.
+func TestFindLatestBackup_SkipsScriptBackups(t *testing.T) {
+	dir := writeBackups(t, map[string]string{
+		"2026-01-01T09-00-00_kitchen.yaml":  "id: kitchen\nalias: K\n",
+		"2026-01-02T09-00-00_script_x.yaml": "alias: Script X\nsequence: []\n",
+	})
+	w := &Writer{backupDir: dir}
+
+	latest, err := w.findLatestBackup("")
+	if err != nil || filepath.Base(latest) != "2026-01-01T09-00-00_kitchen.yaml" {
+		t.Errorf("bare rollback picked %q (%v), want the automation backup", latest, err)
+	}
+	if got, err := w.findLatestBackup("script_x"); err == nil {
+		t.Errorf("auto rollback script_x picked script x's backup %q", got)
+	}
+}
+
+// TestFindLatestBackup_AnAutomationCalledScriptKeepsItsBackups — the name
+// alone cannot tell `<stamp>_script_x.yaml` of the automation `script_x` from
+// the script x's: the backup's own `id:` does (an automation's stored entry
+// carries its config id; a script's has none).
+func TestFindLatestBackup_AnAutomationCalledScriptKeepsItsBackups(t *testing.T) {
+	dir := writeBackups(t, map[string]string{
+		"2026-01-01T09-00-00_script_x.yaml": "id: script_x\nalias: An automation\n",
+		"2026-01-02T09-00-00_script_x.yaml": "alias: Script X\nsequence: []\n",
+	})
+	w := &Writer{backupDir: dir}
+	for _, id := range []string{"script_x", ""} {
+		latest, err := w.findLatestBackup(id)
+		if err != nil || filepath.Base(latest) != "2026-01-01T09-00-00_script_x.yaml" {
+			t.Errorf("findLatestBackup(%q) = %q (%v), want the automation's own backup", id, latest, err)
+		}
+	}
+}
+
+// TestIsOtherKindBackupNeverReadsAnEmptyDecodeAsTheAutomations — H-7 for the
+// kind tie-break: a `script_`-named backup that decodes to nothing carries no
+// `id:`, so it is never taken for the automation's own backup and restored.
+func TestIsOtherKindBackupNeverReadsAnEmptyDecodeAsTheAutomations(t *testing.T) {
+	dir := writeBackups(t, map[string]string{
+		"2026-01-01T09-00-00_script_x.yaml": "",
+		"2026-01-02T09-00-00_script_y.yaml": "# only a comment\n",
+	})
+	for _, name := range []string{"2026-01-01T09-00-00_script_x.yaml", "2026-01-02T09-00-00_script_y.yaml"} {
+		if !isOtherKindBackup(filepath.Join(dir, name)) {
+			t.Errorf("%s decoded to nothing and was taken for an automation's backup", name)
+		}
+	}
+	if got, err := (&Writer{backupDir: dir}).findLatestBackup("script_x"); err == nil {
+		t.Errorf("auto rollback script_x selected the empty backup %q", got)
+	}
 }

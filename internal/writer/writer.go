@@ -12,13 +12,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/hemm-ems/hactl/internal/backupfile"
 	"github.com/hemm-ems/hactl/internal/companion"
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
 
-// Writer handles automation config writes with backup, validation, and rollback.
+// Writer handles config writes of automations and scripts (Kind) with
+// validation, backup and reload, and the automation rollback.
 //
 // The write goes through the companion's single-entry route, not Home
 // Assistant's `POST /api/config/automation/config/<id>`. Two defects came out
@@ -123,10 +123,12 @@ func HasChanges(lines []string) bool {
 	return slices.ContainsFunc(lines, isChange)
 }
 
-// ApplyResult holds the result of applying a config change.
+// ApplyResult holds the result of a write of any Kind, or of a rollback.
 type ApplyResult struct {
-	BackupPath   string
-	AutomationID string
+	BackupPath string
+	// ID is the entry's canonical id: the automation's config id, the
+	// script's config key.
+	ID string
 	// ReloadError carries the companion's reason when Reloaded is false.
 	ReloadError string
 	Reloaded    bool
@@ -200,60 +202,12 @@ func (w *Writer) ApplyContent(ctx context.Context, automationID string, data []b
 	if err != nil {
 		return nil, err
 	}
-
-	result := &ApplyResult{
-		AutomationID: automationID,
-		DryRun:       !confirm,
+	o := Object{Kind: Automation, ID: automationID, Text: localText, Config: localConfig}
+	checked, err := w.Check(ctx, o, confirm)
+	if err != nil {
+		return nil, err
 	}
-
-	// Validate the candidate config against HA's schema before anything else.
-	validated, validateErr := w.validateCandidate(ctx, localConfig)
-	if validateErr != nil {
-		return nil, validateErr
-	}
-	result.Validated = validated
-
-	if w.cc == nil {
-		return nil, ErrNoCompanion
-	}
-
-	if !confirm {
-		// The same route, rehearsed: the companion resolves the entry and
-		// parses the body exactly as it would on the real write, so a preview
-		// cannot succeed where --confirm fails.
-		resp, dryErr := w.cc.WriteAutomationDef(ctx, automationID, localText, true)
-		if dryErr != nil {
-			return nil, fmt.Errorf("dry-run automation write check: %w", dryErr)
-		}
-		result.WriterChangedLines = unifiedDiffChangedLines(resp.Diff)
-		return result, nil
-	}
-
-	// Backup current config before the write. A failed backup is fatal: without
-	// it the previous config is unrecoverable, so `auto rollback` would have
-	// nothing to restore. Warning and writing anyway silently traded the user's
-	// only undo for a log line they never see.
-	backupPath, backupErr := w.backup(ctx, automationID)
-	if backupErr != nil {
-		return nil, fmt.Errorf("refusing to write without a backup: %w", backupErr)
-	}
-	result.BackupPath = backupPath
-
-	resp, writeErr := w.cc.WriteAutomationDef(ctx, automationID, localText, false)
-	if writeErr != nil {
-		return nil, fmt.Errorf("writing automation config: %w", writeErr)
-	}
-	// The companion reloads the domain itself and reports what happened, so
-	// there is no second reload call to disagree with it.
-	result.Reloaded = resp.Reloaded
-	result.ReloadError = resp.ReloadError
-	result.Reformatted = resp.Reformatted
-	if !resp.Reloaded {
-		slog.Warn("the entry was written but Home Assistant did not confirm the reload",
-			"automation", automationID, "reason", resp.ReloadError)
-	}
-
-	return result, nil
+	return w.Commit(ctx, checked)
 }
 
 // Rollback restores the most recent backup for the given automation.
@@ -313,11 +267,11 @@ func (w *Writer) Rollback(ctx context.Context, automationID string) (*ApplyResul
 	}
 
 	return &ApplyResult{
-		AutomationID: automationID,
-		BackupPath:   backupFile,
-		Reloaded:     resp.Reloaded,
-		ReloadError:  resp.ReloadError,
-		Reformatted:  resp.Reformatted,
+		ID:          automationID,
+		BackupPath:  backupFile,
+		Reloaded:    resp.Reloaded,
+		ReloadError: resp.ReloadError,
+		Reformatted: resp.Reformatted,
 	}, nil
 }
 
@@ -346,9 +300,9 @@ func (w *Writer) PlanRollback(automationID string) (*ApplyResult, error) {
 		return nil, idErr
 	}
 	return &ApplyResult{
-		AutomationID: id,
-		BackupPath:   backupFile,
-		DryRun:       true,
+		ID:         id,
+		BackupPath: backupFile,
+		DryRun:     true,
 	}, nil
 }
 
@@ -444,34 +398,8 @@ func (w *Writer) validateCandidate(ctx context.Context, cfg map[string]any) (boo
 	return true, nil
 }
 
-// backup saves the current entry to the backups directory, as the bytes that
-// are on disk rather than as a re-serialization of them. A backup that
-// normalizes what it saves cannot restore what it took.
-//
-// The name comes from backupfile, which will not write over a name that is
-// taken (H-26). It used to be `<second>_<id>.yaml` written with os.WriteFile,
-// so two confirmed writes inside one second destroyed one of the two recovery
-// points and told both callers theirs was safe (#101).
-func (w *Writer) backup(ctx context.Context, automationID string) (string, error) {
-	remoteText, err := w.remoteEntry(ctx, automationID)
-	if err != nil {
-		return "", fmt.Errorf("fetching current config for backup: %w", err)
-	}
-
-	backupPath, err := backupfile.Write(w.backupDir, 0o600, []byte(remoteText),
-		func(stamp string) string { return fmt.Sprintf("%s_%s.yaml", stamp, automationID) })
-	if err != nil {
-		return "", err
-	}
-
-	// Debug, not Info: the caller's result names the backup (`backup: <path>`),
-	// and `auto apply` is this path's only caller, so at the default level this
-	// line only repeated the result on the stream callers read for refusals (N-14).
-	slog.Debug("backup created", "path", backupPath)
-	return backupPath, nil
-}
-
-// findLatestBackup returns the path to the most recent backup file.
+// findLatestBackup returns the path to the most recent automation backup —
+// never another kind's backup in the same directory (D-398).
 func (w *Writer) findLatestBackup(automationID string) (string, error) {
 	entries, err := os.ReadDir(w.backupDir)
 	if err != nil {
@@ -488,16 +416,45 @@ func (w *Writer) findLatestBackup(automationID string) (string, error) {
 		if !isYAMLFile(name) {
 			continue
 		}
-		if automationID == "" || containsAutoID(name, automationID) {
-			latest = filepath.Join(w.backupDir, name)
-			break
+		if automationID != "" && !containsAutoID(name, automationID) {
+			continue
 		}
+		path := filepath.Join(w.backupDir, name)
+		if isOtherKindBackup(path) {
+			continue
+		}
+		latest = path
+		break
 	}
 
 	if latest == "" {
 		return "", fmt.Errorf("no backup found for automation %q", automationID)
 	}
 	return latest, nil
+}
+
+// isOtherKindBackup reports whether a backup in the shared directory is not an
+// automation's: a script backup, `<stamp>_script_<key>.yaml` (writer.Script,
+// D-397). The name alone cannot tell it from the backup of an automation
+// whose config id is `script_<key>`, so a name of that shape is a script's
+// unless the file's own `id:` is that config id — an automation's stored
+// entry carries its id, a script's never does (D-398). A file that cannot be
+// read is left to the caller, which reports why it cannot restore it.
+func isOtherKindBackup(path string) bool {
+	id := extractAutoIDFromBackup(path)
+	if !strings.HasPrefix(id, scriptBackupPrefix) {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil {
+		return false
+	}
+	_, isAutomation := idMismatch(&doc, id)
+	return !isAutomation
 }
 
 // maxLCSLines bounds the O(n·m) LCS table in diffLines: 4096² ints ≈ 128 MB

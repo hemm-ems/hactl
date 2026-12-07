@@ -18,6 +18,7 @@
 internal/writer/writer.go:(*Writer).remoteEntry = proven: TestWriter_Diff_EmptyRemoteConfigIsUnparsed
 internal/writer/writer.go:(*Writer).Rollback = proven: TestWriter_Rollback_RefusesEmptyBackup
 internal/writer/identity.go:checkIdentity = proven: TestCheckCandidateIDReadsTheTopLevelIDAsWritten
+internal/writer/writer.go:isOtherKindBackup = proven: TestIsOtherKindBackupNeverReadsAnEmptyDecodeAsTheAutomations
 internal/realdata/configtext.go:StructureDrift ×2 = proven: TestStructureDriftCatchesADanglingScalar
 internal/policy/load.go:parse = proven: TestBrokenFileProblemsNameTheirLine
 

@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hemm-ems/hactl/internal/config"
+	"github.com/hemm-ems/hactl/internal/writer"
 )
 
 // The characterization of `script apply`, pinned before its pipeline moved
@@ -317,5 +323,43 @@ func TestScriptApplyCharacterizationNoChanges(t *testing.T) {
 	}
 	if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start"}; !slices.Equal(got, want) {
 		t.Errorf("sent %q, want only the read", got)
+	}
+}
+
+// TestScriptApplyCharacterizationValidatorUnreachable covers the other way the
+// check does not run: the WebSocket for it cannot be opened at all
+// (checkScriptCandidate). The preview carries a skip, --confirm refuses, and
+// the warning names the connection, not the validator.
+func TestScriptApplyCharacterizationValidatorUnreachable(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+	// Nothing listens on port 1: the connect fails before any handshake.
+	cfg := &config.Config{URL: "http://127.0.0.1:1", Token: "tok"}
+	obj := writer.Object{
+		Kind:   writer.Script,
+		ID:     "kino_start",
+		Text:   "alias: New\nsequence: []\n",
+		Config: map[string]any{"alias": "New", "sequence": []any{}},
+		Stored: scriptApplyStored,
+	}
+	prevConfirm := flagScriptConfirm
+	t.Cleanup(func() { flagScriptConfirm = prevConfirm })
+
+	flagScriptConfirm = false
+	checked, err := checkScriptCandidate(context.Background(), cfg, nil, obj)
+	if err != nil || checked.Validated() {
+		t.Errorf("preview with no validator connection = (validated %v, %v), want a skip", checked.Validated(), err)
+	}
+	if !strings.Contains(logs.String(), "could not connect WebSocket for script validation") {
+		t.Errorf("no warning named the failed connection:\n%s", logs.String())
+	}
+
+	flagScriptConfirm = true
+	if _, err := checkScriptCandidate(context.Background(), cfg, nil, obj); err == nil ||
+		err.Error() != "script validation unavailable; refusing confirmed apply" {
+		t.Errorf("confirm with no validator connection: err = %v, want the refusal", err)
 	}
 }
