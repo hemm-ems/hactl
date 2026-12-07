@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.12.1
+  version: 2026.12.2
   description: "YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write with
     !include resolution.\n\nThe API is additive-only: a released route, query parameter
@@ -2261,6 +2261,24 @@ paths:
           default sensor); ignored for a full block
         schema:
           type: string
+          enum:
+          - alarm_control_panel
+          - binary_sensor
+          - button
+          - cover
+          - device_tracker
+          - event
+          - fan
+          - image
+          - light
+          - lock
+          - number
+          - select
+          - sensor
+          - switch
+          - update
+          - vacuum
+          - weather
           default: sensor
       requestBody:
         content:
@@ -2733,6 +2751,16 @@ paths:
                           type: string
                         domain:
                           type: string
+                          enum:
+                          - counter
+                          - input_boolean
+                          - input_button
+                          - input_datetime
+                          - input_number
+                          - input_select
+                          - input_text
+                          - schedule
+                          - timer
                         icon:
                           type: string
         4XX:
@@ -2752,6 +2780,15 @@ paths:
         required: false
         schema:
           type: string
+          enum:
+          - counter
+          - input_boolean
+          - input_datetime
+          - input_number
+          - input_select
+          - input_text
+          - schedule
+          - timer
   /v1/config/helper:
     get:
       summary: Get single helper definition
@@ -2772,6 +2809,16 @@ paths:
                       by entity_id), the live entity_id when `source` is `storage`.'
                   domain:
                     type: string
+                    enum:
+                    - counter
+                    - input_boolean
+                    - input_button
+                    - input_datetime
+                    - input_number
+                    - input_select
+                    - input_text
+                    - schedule
+                    - timer
                   path:
                     type: string
                     description: '`source: yaml` only: the config-relative file that
@@ -2868,6 +2915,15 @@ paths:
         required: true
         schema:
           type: string
+          enum:
+          - counter
+          - input_boolean
+          - input_datetime
+          - input_number
+          - input_select
+          - input_text
+          - schedule
+          - timer
       requestBody:
         content:
           application/json:
@@ -2906,6 +2962,15 @@ paths:
         required: false
         schema:
           type: string
+          enum:
+          - counter
+          - input_boolean
+          - input_datetime
+          - input_number
+          - input_select
+          - input_text
+          - schedule
+          - timer
       requestBody:
         content:
           application/json:
@@ -2934,6 +2999,16 @@ paths:
                       addressed.
                   domain:
                     type: string
+                    enum:
+                    - counter
+                    - input_boolean
+                    - input_button
+                    - input_datetime
+                    - input_number
+                    - input_select
+                    - input_text
+                    - schedule
+                    - timer
                   path:
                     type: string
                     description: The config-relative file the helper is (or was)
@@ -3004,6 +3079,15 @@ paths:
         required: false
         schema:
           type: string
+          enum:
+          - counter
+          - input_boolean
+          - input_datetime
+          - input_number
+          - input_select
+          - input_text
+          - schedule
+          - timer
       - name: preview
         in: query
         required: false
