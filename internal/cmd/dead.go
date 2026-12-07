@@ -415,7 +415,7 @@ func filterEntitiesByDead(ctx context.Context, client deadHistory, states []enti
 // filterDevicesByDead keeps the devices that are dead or undecided over the
 // --dead window and returns their verdicts. It reads the states once and asks
 // the recorder only about the listed devices' entities (D-238).
-func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *deviceRegistryContext, devices []haapi.DeviceRegistryEntry) ([]haapi.DeviceRegistryEntry, map[string]deadVerdict, error) {
+func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *registryContext, devices []haapi.DeviceRegistryEntry) ([]haapi.DeviceRegistryEntry, map[string]deadVerdict, error) {
 	client := sessionOf(ctx).restFor(cfg)
 	byID, err := statesByEntityID(ctx, client, "--dead")
 	if err != nil {
@@ -424,7 +424,7 @@ func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *deviceRegi
 	hasState := map[string]bool{}
 	var judged []entityState
 	for _, d := range devices {
-		for _, e := range rc.entityByID[d.ID] {
+		for _, e := range rc.EntitiesOfDevice(d.ID) {
 			if s, ok := byID[e.EntityID]; ok && e.DisabledBy == "" {
 				hasState[e.EntityID] = true
 				judged = append(judged, s)
@@ -438,7 +438,7 @@ func filterDevicesByDead(ctx context.Context, cfg *config.Config, rc *deviceRegi
 	verdicts := map[string]deadVerdict{}
 	kept := devices[:0]
 	for _, d := range devices {
-		if v, alive := judgeDevice(rc.entityByID[d.ID], hasState, entityVerdicts); !alive {
+		if v, alive := judgeDevice(rc.EntitiesOfDevice(d.ID), hasState, entityVerdicts); !alive {
 			verdicts[d.ID] = v
 			kept = append(kept, d)
 		}

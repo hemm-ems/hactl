@@ -80,6 +80,12 @@ func configFlowPlan(action string, options bool) *writePlan {
 // decision is audited like any plan check. Any other failure to decide skips
 // the probe too — it never runs unchecked.
 func checkProbePlan(ctx context.Context, p *writePlan) *enforce.DeniedError {
+	if sessionOf(ctx).orphan { // fail closed: the probe is skipped (D-394)
+		return &enforce.DeniedError{
+			Layer: enforce.LayerCommand, Action: p.action,
+			Denied: []enforce.Denial{{Resource: p.action, Rule: "fail-closed: " + errOrphanPlan(p.action).Error()}},
+		}
+	}
 	sess := policySessionOf(ctx)
 	if sess == nil {
 		return nil

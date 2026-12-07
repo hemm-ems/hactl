@@ -12,6 +12,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
+	"github.com/hemm-ems/hactl/internal/registry"
 )
 
 var flagLabelColor string
@@ -218,11 +219,10 @@ func runLabelDelete(ctx context.Context, w io.Writer, labelID string) error {
 }
 
 // fetchRegistryContext fetches entity registry, areas, labels, floors, and
-// devices in sequence. Returns lookup maps for quick resolution.
+// devices in sequence and indexes them (registry.Index).
 //
-// H-8: the device registry is fetched (and kept, in deviceByID) so an
-// entity's effective area can fall back to its device's area — see
-// registryContext.effectiveAreaID.
+// H-8: the device registry is fetched so an entity's effective area can fall
+// back to its device's area — see registry.Index.EffectiveAreaID.
 func fetchRegistryContext(ctx context.Context, ws *haapi.WSClient) (*registryContext, error) {
 	entities, err := ws.EntityRegistryList(ctx)
 	if err != nil {
@@ -241,10 +241,11 @@ func fetchRegistryContext(ctx context.Context, ws *haapi.WSClient) (*registryCon
 		labels = nil
 	}
 
-	floors, err := ws.FloorRegistryList(ctx)
-	if err != nil {
+	// The floor registry is read and nothing here uses it (no column, no
+	// filter); the read is kept so the requests the listing sends — and the
+	// rows a policy trailer counts — are what they were before the index.
+	if _, err := ws.FloorRegistryList(ctx); err != nil {
 		slog.Warn("could not fetch floors", "error", err)
-		floors = nil
 	}
 
 	devices, devicesErr := ws.DeviceRegistryList(ctx)
@@ -253,38 +254,19 @@ func fetchRegistryContext(ctx context.Context, ws *haapi.WSClient) (*registryCon
 		devices = nil
 	}
 
-	rc := &registryContext{
-		entityByID: make(map[string]haapi.EntityRegistryEntry, len(entities)),
-		areaByID:   make(map[string]haapi.AreaEntry, len(areas)),
-		labelByID:  make(map[string]haapi.LabelEntry, len(labels)),
-		floorByID:  make(map[string]haapi.FloorEntry, len(floors)),
-		deviceByID: make(map[string]haapi.DeviceRegistryEntry, len(devices)),
+	return &registryContext{
+		Index:      registry.New(registry.Rows{Entities: entities, Devices: devices, Areas: areas, Labels: labels}),
 		devicesErr: devicesErr,
-	}
-	for _, e := range entities {
-		rc.entityByID[e.EntityID] = e
-	}
-	for _, a := range areas {
-		rc.areaByID[a.AreaID] = a
-	}
-	for _, l := range labels {
-		rc.labelByID[l.LabelID] = l
-	}
-	for _, f := range floors {
-		rc.floorByID[f.FloorID] = f
-	}
-	for _, d := range devices {
-		rc.deviceByID[d.ID] = d
-	}
-	return rc, nil
+	}, nil
 }
 
+// registryContext is the registries a command enriches and filters with: the
+// shared index (lookups and H-8's effective area, registry.Index — the one
+// implementation, D-392) plus what the command layer needs beside it. `ent`,
+// `auto ls`, `script ls` and `device` all read through it.
 type registryContext struct {
-	entityByID map[string]haapi.EntityRegistryEntry
-	areaByID   map[string]haapi.AreaEntry
-	labelByID  map[string]haapi.LabelEntry
-	floorByID  map[string]haapi.FloorEntry
-	deviceByID map[string]haapi.DeviceRegistryEntry
+	*registry.Index
+
 	// devicesErr is why the device registry could not be read, nil when it
 	// was. Area and the device column degrade without it; a filter that asks
 	// about devices cannot answer and says so (D-236).
@@ -293,44 +275,24 @@ type registryContext struct {
 
 // deviceOf returns the device an entity's registry row names, when that
 // device row could be read. A device the policy profile hides is absent from
-// deviceByID, so the caller shows nothing about it (D-236).
+// the device rows, so the caller shows nothing about it (D-236).
 func (rc *registryContext) deviceOf(entityID string) (haapi.DeviceRegistryEntry, bool) {
-	ent, ok := rc.entityByID[entityID]
+	ent, ok := rc.Entity(entityID)
 	if !ok || ent.DeviceID == "" {
 		return haapi.DeviceRegistryEntry{}, false
 	}
-	d, ok := rc.deviceByID[ent.DeviceID]
-	return d, ok
+	return rc.Device(ent.DeviceID)
 }
 
-// effectiveAreaID returns the area an entity actually sits in, replicating
-// HA's own fallback for area_name()/area_entities()
-// (homeassistant/helpers/template/extensions/areas.py, AreaExtension): the
-// entity's own area_id wins when set; otherwise it inherits its device's
-// area_id. Placing the DEVICE in a room is the normal HA pattern — assigning
-// an area directly to an entity is the exception — so most real entities only
-// resolve correctly through this fallback (H-8). Returns "" when neither the
-// entity nor its device (if any) has an area.
-func (rc *registryContext) effectiveAreaID(entityID string) string {
-	ent, ok := rc.entityByID[entityID]
-	if !ok {
-		return ""
-	}
-	if ent.AreaID != "" {
-		return ent.AreaID
-	}
-	if ent.DeviceID == "" {
-		return ""
-	}
-	return rc.deviceByID[ent.DeviceID].AreaID
-}
-
+// areaName is the name of entityID's effective area (H-8,
+// registry.Index.EffectiveAreaID), its id when the area registry does not
+// hold it, "" when it has none.
 func (rc *registryContext) areaName(entityID string) string {
-	areaID := rc.effectiveAreaID(entityID)
+	areaID := rc.EffectiveAreaID(entityID)
 	if areaID == "" {
 		return ""
 	}
-	area, ok := rc.areaByID[areaID]
+	area, ok := rc.Area(areaID)
 	if !ok {
 		return areaID
 	}
@@ -348,13 +310,13 @@ func (rc *registryContext) areaName(entityID string) string {
 // TestEntLsLabelMatchesOracleInheritance, which asserts equality with HA's
 // own label_entities()).
 func (rc *registryContext) labelNames(entityID string) string {
-	ent, ok := rc.entityByID[entityID]
+	ent, ok := rc.Entity(entityID)
 	if !ok || len(ent.Labels) == 0 {
 		return ""
 	}
 	names := make([]string, 0, len(ent.Labels))
 	for _, lid := range ent.Labels {
-		lbl, ok := rc.labelByID[lid]
+		lbl, ok := rc.Label(lid)
 		if ok {
 			names = append(names, lbl.Name)
 		} else {
@@ -388,12 +350,12 @@ func (rc *registryContext) labelNames(entityID string) string {
 // ent.go (filterEntitiesByLabel/labelExistsInRegistry) and device.go
 // (deviceHasLabel) both call this, so `ent ls --label` and `device ls
 // --label` agree with each other now too.
-func matchingLabelIDs(labelByID map[string]haapi.LabelEntry, query string) map[string]bool {
+func matchingLabelIDs(labels []haapi.LabelEntry, query string) map[string]bool {
 	lower := strings.ToLower(query)
 	out := make(map[string]bool)
-	for id, l := range labelByID {
-		if strings.Contains(strings.ToLower(id), lower) || strings.Contains(strings.ToLower(l.Name), lower) {
-			out[id] = true
+	for _, l := range labels {
+		if strings.Contains(strings.ToLower(l.LabelID), lower) || strings.Contains(strings.ToLower(l.Name), lower) {
+			out[l.LabelID] = true
 		}
 	}
 	return out

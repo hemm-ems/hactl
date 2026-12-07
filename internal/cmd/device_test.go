@@ -11,7 +11,7 @@ func TestFilterDevices_NameMatchesNameByUser(t *testing.T) {
 		{ID: "dev1", Name: "shellydimmer2-EC64C9C67219", NameByUser: "Gemütliches Licht"},
 		{ID: "dev2", Name: "Schlafzimmerlicht"},
 	}
-	rc := &deviceRegistryContext{devices: devices}
+	rc := regFixture{devices: devices}.rc()
 
 	flagDeviceName = "Gemüt"
 	defer func() { flagDeviceName = "" }()
@@ -30,7 +30,7 @@ func TestFilterDevices_NameFallsBackToRegistryName(t *testing.T) {
 		{ID: "dev1", Name: "shellydimmer2-EC64C9C67219", NameByUser: "Gemütliches Licht"},
 		{ID: "dev2", Name: "Schlafzimmerlicht"},
 	}
-	rc := &deviceRegistryContext{devices: devices}
+	rc := regFixture{devices: devices}.rc()
 
 	flagDeviceName = "Schlaf"
 	defer func() { flagDeviceName = "" }()
@@ -48,7 +48,7 @@ func TestFilterDevices_NameNoMatch(t *testing.T) {
 	devices := []haapi.DeviceRegistryEntry{
 		{ID: "dev1", Name: "shellydimmer2-EC64C9C67219", NameByUser: "Gemütliches Licht"},
 	}
-	rc := &deviceRegistryContext{devices: devices}
+	rc := regFixture{devices: devices}.rc()
 
 	flagDeviceName = "nonexistent"
 	defer func() { flagDeviceName = "" }()
@@ -135,11 +135,11 @@ func TestDeviceMatchesPattern_MatchesEitherNameADeviceCarries(t *testing.T) {
 // --label must apply the identical matchingLabelIDs rule.
 func TestDeviceHasLabel_SubstringMatchesEnt(t *testing.T) {
 	d := haapi.DeviceRegistryEntry{ID: "dev_heat", Labels: []string{"heat_pump"}}
-	rc := &deviceRegistryContext{
+	rc := regFixture{
 		labelByID: map[string]haapi.LabelEntry{
 			"heat_pump": {LabelID: "heat_pump", Name: "Heat Pump"},
 		},
-	}
+	}.rc()
 
 	if !deviceHasLabel(d, rc, "heat") {
 		t.Errorf(`deviceHasLabel(%+v, "heat") = false, want true (substring of the label name)`, d)
@@ -151,9 +151,16 @@ func TestDeviceHasLabel_SubstringMatchesEnt(t *testing.T) {
 
 // TestRegistryEntityAreaName_DeviceFallback is the site-4 unit regression:
 // the `device show` entity table had its own hand-rolled area lookup, a
-// second copy of the same missing-fallback bug fixed in label.go.
+// second copy of the same missing-fallback bug fixed in label.go. The table
+// now reads the shared context's areaName (registry.Index, D-392).
 func TestRegistryEntityAreaName_DeviceFallback(t *testing.T) {
-	rc := &deviceRegistryContext{
+	inherited := haapi.EntityRegistryEntry{EntityID: "sensor.inherited", DeviceID: "dev1"}
+	override := haapi.EntityRegistryEntry{EntityID: "sensor.override", DeviceID: "dev1", AreaID: "bedroom"}
+	orphan := haapi.EntityRegistryEntry{EntityID: "sensor.orphan"}
+	rc := regFixture{
+		entityByID: map[string]haapi.EntityRegistryEntry{
+			inherited.EntityID: inherited, override.EntityID: override, orphan.EntityID: orphan,
+		},
 		areaByID: map[string]haapi.AreaEntry{
 			"kitchen": {AreaID: "kitchen", Name: "Kitchen"},
 			"bedroom": {AreaID: "bedroom", Name: "Bedroom"},
@@ -161,20 +168,16 @@ func TestRegistryEntityAreaName_DeviceFallback(t *testing.T) {
 		deviceByID: map[string]haapi.DeviceRegistryEntry{
 			"dev1": {ID: "dev1", AreaID: "kitchen"},
 		},
-	}
+	}.rc()
 
-	inherited := haapi.EntityRegistryEntry{EntityID: "sensor.inherited", DeviceID: "dev1"}
-	if got := registryEntityAreaName(inherited, rc); got != "Kitchen" {
-		t.Errorf("registryEntityAreaName(inherited) = %q, want Kitchen (inherited from dev1)", got)
+	rows := deviceEntityRows([]haapi.EntityRegistryEntry{inherited, override, orphan}, rc)
+	if got := rows[0][2]; got != "Kitchen" {
+		t.Errorf("area of inherited = %q, want Kitchen (inherited from dev1)", got)
 	}
-
-	override := haapi.EntityRegistryEntry{EntityID: "sensor.override", DeviceID: "dev1", AreaID: "bedroom"}
-	if got := registryEntityAreaName(override, rc); got != "Bedroom" {
-		t.Errorf("registryEntityAreaName(override) = %q, want Bedroom (entity's own area beats its device's)", got)
+	if got := rows[1][2]; got != "Bedroom" {
+		t.Errorf("area of override = %q, want Bedroom (entity's own area beats its device's)", got)
 	}
-
-	orphan := haapi.EntityRegistryEntry{EntityID: "sensor.orphan"}
-	if got := registryEntityAreaName(orphan, rc); got != "" {
-		t.Errorf("registryEntityAreaName(orphan) = %q, want empty (no area, no device)", got)
+	if got := rows[2][2]; got != "" {
+		t.Errorf("area of orphan = %q, want empty (no area, no device)", got)
 	}
 }

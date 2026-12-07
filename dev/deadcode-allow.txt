@@ -17,6 +17,7 @@
 
 # --- harness -----------------------------------------------------------------
 internal/cmd/session.go withPolicyRecorder   # harness: R-12's coverage harness hands the policy session a recorder through the invocation's context; production never sets one (D-391)
+internal/cmd/session.go withSessionObserver   # harness: hands a test the invocation's own Session so it can ask it, after the run, whether its policy session closed; production never sets one (D-394)
 internal/cmd/root.go RunWithOutput            # harness: the entry point every CLI test drives the cobra tree through
 internal/cmd/introspect.go LeafCommandPaths   # harness: enumerates the cobra tree for the H-10 command-tree walk
 internal/cmd/duration.go durationFlag.usesTheOneDurationGrammar  # harness: the marker TestEveryDurationFlagUsesTheOneParser reads to tell a flag parsed by the one duration grammar (D-388) from any other pflag.Value typed "duration"

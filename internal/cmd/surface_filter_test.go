@@ -305,16 +305,16 @@ func parityLabels() map[string]haapi.LabelEntry {
 	return map[string]haapi.LabelEntry{"lbl_wozi": {LabelID: "lbl_wozi", Name: "Wozi Lights"}}
 }
 
-func parityDeviceRegistry() *deviceRegistryContext {
-	return &deviceRegistryContext{
+func parityDeviceRegistry() *registryContext {
+	return regFixture{
 		devices:   parityDevices(),
 		areaByID:  parityAreas(),
 		labelByID: parityLabels(),
-	}
+	}.rc()
 }
 
-func parityRegistry() *registryContext {
-	return &registryContext{
+func parityRegistryFixture() regFixture {
+	return regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"light.Wozi_ceiling":  {EntityID: "light.Wozi_ceiling", AreaID: "area_wohnzimmer", Labels: []string{"lbl_wozi"}},
 			"sensor.kitchen_temp": {EntityID: "sensor.kitchen_temp", AreaID: "area_kueche"},
@@ -324,18 +324,20 @@ func parityRegistry() *registryContext {
 	}
 }
 
+func parityRegistry() *registryContext { return parityRegistryFixture().rc() }
+
 // parityOwnershipRegistry gives the light an owner: a platform spelled like
 // the needle (the --platform match is exact, so it must be the whole value)
 // and a device whose name contains it.
 func parityOwnershipRegistry() *registryContext {
-	rc := parityRegistry()
-	rc.entityByID["light.Wozi_ceiling"] = haapi.EntityRegistryEntry{EntityID: "light.Wozi_ceiling", Platform: "Wozi", DeviceID: "dev_wozi_1"}
-	rc.entityByID["sensor.kitchen_temp"] = haapi.EntityRegistryEntry{EntityID: "sensor.kitchen_temp", Platform: "zha", DeviceID: "dev_other"}
-	rc.deviceByID = map[string]haapi.DeviceRegistryEntry{}
+	f := parityRegistryFixture()
+	f.entityByID["light.Wozi_ceiling"] = haapi.EntityRegistryEntry{EntityID: "light.Wozi_ceiling", Platform: "Wozi", DeviceID: "dev_wozi_1"}
+	f.entityByID["sensor.kitchen_temp"] = haapi.EntityRegistryEntry{EntityID: "sensor.kitchen_temp", Platform: "zha", DeviceID: "dev_other"}
+	f.deviceByID = map[string]haapi.DeviceRegistryEntry{}
 	for _, d := range parityDevices() {
-		rc.deviceByID[d.ID] = d
+		f.deviceByID[d.ID] = d
 	}
-	return rc
+	return f.rc()
 }
 
 // deviceProbe runs filterDevices with exactly one filter flag set, so that the

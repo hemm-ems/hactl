@@ -372,6 +372,21 @@ read `entity.area_id` inline and bypassed the shared helper entirely), and
 hand-rolled copy of the same missing fallback) — plus `filterEntitiesByArea`,
 which inherits the fix for free by calling `registryContext.areaName`.
 
+**One implementation (R15, D-392).** The rule is computed in exactly one
+place: `registry.Index.EffectiveAreaID` (`internal/registry`), the index over
+haapi's registry rows that `ent`/`device`/`label` (internal/cmd's
+`registryContext`), the enforcement's `where:` answerer and registry-reach
+check (`internal/policy/enforce`) and policy lint (`internal/policy`) all read.
+Before it there were five hand-written copies — they agreed on every edge case
+(`TestEffectiveAreaEdgeCases` is that table), and nothing tied them together.
+The `effectivearea` surface (`dev/surfaces/effectivearea.manifest`,
+`TestEffectiveAreaSurfaceIsClosed`) finds every function that reads both an
+entity row's and a device row's area; outside `internal/registry` such a
+function cannot be `proven:` — it calls the index, or it is exempted with what
+else it computes (an area delete clearing each row's own field, a deliberate
+superset). What to SHOW for an area id the area registry does not hold stays
+per command: the CLI's tables print the id, the policy answers carry no name.
+
 Two lower-severity read-surface defects surfaced by the same investigation
 and fixed alongside it, in the same files:
 
@@ -426,7 +441,11 @@ and fixed alongside it, in the same files:
   `internal/cmd/device_test.go` (`TestDeviceMatchesPattern_IgnoresCase`,
   `TestDeviceMatchesPattern_MatchesEitherNameADeviceCarries`,
   `TestDeviceHasLabel_SubstringMatchesEnt`,
-  `TestRegistryEntityAreaName_DeviceFallback`)
+  `TestRegistryEntityAreaName_DeviceFallback`),
+  `internal/registry/registry_test.go` (`TestEffectiveAreaEdgeCases`), and
+  the one-implementation gate `dev/surfaces/effectivearea.manifest`
+  (`TestEffectiveAreaSurfaceIsClosed`,
+  `TestEffectiveAreaSurfaceGoesRedOnASecondCopy`)
 
 ## H-9 — Home Assistant's own identifier is the lookup key, and HA is the oracle
 

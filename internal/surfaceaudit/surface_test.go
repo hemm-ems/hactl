@@ -333,6 +333,19 @@ func TestMapRangeSurfaceIsClosed(t *testing.T) {
 	runGate(t, s, err)
 }
 
+// TestEffectiveAreaSurfaceIsClosed — H-8's effective area (an entity's own
+// area, else its device's) has one implementation, registry.Index
+// (D-392). Every function that reads both an entity row's and a device row's
+// area is a site; outside internal/registry a site cannot be proven, only
+// exempted with why it computes something other than the effective area.
+//
+// The review of 2026-12-06 found four copies of the rule (C1) and nothing
+// tying them together; this surface found the fifth.
+func TestEffectiveAreaSurfaceIsClosed(t *testing.T) {
+	s, err := surfaceaudit.EffectiveAreaSurface(repoRoot(t))
+	runGate(t, s, err)
+}
+
 // TestSharedStateSurfaceIsClosed — every function in the module's non-test
 // sources that can destroy a file says whether the file was somebody else's.
 //

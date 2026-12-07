@@ -173,16 +173,9 @@ func (h *haInventory) Registries() (*policy.Registries, error) {
 	if err != nil {
 		return nil, h.note(fmt.Errorf("fetching device registry: %w", err))
 	}
-	reg := &policy.Registries{AutomationIDs: map[string]string{}}
-	for _, e := range ents {
-		reg.Entities = append(reg.Entities, policy.RegistryEntity{
-			EntityID: e.EntityID, Platform: e.Platform, UniqueID: e.UniqueID,
-			DeviceID: e.DeviceID, AreaID: e.AreaID, Labels: e.Labels,
-		})
-	}
-	for _, d := range devs {
-		reg.Devices = append(reg.Devices, policy.RegistryDevice{ID: d.ID, AreaID: d.AreaID, Labels: d.Labels})
-	}
+	// haapi's own rows: lint reads them through the shared registry index
+	// (D-392), so there is nothing to convert.
+	reg := &policy.Registries{Entities: ents, Devices: devs, AutomationIDs: map[string]string{}}
 	for _, s := range states {
 		if !strings.HasPrefix(s.EntityID, "automation.") {
 			continue

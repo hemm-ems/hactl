@@ -531,10 +531,7 @@ func fetchScriptTraceList(ctx context.Context, cfg *config.Config) (haapi.TraceL
 func scriptTraceKeys(rc *registryContext, scripts []scriptEntity) map[string]string {
 	var rows []haapi.EntityRegistryEntry
 	if rc != nil {
-		rows = make([]haapi.EntityRegistryEntry, 0, len(rc.entityByID))
-		for _, e := range rc.entityByID {
-			rows = append(rows, e)
-		}
+		rows = rc.Entities()
 	}
 	byEntity := resolve.ScriptKeys(rows, scriptStates(scripts))
 	keys := make(map[string]string, len(byEntity))

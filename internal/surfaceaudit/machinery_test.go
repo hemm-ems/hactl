@@ -528,6 +528,13 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 			"internal/haapi/client.go:(*Client).doWithRetry [gated by httpretry]",
 			"internal/companion/client.go:(*Client).doWithRetry [gated by httpretry]",
 		}},
+		// The one implementation of H-8, and a site that touches both kinds
+		// of area for another reason: an extractor that matched only one of
+		// the two row shapes it classifies would lose both (D-392).
+		{"effectivearea", surfaceaudit.EffectiveAreaSurface, []string{
+			"internal/registry/registry.go:(*Index).EffectiveAreaID",
+			"internal/policy/reqmap/tplreads.go:entitiesIn",
+		}},
 		// One key per leg: the schema, the whole-payload read, and the join.
 		// fetchAutomations is the site H-21 was written for — the listing that
 		// died on an entity it does not list.

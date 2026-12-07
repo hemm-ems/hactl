@@ -495,7 +495,7 @@ func TestFilterEntitiesByArea(t *testing.T) {
 		{EntityID: "sensor.temp"},
 		{EntityID: "light.bedroom"},
 	}
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"light.kitchen": {EntityID: "light.kitchen", AreaID: "kitchen"},
 			"sensor.temp":   {EntityID: "sensor.temp", AreaID: "kitchen"},
@@ -506,8 +506,7 @@ func TestFilterEntitiesByArea(t *testing.T) {
 			"bedroom": {AreaID: "bedroom", Name: "Bedroom"},
 		},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	result := filterEntitiesByArea(states, rc, "kitchen")
 	if len(result) != 2 {
@@ -520,7 +519,7 @@ func TestFilterEntitiesByLabel(t *testing.T) {
 		{EntityID: "light.kitchen"},
 		{EntityID: "sensor.power"},
 	}
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"light.kitchen": {EntityID: "light.kitchen", Labels: []string{"lighting"}},
 			"sensor.power":  {EntityID: "sensor.power", Labels: []string{"energy"}},
@@ -530,8 +529,7 @@ func TestFilterEntitiesByLabel(t *testing.T) {
 			"lighting": {LabelID: "lighting", Name: "Lighting"},
 			"energy":   {LabelID: "energy", Name: "Energy"},
 		},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	result := filterEntitiesByLabel(states, rc, "energy")
 	if len(result) != 1 {
@@ -543,7 +541,7 @@ func TestFilterEntitiesByLabel(t *testing.T) {
 }
 
 func TestRegistryContext_AreaName(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"light.x": {EntityID: "light.x", AreaID: "kitchen"},
 			"light.y": {EntityID: "light.y"},
@@ -552,8 +550,7 @@ func TestRegistryContext_AreaName(t *testing.T) {
 			"kitchen": {AreaID: "kitchen", Name: "Kitchen"},
 		},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	if got := rc.areaName("light.x"); got != "Kitchen" {
 		t.Errorf("areaName(light.x) = %q, want Kitchen", got)
@@ -567,7 +564,7 @@ func TestRegistryContext_AreaName(t *testing.T) {
 }
 
 func TestRegistryContext_LabelNames(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"light.x": {EntityID: "light.x", Labels: []string{"energy", "lighting"}},
 			"light.y": {EntityID: "light.y"},
@@ -577,8 +574,7 @@ func TestRegistryContext_LabelNames(t *testing.T) {
 			"energy":   {LabelID: "energy", Name: "Energy"},
 			"lighting": {LabelID: "lighting", Name: "Lighting"},
 		},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	got := rc.labelNames("light.x")
 	if got != "Energy, Lighting" {
@@ -594,7 +590,7 @@ func TestRegistryContext_LabelNames(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func registryContextForH8() *registryContext {
-	return &registryContext{
+	return regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			// No AreaID of its own — must inherit from dev1.
 			"sensor.inherited": {EntityID: "sensor.inherited", DeviceID: "dev1"},
@@ -610,12 +606,11 @@ func registryContextForH8() *registryContext {
 			"bedroom": {AreaID: "bedroom", Name: "Bedroom"},
 		},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
 		deviceByID: map[string]haapi.DeviceRegistryEntry{
 			"dev1": {ID: "dev1", Name: "Dev One", AreaID: "kitchen"},
 			"dev2": {ID: "dev2", Name: "Dev Two"},
 		},
-	}
+	}.rc()
 }
 
 func TestRegistryContext_AreaName_DeviceFallback(t *testing.T) {
@@ -652,7 +647,7 @@ func TestRegistryContext_AreaName_NoDeviceStaysEmpty(t *testing.T) {
 // real HA (see label.go's labelNames doc comment). A device-only label must
 // not appear on its entities.
 func TestRegistryContext_LabelNames_NoDeviceFallback(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.inherited": {EntityID: "sensor.inherited", DeviceID: "dev1"},
 		},
@@ -660,11 +655,10 @@ func TestRegistryContext_LabelNames_NoDeviceFallback(t *testing.T) {
 		labelByID: map[string]haapi.LabelEntry{
 			"device_only": {LabelID: "device_only", Name: "Device Only"},
 		},
-		floorByID: map[string]haapi.FloorEntry{},
 		deviceByID: map[string]haapi.DeviceRegistryEntry{
 			"dev1": {ID: "dev1", Labels: []string{"device_only"}},
 		},
-	}
+	}.rc()
 
 	if got := rc.labelNames("sensor.inherited"); got != "" {
 		t.Errorf("labelNames(sensor.inherited) = %q, want empty (labels do not inherit from device)", got)
@@ -689,7 +683,7 @@ func TestFilterEntitiesByArea_DeviceFallback(t *testing.T) {
 // only exists via its device could never be found as anyone's source, and
 // never listed as anyone's neighbor either.
 func TestFindAreaNeighbors_UsesDeviceFallback(t *testing.T) {
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.a": {EntityID: "sensor.a", DeviceID: "dev1"},
 			"sensor.b": {EntityID: "sensor.b", DeviceID: "dev1"},
@@ -704,11 +698,10 @@ func TestFindAreaNeighbors_UsesDeviceFallback(t *testing.T) {
 			"bedroom": {AreaID: "bedroom", Name: "Bedroom"},
 		},
 		labelByID: map[string]haapi.LabelEntry{},
-		floorByID: map[string]haapi.FloorEntry{},
 		deviceByID: map[string]haapi.DeviceRegistryEntry{
 			"dev1": {ID: "dev1", AreaID: "kitchen"},
 		},
-	}
+	}.rc()
 
 	got := findAreaNeighbors(rc, "sensor.a")
 	seen := make(map[string]string, len(got))
@@ -730,7 +723,7 @@ func TestFindAreaNeighbors_UsesDeviceFallback(t *testing.T) {
 // "Energy, Zzz".
 func TestFilterEntitiesByLabel_MatchesPerLabelNotJoinedString(t *testing.T) {
 	states := []entityState{{EntityID: "sensor.multi"}}
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.multi": {EntityID: "sensor.multi", Labels: []string{"energy", "zzz"}},
 		},
@@ -739,8 +732,7 @@ func TestFilterEntitiesByLabel_MatchesPerLabelNotJoinedString(t *testing.T) {
 			"energy": {LabelID: "energy", Name: "Energy"},
 			"zzz":    {LabelID: "zzz", Name: "Zzz"},
 		},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	if got := filterEntitiesByLabel(states, rc, "y, z"); len(got) != 0 {
 		t.Errorf("filterEntitiesByLabel(%q) = %+v, want none (matches only the joined display string, not any real label)", "y, z", got)
@@ -759,7 +751,7 @@ func TestFilterEntitiesByLabel_MatchesPerLabelNotJoinedString(t *testing.T) {
 // match). Both must now agree for the same query.
 func TestLabelExistsInRegistry_AgreesWithFilter(t *testing.T) {
 	states := []entityState{{EntityID: "sensor.power"}}
-	rc := &registryContext{
+	rc := regFixture{
 		entityByID: map[string]haapi.EntityRegistryEntry{
 			"sensor.power": {EntityID: "sensor.power", Labels: []string{"energy_monitoring"}},
 		},
@@ -767,8 +759,7 @@ func TestLabelExistsInRegistry_AgreesWithFilter(t *testing.T) {
 		labelByID: map[string]haapi.LabelEntry{
 			"energy_monitoring": {LabelID: "energy_monitoring", Name: "Energy Monitoring"},
 		},
-		floorByID: map[string]haapi.FloorEntry{},
-	}
+	}.rc()
 
 	exists := labelExistsInRegistry(rc, "energy")
 	matched := filterEntitiesByLabel(states, rc, "energy")

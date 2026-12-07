@@ -13,6 +13,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/registry"
 )
 
 // HAFetcher answers a session's questions from Home Assistant, through the
@@ -353,10 +354,7 @@ type registryLive struct {
 	once  sync.Once
 	err   error
 
-	entities map[string]haapi.EntityRegistryEntry
-	devices  map[string]haapi.DeviceRegistryEntry
-	areas    map[string]haapi.AreaEntry
-	labels   map[string]haapi.LabelEntry
+	rows *registry.Index
 }
 
 // EntityArea is the entity's own area, else its device's (H-8).
@@ -364,15 +362,7 @@ func (l *registryLive) EntityArea(entityID string) (policy.Ref, bool, error) {
 	if err := l.load(); err != nil {
 		return policy.Ref{}, false, err
 	}
-	e, ok := l.entities[entityID]
-	if !ok {
-		return policy.Ref{}, false, nil
-	}
-	if e.AreaID != "" {
-		ref, has := l.areaRef(e.AreaID)
-		return ref, has, nil
-	}
-	ref, has := l.areaRef(l.devices[e.DeviceID].AreaID)
+	ref, has := l.areaRef(l.rows.EffectiveAreaID(entityID))
 	return ref, has, nil
 }
 
@@ -381,7 +371,8 @@ func (l *registryLive) EntityLabels(entityID string) ([]policy.Ref, error) {
 	if err := l.load(); err != nil {
 		return nil, err
 	}
-	return l.labelRefs(l.entities[entityID].Labels), nil
+	e, _ := l.rows.Entity(entityID)
+	return l.labelRefs(e.Labels), nil
 }
 
 // DeviceArea is the device's area.
@@ -389,7 +380,8 @@ func (l *registryLive) DeviceArea(deviceID string) (policy.Ref, bool, error) {
 	if err := l.load(); err != nil {
 		return policy.Ref{}, false, err
 	}
-	ref, has := l.areaRef(l.devices[deviceID].AreaID)
+	d, _ := l.rows.Device(deviceID)
+	ref, has := l.areaRef(d.AreaID)
 	return ref, has, nil
 }
 
@@ -398,7 +390,8 @@ func (l *registryLive) DeviceLabels(deviceID string) ([]policy.Ref, error) {
 	if err := l.load(); err != nil {
 		return nil, err
 	}
-	return l.labelRefs(l.devices[deviceID].Labels), nil
+	d, _ := l.rows.Device(deviceID)
+	return l.labelRefs(d.Labels), nil
 }
 
 func (l *registryLive) load() error {
@@ -429,22 +422,7 @@ func (l *registryLive) load() error {
 			l.err = fmt.Errorf("fetching label registry: %w", err)
 			return
 		}
-		l.entities = map[string]haapi.EntityRegistryEntry{}
-		for _, e := range ents {
-			l.entities[e.EntityID] = e
-		}
-		l.devices = map[string]haapi.DeviceRegistryEntry{}
-		for _, d := range devs {
-			l.devices[d.ID] = d
-		}
-		l.areas = map[string]haapi.AreaEntry{}
-		for _, a := range areas {
-			l.areas[a.AreaID] = a
-		}
-		l.labels = map[string]haapi.LabelEntry{}
-		for _, lb := range labels {
-			l.labels[lb.LabelID] = lb
-		}
+		l.rows = registry.New(registry.Rows{Entities: ents, Devices: devs, Areas: areas, Labels: labels})
 	})
 	return l.err
 }
@@ -453,13 +431,15 @@ func (l *registryLive) areaRef(id string) (policy.Ref, bool) {
 	if id == "" {
 		return policy.Ref{}, false
 	}
-	return policy.Ref{ID: id, Name: l.areas[id].Name}, true
+	a, _ := l.rows.Area(id)
+	return policy.Ref{ID: id, Name: a.Name}, true
 }
 
 func (l *registryLive) labelRefs(ids []string) []policy.Ref {
 	out := make([]policy.Ref, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, policy.Ref{ID: id, Name: l.labels[id].Name})
+		lb, _ := l.rows.Label(id)
+		out = append(out, policy.Ref{ID: id, Name: lb.Name})
 	}
 	return out
 }

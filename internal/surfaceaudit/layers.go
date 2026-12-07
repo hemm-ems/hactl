@@ -49,7 +49,8 @@ type Layer struct {
 //
 // The transports carry a request value (internal/policy/request) through the
 // reqgate seam, so the seam ranks below them; the policy model that decides
-// the value ranks above them and reads their registry rows directly (D-390).
+// the value ranks above them and reads their registry rows directly (D-390),
+// through the registry index every layer above the transport shares (D-392).
 // LinkBans adds what one edge at a time cannot say: the transport links no
 // part of the policy model, primitives included.
 var ImportLayers = []Layer{
@@ -64,15 +65,18 @@ var ImportLayers = []Layer{
 	{"transport", 2, "every byte to Home Assistant and the companion", []string{
 		"internal/haapi", "internal/companion",
 	}},
-	{"policy model", 3, "the policy file and the request classifier, over haapi's registry rows", []string{
+	{"registry index", 3, "haapi's registry rows keyed for lookup, and the HA rules over them (H-8's effective area, D-392)", []string{
+		"internal/registry",
+	}},
+	{"policy model", 4, "the policy file and the request classifier, over haapi's registry rows", []string{
 		"internal/policy", "internal/policy/reqmap",
 	}},
-	{"domain", 4, "what the commands share above the wire", []string{
+	{"domain", 5, "what the commands share above the wire", []string{
 		"internal/analyze", "internal/dashdiff", "internal/mcpserver", "internal/policy/enforce", "internal/resolve",
 		"internal/writer",
 	}},
-	{"command", 5, "the cobra tree", []string{"internal/cmd"}},
-	{"entry", 6, "main", []string{"cmd/hactl"}},
+	{"command", 6, "the cobra tree", []string{"internal/cmd"}},
+	{"entry", 7, "main", []string{"cmd/hactl"}},
 	{"test support", TestSupport, "rigs, fixtures and gates; never in the binary", []string{
 		"dev/checkmarkers", "internal/companiontest", "internal/companiontest_discovery",
 		"internal/companiontestutil", "internal/hatest", "internal/integration", "internal/livefire",
@@ -217,7 +221,7 @@ type LinkBan struct {
 //
 // Of the transport's ban, the internal/policy and internal/policy/reqmap
 // entries say again what the rank rule already says one edge at a time — the
-// policy model (rank 3) is above the transport (rank 2), so neither can be
+// policy model (rank 4) is above the transport (rank 2), so neither can be
 // imported directly or through a product package between them. Only
 // internal/glob, a rank-0 primitive the rank rule lets any package import,
 // gets its force from the ban; the other two are kept so the ban reads as the

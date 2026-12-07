@@ -76,8 +76,12 @@ func (p *writePlan) addRegistryReach(ctx context.Context, change enforce.Registr
 // policyInEffect reports whether this invocation enforces a policy: a profile
 // is in effect and its session runs. Work a plan needs that the command would
 // not otherwise do — a registry read in a preview, a backup lookup before the
-// companion is reached — happens only then (D-58).
-func policyInEffect(ctx context.Context) bool { return policySessionOf(ctx) != nil }
+// companion is reached — happens only then (D-58). On an orphan session
+// (D-394) it answers true, so the command builds its plan and the plan check
+// refuses it, rather than skipping straight to an unchecked write.
+func policyInEffect(ctx context.Context) bool {
+	return sessionOf(ctx).orphan || policySessionOf(ctx) != nil
+}
 
 // failClosedOn adds a pair the plan must check but cannot address: denied with
 // rule, line 0 (D-89).
