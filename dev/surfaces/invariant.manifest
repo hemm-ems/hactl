@@ -16,6 +16,12 @@
 #ceiling 6
 
 # --- proven: a gate derives the set ------------------------------------------
+# H-1's gate could not fail until 2026-12-06: it flagged calls to a hand map of
+# two helpers, both marked safe, and skipped every other helper, so it stayed
+# green under a three-attempt loop around CallService used by `svc call`
+# (review lane D, M18c). It now derives every repeater of a non-idempotent send
+# from the SSA of the release builds and was watched to fail under M18 and
+# M18c against the real tree (D-367).
 H-1 = proven: TestRetrySurfaceIsClosed
 H-2 = proven: TestConfirmSurfaceIsClosed
 H-7 = proven: TestDecodeSurfaceIsClosed

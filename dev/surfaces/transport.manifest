@@ -2,11 +2,21 @@
 # --timeout, never from a constant alone.
 #
 # The surface is derived by internal/surfaceaudit.TransportSurface from the
-# typed source: every composite literal of http.Client, http.Transport,
-# net.Dialer or websocket.Dialer, plus every request issued through
-# http.DefaultClient, which has no timeout at all. A site is one such decision,
-# keyed by file, enclosing function and type — one function legitimately makes
-# several, and each is a separate bound. See dev/surfaces/README.md.
+# typed source of every package the release builds (the binary's import
+# closure, per distinct build — D-369): every construction of http.Client,
+# http.Transport, net.Dialer, tls.Dialer or websocket.Dialer however it is
+# spelled (a composite literal, `var x T`, `new(T)`, a struct field of the
+# type), every use of http.DefaultClient, http.DefaultTransport or
+# websocket.DefaultDialer, and every call of net.Dial*, tls.Dial* or
+# http.Get/Post/PostForm/Head. A site is one such decision, keyed by file,
+# enclosing function and type — one function legitimately makes several, and
+# each is a separate bound. See dev/surfaces/README.md.
+#
+# It was composite literals alone until 2026-12-06, so `var d net.Dialer`,
+# `net.Dial` and websocket.DefaultDialer (a 45s constant handshake) passed
+# unseen (review lane A, probes A, B, B2, E). Test rigs are not in the binary
+# and so not on the surface; a product file no release build compiles is read
+# by spelling.
 #
 # Why it is a census and not a violation surface: there is no syntactic test for
 # "this bound came from the flag" that survives one level of indirection, and the

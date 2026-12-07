@@ -2,9 +2,15 @@ package cmd
 
 import (
 	"bytes"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/hemm-ems/hactl/internal/manual"
 )
 
 func TestSvcCallCmd_InvalidFormat(t *testing.T) {
@@ -92,5 +98,44 @@ func TestResolveData_EmptyDefault(t *testing.T) {
 	}
 	if string(data) != "{}" {
 		t.Errorf("resolveData empty = %q, want %q", string(data), "{}")
+	}
+}
+
+// TestSvcCallConfirmSendsOnePostOn5xx — H-1 at the command, not at the client:
+// `svc call --confirm` against a Home Assistant that answers 500 sends exactly
+// one POST, because HA may have run the service before it failed to answer.
+// The client-level tests (internal/haapi/retry_test.go) prove CallService;
+// this proves the command reaches the wire through nothing that repeats it — a
+// three-attempt wrapper around CallService used by `svc call` (review
+// 2026-12-06, M18c) passed every client test and is caught here and on the
+// retry surface (D-367).
+func TestSvcCallConfirmSendsOnePostOn5xx(t *testing.T) {
+	rig := &svcRig{}
+	ws, handlers := rig.fixtures(reachOf("light.a"))
+	handlers["/api/services/"] = func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			rig.mu.Lock()
+			rig.posts[strings.TrimPrefix(r.URL.Path, "/api/services/")]++
+			rig.mu.Unlock()
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"message":"the service ran, then the answer failed"}`)
+	}
+	rig.cmdTestServer = startCmdServer(t, ws, handlers)
+	pointAtCompanion(t, rig.cmdTestServer)
+
+	args := []string{"svc", "call", "light.turn_on", "--data", `{"entity_id":"light.a"}`}
+	if out, err := runPolicyCLI(t, rig.dir, args...); err != nil {
+		t.Fatalf("preview: %v\n%s", err, out)
+	}
+	recordWitness(stateCacheDir(rig.dir), manual.SessionKey(), "hactl svc call", []string{"light.turn_on"}, time.Now())
+	out, err := runPolicyCLI(t, rig.dir, append(args, "--confirm")...)
+	if err == nil {
+		t.Fatalf("a 500 from HA must end the command with an error:\n%s", out)
+	}
+	rig.mu.Lock()
+	defer rig.mu.Unlock()
+	if got := rig.posts["light/turn_on"]; got != 1 {
+		t.Errorf("svc call --confirm sent %d POSTs against a 5xx; want exactly 1 — HA may already have run the service", got)
 	}
 }

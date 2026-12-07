@@ -1,21 +1,34 @@
 # retry — a non-idempotent request is never retried against a server that may
-# already have acted on it (INVARIANTS.md H-1).
+# already have acted on it (INVARIANTS.md H-1, D-367).
 #
-# A VIOLATION surface: internal/surfaceaudit.RetrySurface lists only the POST
-# call sites that route through a helper whose retry policy is not method-aware.
-# Empty is the goal, and it is empty, because the policy moved into
-# internal/httpretry and both clients import it. Guarded against silently
-# matching nothing by TestPostNotRetriedOn5xx and TestGetStillRetriedOn5xx in
-# internal/haapi, which pin both directions against a counting server.
+# A CENSUS of repeaters, derived by internal/surfaceaudit.RetrySurface from the
+# typed source and SSA of every package the release builds: every loop in the
+# product that can send a non-idempotent request again — a POST or PATCH (REST,
+# companion, the Supervisor proxy), or a websocket command the classifier maps
+# as a write or does not map — either because its body reaches a function that
+# sends one, or because it sits below such a function and its body reaches the
+# wire (the retry helper a builder routes through). No helper is named: one
+# nobody has heard of is found the way a known one is. A loop that ranges over a
+# collection and reads the element is a fan-out, one request per target, and no
+# site; every other loop shape is.
 #
-# It was not empty. H-1 cited internal/companion/client_retry_test.go and
-# nothing else, so the rule was enforced against one of the two HTTP clients.
-# The other — the one that talks to Home Assistant — had no method check at all:
-# `if resp.StatusCode >= 500 && attempt < maxAttempts-1`. Seven POST sites went
-# through it, including CallService, so `svc call notify.x --confirm` against an
-# HA that delivered the push and then raised sent it three times.
+# The key ends in the gate verdict. `[gated by httpretry]` means the loop asks
+# the shared predicate (httpretry.IsIdempotent, ShouldRetry or NeverSent)
+# through code that sends nothing itself — a predicate consulted only by the
+# send below does not gate a loop around it. The verdict is in the key so that
+# a helper that stops asking is a different site: its proven row goes stale and
+# the new key is unclassified. A `[repeats without httpretry]` key is never
+# proven; it is exempt only where the loop provably sends a different request
+# each pass, which the reason must show.
 #
-# doPostOnce is the tell: it was added because retrying a flow-start left
-# dangling flows, and it was applied to the two call sites where that symptom
-# appeared rather than to doWithRetry.
+# What this replaced: a hand map of the two POST helpers in internal/haapi, both
+# marked safe, with every other helper skipped. The surface was empty by
+# construction and stayed green under a three-attempt loop around CallService
+# used by `svc call` (review 2026-12-06, mutation M18c) — the defect H-1 was
+# written for, one layer up. Known limit: a repeat written as a second call
+# rather than a loop is not derived (D-367 says why).
 #ceiling 0
+
+internal/haapi/client.go:(*Client).doWithRetry [gated by httpretry] = proven: TestNonIdempotentWritesAreIssuedOnce
+internal/companion/client.go:(*Client).doWithRetry [gated by httpretry] = proven: TestPostNotRetriedOn5xx
+internal/cmd/stats.go:statsClearChunks [repeats without httpretry] = exempt: a fan-out spelled as a three-clause for — each pass sends the next chunk of ids (start advances by statsClearChunk, chunk := ids[start:end]) and no chunk is sent twice; a chunk HA refuses or that is still there after --wait ends the run (D-261, D-272)

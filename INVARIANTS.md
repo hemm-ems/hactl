@@ -33,9 +33,38 @@ is safe to retry for any method: the server rejected before acting.
   `TestNonIdempotentWritesAreIssuedOnce` over all seven POST sites,
   `TestGetStillRetriedOn5xx` as the negative control),
   `internal/companion/client_retry_test.go` (`shouldRetry` truth table
-  including the signed-401 case this client alone has).
-- Quantified by: `internal/surfaceaudit` (`TestRetrySurfaceIsClosed`) — the set
-  of non-idempotent call sites is derived from the source, not listed here.
+  including the signed-401 case this client alone has);
+  `internal/cmd/svc_test.go` (`TestSvcCallConfirmSendsOnePostOn5xx` — the
+  command, not the client: `svc call --confirm` against a Home Assistant that
+  answers 500 sends exactly one POST, so nothing between the command and the
+  wire repeats it).
+- Quantified by: `internal/surfaceaudit` (`TestRetrySurfaceIsClosed`, `make
+  test-surface`) over `dev/surfaces/retry.manifest` (D-367) — the set is every
+  loop in the packages the release builds that can send a non-idempotent
+  request again: a POST or PATCH, or a websocket command the classifier maps
+  as a write or does not map, reached over the SSA call graph from the loop's
+  body, or reached from below by a retry helper a sender routes through. No
+  helper is named. A loop that ranges over a collection and reads the element
+  is a fan-out and no site; every other shape is. The key carries whether the
+  loop asks `httpretry` (through code that sends nothing itself — the
+  predicate the helper below `CallService` consults does not gate a loop
+  around `CallService`), so a helper that stops asking is a stale row and a
+  new site. Watched to fail on 2026-12-06 against the real tree under both of
+  the review's mutations — `doWithRetry` without `httpretry.IsIdempotent`
+  (M18) and a three-attempt `CallServiceReliably` used by `svc call` (M18c),
+  which also turned `TestSvcCallConfirmSendsOnePostOn5xx` red with three
+  POSTs — and on fixture modules: `TestRetrySurfaceDerivesTheFixtureExactly`,
+  `TestRetrySurfaceGoesRedWhenTheHelperStopsAskingThePredicate`,
+  `TestRetrySurfaceGoesRedOnALoopAroundCallService`,
+  `TestRetrySurfaceSeesEveryRepeaterShape`. Not derived: a repeat written as
+  a second call rather than a loop (D-367 says why).
+
+  Until 2026-12-06 that gate could not fail. It flagged calls to the helpers
+  of a hand map — `doPost` and `doPostOnce`, both marked safe — and skipped
+  every helper not on it, so the surface was empty by construction and stayed
+  green under M18c, the defect this law was written for one layer up, while
+  `dev/surfaces/invariant.manifest` counted it as this law's quantifying
+  proof (review 2026-12-06, lane D).
 
   This invariant was enforced against one of the two HTTP clients for months.
   The rule was stated as a universal and the citation named
@@ -1795,11 +1824,22 @@ tidying its own URL space, and Ingress is served under a path prefix.
   `TestSweepEveryTransportHonoursTheCallerTimeout` and
   `TestSweepRetriesStayInsideTheCallerTimeout` (both profiles).
 - Quantified by: `internal/surfaceaudit` (`TestTransportSurfaceIsClosed`,
-  `make test-surface`) over `dev/surfaces/transport.manifest` — the set is every
-  composite literal of `http.Client`, `http.Transport`, `net.Dialer` or
-  `websocket.Dialer` in the typed source, plus every request issued through
-  `http.DefaultClient`, which has no timeout at all. A fourth transport is
-  unclassified on the day it appears.
+  `make test-surface`) over `dev/surfaces/transport.manifest` (D-369) — the set
+  is every transport decision in the typed source of the packages the release
+  builds: a construction of `http.Client`, `http.Transport`, `net.Dialer`,
+  `tls.Dialer` or `websocket.Dialer` however it is spelled (a literal, `var x
+  T`, `new(T)`, a struct field of the type), every use of `http.DefaultClient`
+  (no timeout at all), `http.DefaultTransport` or `websocket.DefaultDialer` (a
+  45s constant handshake), and every call of `net.Dial*`, `tls.Dial*` or
+  `http.Get/Post/PostForm/Head`; a product file no release build compiles is
+  read by spelling. A fourth transport is unclassified on the day it appears
+  (`TestTransportSurfaceSeesTypedUses`). Until 2026-12-06 the set was composite
+  literals alone, so `var d net.Dialer`, `net.Dial` and
+  `websocket.DefaultDialer` passed unseen (review lane A, probes A, B, B2, E);
+  the one product use of `websocket.DefaultDialer` — its `Proxy`, read by the
+  websocket connect — became a site that day and was replaced by
+  `http.ProxyFromEnvironment`, which is what it held. Opening a connection
+  anywhere but `internal/haapi` is refused outright by H-29's connection rule.
 
 ## H-24 — A connectivity answer names the cause the transport reported, and its exit code carries the verdict
 
@@ -2465,3 +2505,18 @@ must go red on exactly that command.
   TestRefChangeIncluderOwners, TestSvcCallChecksTheMembersAGroupOrSceneForwardsTo,
   TestSvcCallChecksTheTypedAddressOfWhatItReaches), each watched to fail
   with its placement or check removed.
+  The connection rule (D-368, 2026-12-06): the request extractor keyed a
+  `WriteJSON` by the literal type of its message whatever it was called on,
+  so a raw `*websocket.Conn` dialled in `internal/cmd` and writing
+  `config/entity_registry/remove` was classified as that row's existing,
+  proven site while bypassing `reqgate` entirely, and a raw `net`/`tls` dial
+  was seen by nothing (review lane A, probes A, B, B2, E). Resolved by type
+  now: a websocket write is accepted only with haapi's gated `wsConn` as its
+  receiver (the raw connection only inside `wsConn`'s own methods), and a
+  dial — gorilla's `Dialer` (`DefaultDialer` included), `net.Dial*`,
+  `net.Dialer`, `tls.Dial*`, `tls.Dialer` — anywhere but `internal/haapi` is
+  an extractor error; a product file no release build compiles is checked by
+  spelling, and a test rig is outside the rule because the binary does not
+  import it — TestPolicyConnectionRuleCatchesLaneAProbes (each probe passed
+  every gate before, and fails against the earlier extractor),
+  TestPolicyConnectionRuleKnowsWhereConnectionsBelong.

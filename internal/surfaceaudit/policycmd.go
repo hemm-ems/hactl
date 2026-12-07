@@ -147,6 +147,7 @@ type callGraph struct {
 	// call through the variable reaches them all (the `var isTerminal = func`
 	// seam shape).
 	stored map[*ssa.Global][]*ssa.Function
+	funcs  []*ssa.Function // moduleFuncs, computed once
 }
 
 func loadCallGraph(root string) (*callGraph, error) {
@@ -155,6 +156,11 @@ func loadCallGraph(root string) (*callGraph, error) {
 	if err != nil {
 		return nil, fmt.Errorf("loading the module: %w", err)
 	}
+	return newCallGraph(root, pkgs)
+}
+
+// newCallGraph builds the SSA of loaded packages and indexes it.
+func newCallGraph(root string, pkgs []*packages.Package) (*callGraph, error) {
 	for _, p := range pkgs {
 		if len(p.Errors) > 0 {
 			return nil, fmt.Errorf("package %s does not load: %w", p.PkgPath, p.Errors[0])
@@ -240,6 +246,25 @@ func storedFunc(instr ssa.Instruction) (*ssa.Global, *ssa.Function) {
 		}
 	}
 	return nil, nil
+}
+
+// moduleFuncs is every function of the graph with a body, in a stable order.
+func (g *callGraph) moduleFuncs() []*ssa.Function {
+	if g.funcs == nil {
+		for fn := range ssautil.AllFunctions(g.prog) {
+			if fn.Pkg != nil && len(fn.Blocks) > 0 && fn.Pos().IsValid() {
+				g.funcs = append(g.funcs, fn)
+			}
+		}
+		sort.Slice(g.funcs, func(i, j int) bool {
+			pi, pj := g.funcs[i].Pos(), g.funcs[j].Pos()
+			if pi != pj {
+				return pi < pj
+			}
+			return g.funcs[i].String() < g.funcs[j].String()
+		})
+	}
+	return g.funcs
 }
 
 func (g *callGraph) rel(abs string) string {
