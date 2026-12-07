@@ -3,6 +3,8 @@ package surfaceaudit_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/surfaceaudit"
@@ -156,12 +158,108 @@ func TestInvariantCitationsResolve(t *testing.T) {
 	if cited == 0 {
 		t.Fatalf("%s cites no tests at all — the citation format has changed", surfaceaudit.InvariantsFile)
 	}
+	var paths int
+	for _, inv := range invs {
+		paths += len(inv.Paths)
+	}
+	if paths == 0 {
+		t.Fatalf("%s cites no repository path at all — the path pattern has stopped matching", surfaceaudit.InvariantsFile)
+	}
 	phantoms := surfaceaudit.PhantomCitations(invs, proofIndex(t, root))
+	phantoms = append(phantoms, surfaceaudit.UnresolvedPaths(root, invs)...)
 	for _, p := range phantoms {
 		t.Errorf("%s", p)
 	}
 	if len(phantoms) == 0 {
-		t.Logf("%d invariants, %d citations, all resolving", len(invs), cited)
+		t.Logf("%d invariants, %d test citations and %d path citations, all resolving", len(invs), cited, paths)
+	}
+}
+
+// writeInvariants lays out a throwaway repo root holding one INVARIANTS.md
+// and the files named.
+func writeInvariants(t *testing.T, body string, files ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, surfaceaudit.InvariantsFile), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("package x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// TestInvariantCitationsResolveThePathsTheyName — review 2026-12-06, lane D,
+// M9b: H-27's `internal/cmd/ent_unmake_test.go` renamed to a file that does
+// not exist stayed green, because only test names were resolved. A path the
+// law names as its enforcement has to be there, and a path in the prose above
+// "Enforced by:" is history, not a claim.
+func TestInvariantCitationsResolveThePathsTheyName(t *testing.T) {
+	const doc = `# Invariants
+
+## H-1 — A law
+
+The prose may name internal/cmd/deleted_long_ago_test.go freely.
+
+- Enforced by: ` + "`internal/cmd/ent_unmake_test.go`" + ` (TestX), and
+  ` + "`internal/cmd/ent_unmake_gone_test.go`" + `, over dev/surfaces/x.manifest and
+  the ` + "`internal/surfaceaudit`" + ` package.
+`
+	root := writeInvariants(t, doc, "internal/cmd/ent_unmake_test.go", "dev/surfaces/x.manifest", "internal/surfaceaudit/a.go")
+	invs, err := surfaceaudit.ParseInvariants(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := surfaceaudit.UnresolvedPaths(root, invs)
+	if len(got) != 1 || !strings.Contains(got[0], "internal/cmd/ent_unmake_gone_test.go") || !strings.Contains(got[0], "H-1") {
+		t.Errorf("want exactly the missing test file reported against H-1, got %q", got)
+	}
+	paths := make([]string, 0, len(invs[0].Paths))
+	for _, c := range invs[0].Paths {
+		paths = append(paths, c.Path)
+	}
+	for _, want := range []string{"internal/cmd/ent_unmake_test.go", "dev/surfaces/x.manifest", "internal/surfaceaudit"} {
+		if !slices.Contains(paths, want) {
+			t.Errorf("the citation %s was not read; read %q", want, paths)
+		}
+	}
+	if slices.Contains(paths, "internal/cmd/deleted_long_ago_test.go") {
+		t.Error("a path in the prose above \"Enforced by:\" was taken as a citation")
+	}
+}
+
+// TestALawUnderAHeadingThatDoesNotParseIsAnError — review 2026-12-06, lane D,
+// M8b: `## H-30: …` (a colon where the dash goes) was not a heading to the
+// parser, so the law under it had no site on the invariant surface and needed
+// no manifest row; every gate stayed green. Any heading that names a law must
+// be the canonical one.
+func TestALawUnderAHeadingThatDoesNotParseIsAnError(t *testing.T) {
+	for _, heading := range []string{
+		"## H-30: Every widget is frobnicated",
+		"##H-30 — Every widget is frobnicated",
+		"### H-30 — Every widget is frobnicated",
+		"## H30 — Every widget is frobnicated",
+		// #283 review, P3: case and emphasis.
+		"## h-30 — Every widget is frobnicated",
+		"## **H-30** — Every widget is frobnicated",
+		"**H-30 — Every widget is frobnicated**",
+		"__H-30 — Every widget is frobnicated__",
+	} {
+		root := writeInvariants(t, "# Invariants\n\n## H-1 — A law\n\n"+heading+"\n\n- Enforced by: nothing yet\n")
+		if _, err := surfaceaudit.ParseInvariants(root); err == nil || !strings.Contains(err.Error(), "frobnicated") {
+			t.Errorf("%q: want a parse error naming the heading, got %v", heading, err)
+		}
+	}
+	root := writeInvariants(t, "# Invariants\n\n## H-30 — Every widget is frobnicated\n\n## H-31 - A plain hyphen is canonical too\n")
+	invs, err := surfaceaudit.ParseInvariants(root)
+	if err != nil || len(invs) != 2 {
+		t.Errorf("canonical headings must parse: %v, %+v", err, invs)
 	}
 }
 

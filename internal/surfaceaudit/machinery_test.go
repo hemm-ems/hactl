@@ -1,6 +1,7 @@
 package surfaceaudit_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -116,7 +117,8 @@ func TestCheckRejectsAThinReason(t *testing.T) {
 	}
 }
 
-// TestDebtIsLegalUpToTheCeiling — recorded debt passes, and one more does not.
+// TestDebtIsLegalUpToTheCeiling — recorded debt passes at the ceiling, and one
+// more does not.
 //
 // The asymmetry is the design. Writing a reason into the ledger and raising a
 // number is a visible act with an author; forgetting a site is not an act at
@@ -145,6 +147,118 @@ func TestDebtIsLegalUpToTheCeiling(t *testing.T) {
 	}
 	if !strings.Contains(res.Report(), "exceeds the ceiling") {
 		t.Errorf("the report must say the ceiling was exceeded:\n%s", res.Report())
+	}
+}
+
+// TestCeilingAboveTheDebtIsRed — D-374: a ceiling is the live debt count,
+// never headroom. confirm sat at 22 debt rows under `#ceiling 30` (review
+// 2026-12-06, lane D), so eight more debt rows could land without the edit to
+// the number that was meant to be the visible act; proving a site left the
+// ceiling where it was, and the slack grew.
+func TestCeilingAboveTheDebtIsRed(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		sites []string
+	}{
+		{"#ceiling 2\na = " + longReason("debt") + "\n", []string{"a"}},
+		{"#ceiling 1\na = proven: TestA\n", []string{"a"}},
+	} {
+		root := writeManifest(t, tc.body)
+		m, err := surfaceaudit.LoadManifest(root, "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := surfaceaudit.Check(siteSurface(tc.sites...), m, allProofsExist)
+		if !res.Failed() {
+			t.Errorf("%q: a ceiling above the live debt passed the gate", tc.body)
+			continue
+		}
+		want := fmt.Sprintf("lower it: '#ceiling %d'", len(res.Debt))
+		if !strings.Contains(res.Report(), want) {
+			t.Errorf("%q: the report must name the ceiling to write (%s):\n%s", tc.body, want, res.Report())
+		}
+	}
+}
+
+// TestCeilingAdviceWaitsForTheRowsAbove — #283 review, P3: a debt row whose
+// count changed is stale until its key is renamed, so the live debt drops
+// below the ceiling. "lower it" would then contradict "carry the row forward";
+// the report says to settle the rows first, and stays red.
+func TestCeilingAdviceWaitsForTheRowsAbove(t *testing.T) {
+	root := writeManifest(t, "#ceiling 1\nf.go:run ×2 = "+longReason("debt")+"\n")
+	m, err := surfaceaudit.LoadManifest(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := surfaceaudit.Check(siteSurface("f.go:run ×3"), m, allProofsExist)
+	if !res.Failed() || len(res.Recounted) != 1 {
+		t.Fatalf("want a red recount, got failed=%v recounted=%d", res.Failed(), len(res.Recounted))
+	}
+	report := res.Report()
+	if strings.Contains(report, "lower it") {
+		t.Errorf("the report asks to lower the ceiling while the debt row is being carried forward:\n%s", report)
+	}
+	if !strings.Contains(report, "settle") {
+		t.Errorf("the report does not say the ceiling waits for the rows above:\n%s", report)
+	}
+}
+
+// TestRecountedSiteAsksForAReasonNotADeletion — review 2026-12-06 of #281
+// (P3): a function keyed `×2` that grows a third walk, or loses one to a
+// helper, is one site whose count changed. The gate is red either way (D-371);
+// what it asks for decides whether the reason gets re-read. "delete the line"
+// plus "= debt: <why nothing proves this>" invites throwing away a considered
+// exemption and filing debt; the report has to say the count changed and carry
+// the old row forward for re-justification.
+func TestRecountedSiteAsksForAReasonNotADeletion(t *testing.T) {
+	const reason = "the walk feeds a sort before anything renders it"
+	for _, tc := range []struct{ old, now string }{
+		{"f.go:run ×2", "f.go:run ×3"}, // a third walk added
+		{"f.go:run ×2", "f.go:run"},    // one walk moved into a helper
+		{"f.go:run", "f.go:run ×2"},    // a second walk beside a row written for one
+	} {
+		root := writeManifest(t, "#ceiling 0\n"+tc.old+" = exempt: "+reason+"\n")
+		m, err := surfaceaudit.LoadManifest(root, "demo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := surfaceaudit.Check(siteSurface(tc.now), m, allProofsExist)
+		if !res.Failed() || len(res.Stale) != 1 || len(res.Unclassified) != 1 {
+			t.Errorf("%s → %s: a changed count must stay red as stale + unclassified: %+v", tc.old, tc.now, res)
+			continue
+		}
+		if len(res.Recounted) != 1 || res.Recounted[0].OldKey != tc.old || res.Recounted[0].NewKey != tc.now {
+			t.Errorf("%s → %s: not paired as a recount: %+v", tc.old, tc.now, res.Recounted)
+		}
+		_, o := surfaceaudit.SplitCountedKey(tc.old)
+		_, n := surfaceaudit.SplitCountedKey(tc.now)
+		rep := res.Report()
+		for _, want := range []string{
+			fmt.Sprintf("count changed %d→%d", o, n),
+			"re-justify the reason",
+			tc.now + " = exempt: " + reason,
+		} {
+			if !strings.Contains(rep, want) {
+				t.Errorf("%s → %s: the report lacks %q:\n%s", tc.old, tc.now, want, rep)
+			}
+		}
+		for _, banned := range []string{"delete the line", tc.now + " = debt:"} {
+			if strings.Contains(rep, banned) {
+				t.Errorf("%s → %s: the report still says %q for a recounted site:\n%s", tc.old, tc.now, banned, rep)
+			}
+		}
+	}
+
+	// A different site in the same file is no recount: the stale row is
+	// gone and the new one is new.
+	root := writeManifest(t, "#ceiling 0\nf.go:run ×2 = exempt: "+reason+"\n")
+	m, err := surfaceaudit.LoadManifest(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := surfaceaudit.Check(siteSurface("f.go:walk"), m, allProofsExist)
+	if len(res.Recounted) != 0 || !strings.Contains(res.Report(), "delete the line") {
+		t.Errorf("two different sites were paired as a recount: %+v\n%s", res.Recounted, res.Report())
 	}
 }
 
@@ -314,6 +428,35 @@ func TestCountedKeyNamesTheOccurrences(t *testing.T) {
 	}
 	if got := surfaceaudit.CountedKey("f.go:run", 2); got != "f.go:run ×2" {
 		t.Errorf("two occurrences: %q", got)
+	}
+}
+
+// TestTruncationSiteCountsItsCuts — D-371 for the truncation surface: a
+// function that makes two cuts is keyed `×2`, so an exempt row written for its
+// one cut does not absorb a second added beside it. Without this fixture the
+// count could be dropped from the key (`_ = count[fn]`) and every test stayed
+// green (review 2026-12-06 of #281, P3).
+func TestTruncationSiteCountsItsCuts(t *testing.T) {
+	root := writeModule(t, map[string]string{"internal/x/x.go": `package x
+
+func twice(a, b string) (string, string) {
+	return a[:3] + "...", b[:3] + "…"
+}
+
+func once(a string) string { return a[:3] + "..." }
+
+func none(a string) string { return a + "." }
+`})
+	s, err := surfaceaudit.TruncationSurface(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := make([]string, 0, len(s.Sites))
+	for _, site := range s.Sites {
+		keys = append(keys, site.Key)
+	}
+	if want := []string{"internal/x/x.go:once", "internal/x/x.go:twice ×2"}; !slices.Equal(keys, want) {
+		t.Errorf("truncation sites %q, want %q", keys, want)
 	}
 }
 

@@ -17,9 +17,9 @@
 # target, or a value the confirmed run cannot use, ending the command. A test
 # that only asserts the preview does not write proves the other half of H-2.
 #
-# The ceiling is the number of sites known to be unproven. It may fall without
-# ceremony and may only rise by editing this line on purpose.
-#ceiling 30
+# The ceiling is the number of sites known to be unproven. It is the live count,
+# exactly: a debt row added or proven moves it in the same edit (D-374).
+#ceiling 22
 
 # --- targets: a named test asserts the preview refuses an unresolvable one ----
 hactl auto delete [target] = proven: TestAutoDeleteDryRunRefusesUnresolvable

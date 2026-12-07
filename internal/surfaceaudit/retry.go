@@ -6,7 +6,10 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -124,8 +127,19 @@ func RetrySurface(root string) (Surface, error) {
 		site.Note = strings.Join(ns, "; ")
 		// A second loop in a function that already has a row is a new key:
 		// the `statsClearChunks` exemption is a statement about its one chunk
-		// loop, never about a retry somebody adds beside it (D-371).
-		site.Key = CountedKey(k, len(loops[k]))
+		// loop, never about a retry somebody adds beside it (D-371). The site
+		// names every loop's line, so whoever re-justifies the row reads each
+		// loop it now covers, not only the first one found.
+		lines := slices.Sorted(maps.Keys(loops[k]))
+		site.Line = lines[0]
+		if len(lines) > 1 {
+			at := make([]string, len(lines))
+			for i, l := range lines {
+				at[i] = strconv.Itoa(l)
+			}
+			site.Note += "; loops at lines " + strings.Join(at, ", ")
+		}
+		site.Key = CountedKey(k, len(lines))
 		s.Sites = append(s.Sites, *site)
 	}
 	sort.Slice(s.Sites, func(i, j int) bool { return s.Sites[i].Key < s.Sites[j].Key })

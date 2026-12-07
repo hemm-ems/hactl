@@ -65,8 +65,9 @@
 # defect first, and nothing yet derives "every mutating command carries
 # --confirm".
 #
-# The ceiling is the number of write commands nothing reads back from HA. It may
-# fall without ceremony and may only rise by editing this line on purpose.
+# The ceiling is the number of write commands nothing reads back from HA. It is
+# the live count, exactly: a debt row added or proven moves it in the same edit
+# (D-374).
 #
 # Raised 10 -> 11 on purpose: `hactl auto delete` was claimed `proven` on a test
 # that reads HA — clause 2 — and does nothing else H-12 asks of a delete: no

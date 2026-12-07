@@ -14,6 +14,7 @@
 package surfaceaudit_test
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -273,7 +274,8 @@ func policyFixture(t *testing.T, extra map[string]string) string {
 	}
 	maps.Copy(files, extra)
 	var manifest strings.Builder
-	manifest.WriteString("# fixture policy manifest\n#ceiling 20\n")
+	// The ceiling is the debt the baseline carries, exactly (D-374).
+	fmt.Fprintf(&manifest, "# fixture policy manifest\n#ceiling %d\n", len(fixtureKeys))
 	for _, k := range fixtureKeys {
 		manifest.WriteString(k + " = debt: a fixture row whose reason is long enough to be one\n")
 	}

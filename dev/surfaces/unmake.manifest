@@ -18,10 +18,10 @@
 # field changed proves `set-*` writes; it does not prove `set-*` can unmake
 # without reaching for the sledgehammer next to it.
 #
-# The ceiling is the number of set-* commands known not to unmake yet. It may
-# fall without ceremony and may only rise by editing this line on purpose —
-# which is what happens the day a fifth set-* command ships without its other
-# half.
+# The ceiling is the number of set-* commands known not to unmake yet. It is
+# the live count, exactly: a debt row added or proven moves it in the same
+# edit (D-374) — which is what happens the day a fifth set-* command ships
+# without its other half.
 #ceiling 0
 
 hactl device set-area  = proven: TestRunDeviceSetArea_ClearRemovesTheArea

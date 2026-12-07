@@ -1,4 +1,4 @@
-# policyoracle fixture — the rig for the two NEEDS-ORACLE markers in
+# policyoracle fixture — the rig for the two oracle markers once in
 # dev/surfaces/policy.manifest (permission policy, phase 2).
 #
 # 1. Options flows: does an options flow's `handler` equal the config entry's

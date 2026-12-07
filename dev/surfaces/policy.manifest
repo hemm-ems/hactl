@@ -1,6 +1,6 @@
 # policy — every request hactl sends carries a policy verdict, and every write
-# command checks its whole plan before the first write (INVARIANTS.md H-29,
-# DRAFT; SPEC-permissions.md §4).
+# command checks its whole plan before the first write (INVARIANTS.md H-29;
+# SPEC-permissions.md §4).
 #
 # STATUS: GATED (stage 2a). TestPolicySurfaceIsClosed (internal/cmd) derives
 # both halves below from the source and the live cobra tree and fails on an
@@ -155,9 +155,9 @@
 #
 # The ceiling is the number of rows not yet proven. Phase 2 is done when every
 # write row (map: control|edit|create|delete) and every cmd row is proven;
-# what may remain is the reads. The ceiling may fall without ceremony and may
-# only rise by editing this line on purpose. Stage 2b (2026-11-01) proved every
-# write and cmd row; what remained was the 45 read rows (46 with `policy
+# what may remain is the reads. The ceiling is the live count, exactly: a
+# debt row added or proven moves it in the same edit (D-374). Stage 2b
+# (2026-11-01) proved every write and cmd row; what remained was the 45 read rows (46 with `policy
 # lint`'s template enumeration, D-116). W-2 (2026-11-05) proved every read row
 # (TestEveryReadRowIsEnforced) or exempted it (D-147): nothing is debt.
 #ceiling 0

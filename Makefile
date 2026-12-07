@@ -12,7 +12,7 @@ COMPANION_DIR  ?= ../hactl-companion
 COMPANION_SPEC := $(COMPANION_DIR)/openapi/companion-v1.yaml
 VENDORED_SPEC  := testdata/companion-v1.yaml
 
-.PHONY: build lint lint-workflows check-markers deadcode tools test test-assert-floor test-surface surfaces \
+.PHONY: build lint lint-workflows lint-workspace check-markers deadcode tools test test-assert-floor test-surface surfaces \
         test-int test-companion test-int-discovery test-livefire test-livefire-live test-matrix gates require-docker \
         testcount hooks hooks-check clean sync-spec check-spec-drift
 
@@ -61,11 +61,29 @@ LINT_TAGSETS := untagged integration companion companion_discovery livefire
 # check-markers — a [NEEDS ORACLE: ...] marker records an assumption about HA
 # that has not been verified against a live instance. Markers may exist on a
 # branch; they may not merge. Resolve by probing, then delete the marker.
+#
+# It used to be `git grep "NEEDS ORACLE"`, exact and case-sensitive, so a
+# lower-case, hyphenated or line-wrapped marker merged. dev/checkmarkers finds
+# every spelling of the marker's shape over the same files (tracked, plus
+# untracked ones .gitignore does not exclude), Makefile and AGENTS.md aside
+# (D-375).
 check-markers:
-	@if git grep -n --untracked "NEEDS ORACLE" -- ':!Makefile' ':!AGENTS.md'; then \
-	  echo "ERROR: unresolved [NEEDS ORACLE] markers — probe a live HA, then remove them."; \
-	  exit 1; \
-	fi
+	@go run ./dev/checkmarkers
+
+# lint-workspace — the same check over the workspace's SPEC-*.md mini-specs,
+# which live beside the checkout and in neither repository, so `make lint` never
+# sees them. Not part of `lint` or `gates`: a mini-spec carries its markers
+# before its branch exists, deliberately (D-375). Run it before opening a
+# feature branch from a spec, and before a release. Where there is no
+# workspace (CI, a standalone clone) it says so and passes.
+#
+# The workspace is the directory holding the main checkout, found through the
+# git directory every worktree shares — `..` from a worktree under _wt/ is _wt/
+# itself, which holds no spec, so the check passed there without reading one
+# (#283 review, P3).
+WORKSPACE ?= $(abspath $(dir $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null))..)
+lint-workspace:
+	@go run ./dev/checkmarkers -specs "$(WORKSPACE)"
 
 # lint-workflows — GitHub does not reject an invalid workflow file at push
 # time; it records a zero-job "workflow file issue" run and never executes it.

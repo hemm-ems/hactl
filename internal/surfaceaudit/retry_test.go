@@ -10,6 +10,7 @@ package surfaceaudit_test
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -454,8 +455,29 @@ func runChunks(ctx context.Context, c *haapi.Client, n int) {
 			break
 		}
 	}`, 1)
-	if _, res := retryFixture(t, files); !slices.Equal(unclassifiedKeys(res), []string{key + " ×2"}) {
+	_, res := retryFixture(t, files)
+	if !slices.Equal(unclassifiedKeys(res), []string{key + " ×2"}) {
 		t.Errorf("a second loop beside an exempt one was absorbed by its row:%s", res.Report())
+	}
+	// The ×2 site names both loops, so whoever re-justifies the row reads the
+	// one that was added, not only the one the old reason was written for
+	// (review 2026-12-06 of #281, P3).
+	var loopLines []string
+	for i, l := range strings.Split(files["internal/cmd/chunks.go"], "\n") {
+		if strings.Contains(l, "for range") {
+			loopLines = append(loopLines, strconv.Itoa(i+1))
+		}
+	}
+	if len(res.Unclassified) == 1 {
+		if want := "loops at lines " + strings.Join(loopLines, ", "); !strings.Contains(res.Unclassified[0].Note, want) {
+			t.Errorf("the ×2 site does not name every loop (%s): %q", want, res.Unclassified[0].Note)
+		}
+		if got, want := strconv.Itoa(res.Unclassified[0].Line), loopLines[0]; got != want {
+			t.Errorf("the site points at line %s, want the first loop's line %s", got, want)
+		}
+	}
+	if len(res.Recounted) != 1 || !strings.Contains(res.Report(), "count changed 1→2") {
+		t.Errorf("the second loop was not reported as a changed count of the exempt row:%s", res.Report())
 	}
 
 	files["internal/cmd/chunks.go"] = strings.Replace(chunks, "SECOND", "", 1)
