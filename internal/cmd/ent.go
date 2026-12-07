@@ -344,7 +344,7 @@ func runEntLs(cmd *cobra.Command, w io.Writer) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:      flagTop,
+		Top:      topRows(),
 		Full:     flagFull,
 		JSON:     flagJSON,
 		Compact:  true,
@@ -881,7 +881,7 @@ func runEntAnomalies(ctx context.Context, w io.Writer, entityID string) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -1111,7 +1111,7 @@ func renderStateTimeline(w io.Writer, entityID string, changes []analyze.StateCh
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -1155,7 +1155,7 @@ func renderStateAnomalies(w io.Writer, entityID string, changes []analyze.StateC
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -1213,7 +1213,7 @@ func renderHistoryPoints(w io.Writer, entityID string, points []analyze.DataPoin
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -2198,7 +2198,7 @@ func runEntRelated(ctx context.Context, w io.Writer, entityID string) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		JSON:    flagJSON,
 		Compact: true,
@@ -2276,7 +2276,7 @@ func renderStaleRefs(w io.Writer, entityID string, refs []companion.StaleRef) er
 		tbl.Rows[i] = []string{r.Location, r.Path, r.MatchedValue}
 	}
 	return tbl.Render(w, format.RenderOpts{
-		Top:  flagTop,
+		Top:  topRows(),
 		Full: true,
 		JSON: flagJSON,
 	})

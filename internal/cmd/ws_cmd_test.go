@@ -4196,8 +4196,12 @@ func TestRunHealth_CheckConfig(t *testing.T) {
 	}()
 
 	var buf bytes.Buffer
-	if err := runHealth(context.Background(), &buf); err != nil {
-		t.Fatalf("runHealth with check-config failed: %v", err)
+	err := runHealth(context.Background(), &buf)
+	// An INVALID config is the verdict (D-384): the report is still rendered
+	// whole, and the exit code says something is wrong.
+	var verdict *healthVerdictError
+	if !errors.As(err, &verdict) || verdict.ExitCode() != 1 {
+		t.Fatalf("runHealth with an invalid config: err = %v, want a healthVerdictError (exit 1)", err)
 	}
 	out := buf.String()
 	if !strings.Contains(out, "config_check=INVALID: bad automation yaml") {

@@ -40,8 +40,8 @@ func TestEveryNumericGlobalFlagStatesItsDomain(t *testing.T) {
 			t.Errorf("globalFlagDomains states --%s twice", d.Name)
 		}
 		stated[d.Name] = true
-		if rootCmd.PersistentFlags().Lookup(d.Name) == nil {
-			t.Errorf("globalFlagDomains states a domain for --%s, which the root no longer declares", d.Name)
+		if rootCmd.PersistentFlags().Lookup(d.Name) == nil && !declaredInTree(d.Name) {
+			t.Errorf("globalFlagDomains states a domain for --%s, which no command declares", d.Name)
 		}
 	}
 
@@ -60,6 +60,23 @@ func TestEveryNumericGlobalFlagStatesItsDomain(t *testing.T) {
 	if need == 0 {
 		t.Fatal("no global flag has a measurable type — the walk has stopped matching")
 	}
+
+	// --top left the root for its readers (D-385) and kept its row: the
+	// domain check is what refuses `--top -1` on every one of them.
+	if !stated["top"] || !declaredInTree("top") {
+		t.Error("--top lost its domain row or every declaration — the refusal of a negative row count has no subject")
+	}
+}
+
+// declaredInTree reports whether any command declares the local flag name.
+func declaredInTree(name string) bool {
+	found := false
+	walkCommandTree(rootCmd, func(c *cobra.Command) {
+		if declaresFlag(c, name, "") {
+			found = true
+		}
+	})
+	return found
 }
 
 // TestGlobalFlagDomainsRefuseWhatTheyCannotHonour drives the real entry point,
@@ -223,8 +240,16 @@ func TestEveryCommandDeclaringSinceReadsIt(t *testing.T) {
 // "unknown flag" alone would make a caller's next move a guess, which is
 // precisely the asymmetry #48 reported one token to the left.
 func TestACommandThatCannotActOnSinceRefusesItAndSaysWhereItLives(t *testing.T) {
+	assertFlagRefusedOutsideItsReaders(t, sinceCommands(), "--since", "1h")
+}
+
+// assertFlagRefusedOutsideItsReaders walks the tree and requires every command
+// not in readers to refuse `flag value` through the flag contract, with the
+// flag's address and nothing on stdout.
+func assertFlagRefusedOutsideItsReaders(t *testing.T, readers []*cobra.Command, flag, value string) {
+	t.Helper()
 	consumes := map[string]bool{}
-	for _, c := range sinceCommands() {
+	for _, c := range readers {
 		consumes[c.CommandPath()] = true
 	}
 
@@ -234,21 +259,21 @@ func TestACommandThatCannotActOnSinceRefusesItAndSaysWhereItLives(t *testing.T) 
 			return
 		}
 		checked++
-		args := append(cmdArgsOf(c), "--since", "1h")
+		args := append(cmdArgsOf(c), flag, value)
 		out, err := runCLI(t, args...)
 		if !errors.Is(err, errFlagContract) {
-			t.Errorf("hactl %s: err = %v (out %.60q), want the flag contract to refuse --since",
-				strings.Join(args, " "), err, out)
+			t.Errorf("hactl %s: err = %v (out %.60q), want the flag contract to refuse %s",
+				strings.Join(args, " "), err, out, flag)
 			return
 		}
 		if !strings.Contains(err.Error(), "it is declared by:") {
-			t.Errorf("hactl %s: refusal %q does not say where --since lives", strings.Join(args, " "), err)
+			t.Errorf("hactl %s: refusal %q does not say where %s lives", strings.Join(args, " "), err, flag)
 		}
 		if out != "" {
 			t.Errorf("hactl %s wrote %.60q to stdout while refusing", strings.Join(args, " "), out)
 		}
 	})
-	if checked < 90 {
+	if checked < 80 {
 		t.Fatalf("only %d commands were checked — the walk has stopped matching", checked)
 	}
 }
@@ -418,104 +443,118 @@ func runOut(t *testing.T, args []string) string {
 func haapiDefaultTimeout() time.Duration { return haapi.DefaultTimeout }
 
 // jsonReachClaim is the sentence in docs/manual.md that enumerates the commands
-// `--json` does not reach.
-const jsonReachClaim = "**Commands `--json` does not reach:**"
+// that refuse `--json`.
+const jsonReachClaim = "**Commands that refuse `--json`:**"
 
-// TestManualNamesTheCommandsJSONDoesNotReach holds the manual's enumeration to
-// what the commands actually do — in both directions, which is the half that
-// matters here.
+// TestJSONIsRefusedWhereItIsInert is D-385 (b), over the live tree.
 //
-// The list was written by hand, in two places, and was wrong both ways at once:
-// it named `tpl eval`, which answers `--json` with a JSON envelope and has since
-// H-10 forced it, and it omitted `rtfm`, which prints Markdown whatever the flag
-// says (#12). A caller reading the manual as the contract — which is what the
-// manual is for — was told the opposite of the truth about two commands.
+// These commands used to ACCEPT --json and ignore it: `rtfm --json` printed
+// Markdown at exit 0, `config file --raw --json` printed YAML, `cache clear
+// --json` one line of prose — and a manual sentence was the only place the gap
+// was written down. That sentence was hand-written and wrong both ways at once
+// (#12), and even when right it documented a defect H-25 says to remove.
 //
-// The derivation is the classification TestJSONContract already sweeps by
-// (verbatimByDesign), plus `rtfm`: the one meta command whose output a caller
-// would plausibly ask for as data. Every command named is then RUN with --json
-// and has to answer with something that is not a JSON document, so a command
-// that starts honouring the flag falls out of the sentence rather than sitting
-// in it as folklore.
-func TestManualNamesTheCommandsJSONDoesNotReach(t *testing.T) {
+// Every command carrying the annotation (and cobra's own help/completion) is
+// run with --json and must be refused before it runs: the flag contract's
+// error, exit 1, and on stdout only the machine class a --json caller asked
+// for (D-383) — `usage`, with the reason. The manual's sentence is held to the
+// same set, and every leaf the token-cap rule calls verbatim is in it.
+func TestJSONIsRefusedWhereItIsInert(t *testing.T) {
+	rootCmd.InitDefaultHelpCmd()
+	rootCmd.InitDefaultCompletionCmd()
 	named := commandsTheManualExcludesFromJSON(t)
 	fixture := buildContractFixture(t)
 	posArgs := contractPosArgs(fixture)
+	drive := inertCommandArgs(t)
 
-	want := map[string]bool{"rtfm": true}
-	walkCommandTree(rootCmd, func(c *cobra.Command) {
-		if !c.HasSubCommands() && verbatimByDesign[c.Name()] {
-			want[strings.Join(cmdArgsOf(c), " ")] = true
+	want := map[string]bool{"help": true, "completion": true}
+	for _, j := range jsonInertCommands() {
+		want[strings.Join(cmdArgsOf(j.cmd), " ")] = true
+	}
+	for _, leaf := range leafCommands(rootCmd) {
+		path := strings.Join(cmdArgsOf(leaf), " ")
+		if verbatimByDesign[leaf.Name()] && jsonInertReason(leaf) == "" {
+			t.Errorf("`%s` prints a document verbatim and does not refuse --json — annotate it in jsonInertCommands", path)
 		}
-	})
+	}
 
 	for path := range want {
 		if !named[path] {
-			t.Errorf("`%s` does not reach --json and the manual does not say so", path)
+			t.Errorf("`%s` refuses --json and the manual does not say so", path)
 		}
+		if _, swept := posArgs[path]; swept {
+			t.Errorf("`%s` refuses --json, and TestJSONContract's fixture still drives it as a JSON command", path)
+		}
+		extra, ok := drive[path]
+		if !ok {
+			t.Errorf("`%s` refuses --json and this gate cannot drive it — add its arguments to inertCommandArgs", path)
+			continue
+		}
+		assertJSONRefused(t, fixture.dir, append(strings.Fields(path), extra...))
 	}
 	for path := range named {
 		if !want[path] {
-			t.Errorf("the manual says --json does not reach `%s`, which is not how the command is classified", path)
-		}
-		if _, isEnforced := posArgs[path]; isEnforced {
-			t.Errorf("the manual says --json does not reach `%s`, and TestJSONContract asserts that it does", path)
+			t.Errorf("the manual says `%s` refuses --json, and it does not carry the annotation", path)
 		}
 	}
 
-	// The measurement. Without it the sentence and the classification could
-	// agree with each other and both be wrong about the command — which is
-	// exactly the state `tpl eval` was in.
-	for path := range named {
-		assertAnswerIsNotJSON(t, fixture, path)
+	// The case the outputformat manifest used to exempt on the grounds that it
+	// "composes with --json" (D-26), which it never did.
+	assertJSONRefused(t, fixture.dir, []string{"config", "file", "configuration.yaml", "--raw"})
+
+	// The control: `--json=false` asks for nothing, and the command answers.
+	out, err := runArgs(t, []string{"hactl", "--dir", fixture.dir, "rtfm", "--json=false"})
+	if err != nil || !strings.Contains(out, "#") {
+		t.Errorf("rtfm --json=false: err %v, out %.60q — a flag set to false must not be refused", err, out)
 	}
 }
 
-// verbatimCommandArgs is what each command the manual names needs to answer at
-// all against the shared contract fixture. `auto diff`/`script diff` compare a
-// candidate against the stored entry, so they need one to compare.
-func verbatimCommandArgs(t *testing.T) map[string][]string {
+// assertJSONRefused runs args with --json and requires the refusal.
+func assertJSONRefused(t *testing.T, dir string, args []string) {
+	t.Helper()
+	full := append([]string{"hactl", "--dir", dir}, args...)
+	full = append(full, "--json")
+	out, err := runArgs(t, full)
+	line := strings.Join(args, " ") + " --json"
+	if !errors.Is(err, errFlagContract) || cliExitCode(err) != 1 {
+		t.Errorf("`%s`: err = %v (exit %d), want the flag contract's refusal at exit 1", line, err, cliExitCode(err))
+		return
+	}
+	if !strings.Contains(err.Error(), "does not take --json: it ") {
+		t.Errorf("`%s`: refusal %q does not say why", line, err)
+	}
+	var obj errorObject
+	if jerr := json.Unmarshal([]byte(out), &obj); jerr != nil || obj.OK || obj.Error != classUsage {
+		t.Errorf("`%s`: stdout %q is not the usage class a --json caller is owed (D-383)", line, out)
+	}
+}
+
+// inertCommandArgs is what each refusing command needs to get past its own
+// argument check, which cobra runs before the root's pre-run refuses the flag.
+func inertCommandArgs(t *testing.T) map[string][]string {
 	t.Helper()
 	candidate := filepath.Join(t.TempDir(), "candidate.yaml")
 	if err := os.WriteFile(candidate, []byte("alias: A document\nsequence: []\n"), 0o600); err != nil {
 		t.Fatalf("writing the diff candidate: %v", err)
 	}
 	return map[string][]string{
-		"auto cat":     {"morning"},
-		"auto diff":    {"morning", "-f", candidate},
-		"script cat":   {"wakeup"},
-		"script diff":  {"wakeup", "-f", candidate},
-		"helper cat":   {"guest_mode"},
-		"tpl cat":      {"tpl1"},
-		"config file":  {"configuration.yaml"},
-		"config block": {"template.yaml", "tpl1"},
-		"rtfm":         nil,
-	}
-}
-
-// assertAnswerIsNotJSON runs one command the manual names with --json and
-// requires the answer to be something other than a JSON document.
-func assertAnswerIsNotJSON(t *testing.T, fixture *contractFixture, path string) {
-	t.Helper()
-	extra, ok := verbatimCommandArgs(t)[path]
-	if !ok {
-		t.Errorf("`%s` is named in the manual's claim and this gate cannot drive it — add its arguments", path)
-		return
-	}
-	args := append([]string{"hactl", "--dir", fixture.dir}, strings.Fields(path)...)
-	args = append(args, extra...)
-	args = append(args, "--json", "--tokensmax", "0")
-	out, err := runArgs(t, args)
-	switch {
-	case err != nil:
-		t.Errorf("`%s --json`: %v", path, err)
-	case out == "":
-		t.Errorf("`%s --json` answered nothing — this gate cannot tell a verbatim document from a broken fixture", path)
-	default:
-		var doc any
-		if json.Unmarshal([]byte(out), &doc) == nil {
-			t.Errorf("`%s --json` answers with a JSON document — it reaches --json after all, and the manual says it does not", path)
-		}
+		"auto cat":        {"morning"},
+		"auto diff":       {"morning", "-f", candidate},
+		"script cat":      {"wakeup"},
+		"script diff":     {"wakeup", "-f", candidate},
+		"helper cat":      {"guest_mode"},
+		"tpl cat":         {"tpl1"},
+		"config file":     {"configuration.yaml"},
+		"config block":    {"template.yaml", "tpl1"},
+		"rtfm":            nil,
+		"cache refresh":   nil,
+		"cache clear":     nil,
+		"setup":           nil,
+		"mcp":             nil,
+		"policy activate": {"draft"},
+		"agent add":       {"someone"},
+		"help":            nil,
+		"completion":      {"bash"},
 	}
 }
 
@@ -532,8 +571,11 @@ func commandsTheManualExcludesFromJSON(t *testing.T) map[string]bool {
 		t.Fatalf("docs/manual.md no longer contains %q — the claim this gate enforces has moved or gone", jsonReachClaim)
 	}
 	claim := string(raw)[idx+len(jsonReachClaim):]
-	if end := strings.Index(claim, "\u2014"); end > 0 {
-		claim = claim[:end]
+	// The enumeration ends at its parenthesis (or a dash, as it once did).
+	for _, stop := range []string{" (", "\u2014"} {
+		if end := strings.Index(claim, stop); end > 0 {
+			claim = claim[:end]
+		}
 	}
 
 	named := map[string]bool{}
@@ -568,17 +610,29 @@ func commandsTheManualExcludesFromJSON(t *testing.T) map[string]bool {
 // two files allowed are the one that owns the accessor and the one that resets
 // the value between in-process invocations.
 func TestSinceIsReadThroughOneAccessor(t *testing.T) {
+	assertVariableReadOnlyIn(t, "flagSince", "sinceWindow()", "since.go")
+}
+
+// assertVariableReadOnlyIn fails for every non-test file of internal/cmd that
+// names variable, except root.go (which declares it and resets it between
+// in-process invocations) and owners (the accessor's file, and any check that
+// reads the raw value before a command runs).
+func assertVariableReadOnlyIn(t *testing.T, variable, accessor string, owners ...string) {
+	t.Helper()
 	dir := filepath.Join(surfaceRepoRoot(t), "internal", "cmd")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("reading internal/cmd: %v", err)
 	}
-	owners := map[string]bool{"since.go": true, "root.go": true}
+	allowed := map[string]bool{"root.go": true}
+	for _, o := range owners {
+		allowed[o] = true
+	}
 
 	var scanned int
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || owners[name] {
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || allowed[name] {
 			continue
 		}
 		scanned++
@@ -587,11 +641,11 @@ func TestSinceIsReadThroughOneAccessor(t *testing.T) {
 			t.Fatalf("reading %s: %v", name, readErr)
 		}
 		for i, line := range strings.Split(string(src), "\n") {
-			if strings.Contains(line, "flagSince") {
-				t.Errorf("%s:%d reads flagSince directly: %s\n"+
-					"every consumer goes through sinceWindow(), which is what makes "+
-					"TestEveryCommandDeclaringSinceReadsIt an observation rather than an assumption",
-					name, i+1, strings.TrimSpace(line))
+			if strings.Contains(line, variable) {
+				t.Errorf("%s:%d reads %s directly: %s\n"+
+					"every consumer goes through %s, which is what makes the "+
+					"declared-equals-read proof an observation rather than an assumption",
+					name, i+1, variable, strings.TrimSpace(line), accessor)
 			}
 		}
 	}

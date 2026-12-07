@@ -75,20 +75,6 @@ func isMutating(c *cobra.Command) bool {
 	return c.Flags().Lookup("confirm") != nil
 }
 
-// metaCommands are cobra/administrative commands with no HA data contract of
-// their own: the four named in this test's brief (setup, mcp, completion,
-// rtfm), plus cobra's own built-in "help" command, which is the same kind of
-// meta machinery and prints the same content --help does. Matched against the
-// command's TOP-LEVEL ancestor name, so e.g. "completion bash" is excluded
-// via "completion" without listing every shell.
-var metaCommands = map[string]bool{
-	"setup":      true,
-	"mcp":        true,
-	"completion": true,
-	"rtfm":       true,
-	"help":       true,
-}
-
 // verbatimByDesign holds leaf command names (the LAST path segment) whose
 // entire point is to emit content verbatim for piping/round-tripping, not a
 // structured data query:
@@ -107,33 +93,15 @@ var metaCommands = map[string]bool{
 // once (#12). It is derived now: TestManualNamesTheCommandsJSONDoesNotReach.
 //
 // Forcing --json on these would fight their actual, documented contract, so
-// they are excluded from the JSON sweep on design grounds — not because they
-// currently fail.
+// they refuse --json (jsonInertCommands) rather than being swept — not because
+// they currently fail. The name list survives for the token-cap rule
+// (TestVerbatimLeavesAreDispositionedForTheTokenCap), and
+// TestJSONIsRefusedWhereItIsInert holds every leaf it names to the annotation.
 var verbatimByDesign = map[string]bool{
 	"cat":   true,
 	"diff":  true,
 	"file":  true,
 	"block": true,
-}
-
-// actionOnly holds full command paths (minus "hactl ") for commands that
-// perform a local action and report a short confirmation line, not a data
-// query — the same category as verbatimByDesign, just not name-based.
-// Neither has a --confirm flag (they don't write to HA — the cache is purely
-// local — so isMutating doesn't catch them), and neither returns list/object
-// data: `cache refresh` prints "traces refreshed"/"logs refreshed", `cache
-// clear` prints "cache cleared". Forcing --json here would mean inventing a
-// payload shape these commands were never designed to have.
-//
-// The owner's two terminal-gated commands belong here too: `policy activate`
-// and `agent add` run only with a terminal on stdin and stdout (D-149), print
-// a review and a prompt for a person, and report one closing line — no data
-// query, and an in-process run is refused before anything is read.
-var actionOnly = map[string]bool{
-	"cache refresh":   true,
-	"cache clear":     true,
-	"policy activate": true,
-	"agent add":       true,
 }
 
 // There is deliberately no "needs a companion" category. The eight commands
@@ -154,21 +122,21 @@ type contractCategory int
 const (
 	catEnforced contractCategory = iota
 	catMutating
-	catMeta
-	catVerbatim
-	catActionOnly
+	// catInert is a command `--json` cannot reach, which the root refuses the
+	// flag on (D-385 (b)). Read from the command itself (jsonInertReason) —
+	// the annotation and the refusal are one fact, so this sweep, the refusal
+	// test and the manual's sentence cannot drift apart. It replaced three
+	// hand-kept exclusion lists (meta, verbatim, action-only) whose members
+	// accepted --json and ignored it.
+	catInert
 )
 
-func classifyCommand(leaf *cobra.Command, path string) contractCategory {
+func classifyCommand(leaf *cobra.Command, _ string) contractCategory {
 	switch {
+	case jsonInertReason(leaf) != "":
+		return catInert
 	case isMutating(leaf):
 		return catMutating
-	case metaCommands[topCommandName(leaf)]:
-		return catMeta
-	case verbatimByDesign[leaf.Name()]:
-		return catVerbatim
-	case actionOnly[path]:
-		return catActionOnly
 	default:
 		return catEnforced
 	}
@@ -519,7 +487,7 @@ func contractPosArgs(f *contractFixture) map[string][]string {
 // here, not something a human has to notice.
 func TestJSONContract(t *testing.T) {
 	// Force cobra's lazily-added builtin commands into the tree so they are
-	// seen (and correctly excluded, see metaCommands) regardless of what ran
+	// seen (and classified inert, see jsonInertReason) regardless of what ran
 	// before this test in the same process.
 	rootCmd.InitDefaultHelpCmd()
 	rootCmd.InitDefaultCompletionCmd()
@@ -530,35 +498,35 @@ func TestJSONContract(t *testing.T) {
 	leaves := leafCommands(rootCmd)
 	sort.Slice(leaves, func(i, j int) bool { return leaves[i].CommandPath() < leaves[j].CommandPath() })
 
-	var tested, excludedAction []string
+	var tested, refused []string
 
 	for _, leaf := range leaves {
 		args := cmdArgsOf(leaf)
 		path := strings.Join(args, " ")
 
 		switch classifyCommand(leaf, path) {
-		case catMutating, catMeta, catVerbatim:
-			// Out of scope by definition (write command / cobra machinery /
-			// intentional verbatim passthrough) — not asserted, not logged
-			// individually to keep signal high; the categories themselves are
-			// documented above.
+		case catMutating:
+			// Out of scope by definition (a write command); not logged
+			// individually to keep signal high.
 			continue
-		case catActionOnly:
-			excludedAction = append(excludedAction, path)
+		case catInert:
+			// Refuses the flag; TestJSONIsRefusedWhereItIsInert drives each.
+			refused = append(refused, path)
 			continue
 		}
 
 		extra, ok := posArgs[path]
 		if !ok {
 			t.Errorf("H-10 sweep: leaf command %q has no fixture registered in contractPosArgs — "+
-				"either add one, or classify it (mutating/meta/verbatim/actionOnly) "+
-				"so the gap is not silent", path)
+				"either add one, or — if --json cannot reach it — annotate it in jsonInertCommands "+
+				"so the root refuses the flag (D-385)", path)
 			continue
 		}
 
 		tested = append(tested, path)
+		withTop := declaresFlag(leaf, "top", "")
 		t.Run(strings.ReplaceAll(path, " ", "_"), func(t *testing.T) {
-			assertJSONContract(t, fixture.dir, args, extra)
+			assertJSONContract(t, fixture.dir, args, extra, withTop)
 		})
 	}
 
@@ -566,18 +534,20 @@ func TestJSONContract(t *testing.T) {
 	// degraded, which is the shape of the gap the deleted skip list was.
 	fixture.companion.assertRoutesComplete(t)
 
-	sort.Strings(excludedAction)
+	sort.Strings(refused)
 	t.Logf("H-10 sweep: asserted the --json contract on %d read command(s): %s",
 		len(tested), strings.Join(tested, ", "))
-	t.Logf("H-10 sweep: excluded %d local-action command(s) (no structured payload by design): %s",
-		len(excludedAction), strings.Join(excludedAction, ", "))
+	t.Logf("H-10 sweep: %d command(s) refuse --json (D-385): %s",
+		len(refused), strings.Join(refused, ", "))
 }
 
 // assertJSONContract runs cmdArgs+extra with --json and --top 1 against the
 // shared fixture at dir, and checks all three H-10 properties: (1) strict
 // JSON, (3) no leading human header line, and (2) a second run with --top 1000
-// contains the same number of array elements, at every depth.
-func assertJSONContract(t *testing.T, dir string, cmdArgs, extra []string) {
+// contains the same number of array elements, at every depth. A command that
+// does not declare --top (D-385) is run twice without it: clause (2) has no
+// subject there, and passing the flag would be refused.
+func assertJSONContract(t *testing.T, dir string, cmdArgs, extra []string, withTop bool) {
 	t.Helper()
 
 	run := func(top int) string {
@@ -586,7 +556,10 @@ func assertJSONContract(t *testing.T, dir string, cmdArgs, extra []string) {
 		args = append(args, "hactl")
 		args = append(args, cmdArgs...)
 		args = append(args, extra...)
-		args = append(args, "--dir", dir, "--json", "--top", strconv.Itoa(top))
+		args = append(args, "--dir", dir, "--json")
+		if withTop {
+			args = append(args, "--top", strconv.Itoa(top))
+		}
 		var buf bytes.Buffer
 		if err := RunWithOutput(args, &buf); err != nil {
 			t.Fatalf("command failed: %v\nargs: %v\noutput: %s", err, args[1:], buf.String())

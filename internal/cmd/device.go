@@ -374,7 +374,7 @@ func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 	}
 
 	return tbl.Render(w, format.RenderOpts{
-		Top:      flagTop,
+		Top:      topRows(),
 		Full:     flagFull,
 		JSON:     flagJSON,
 		Compact:  true,
@@ -456,7 +456,7 @@ func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
 		Rows:    deviceEntityRows(entities, rc),
 	}
 	return tbl.Render(w, format.RenderOpts{
-		Top:      flagTop,
+		Top:      topRows(),
 		Full:     flagFull,
 		JSON:     false,
 		Compact:  true,

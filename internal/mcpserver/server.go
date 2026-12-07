@@ -127,7 +127,7 @@ func toolDescription(opts Options) string {
 		"Pass the command line without the binary name, e.g. 'ent ls --domain light' or " +
 		"'auto show <id>'. Useful global flags: --json (structured output), --tokens " +
 		"(compact token estimate), --tokensmax N " +
-		"(raise/remove the output cap, 0 = uncapped), --top N, --full, and --since 7d on the commands that read a time window " +
+		"(raise/remove the output cap, 0 = uncapped), --full, --top N on the commands that print a table, and --since 7d on the commands that read a time window " +
 		"(windows above 7d need --allow-heavy on changes, auto ls and script ls; " +
 		"ent ls --dead and device ls --dead need it above 7d or 100 history requests).\n\n")
 	if opts.NoManualInject {

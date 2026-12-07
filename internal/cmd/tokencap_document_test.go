@@ -211,7 +211,7 @@ func TestVerbatimLeavesAreDispositionedForTheTokenCap(t *testing.T) {
 	var undecided []string
 	for _, leaf := range leafCommands(rootCmd) {
 		path := strings.Join(cmdArgsOf(leaf), " ")
-		if classifyCommand(leaf, path) != catVerbatim {
+		if !verbatimByDesign[leaf.Name()] {
 			continue
 		}
 		if driven[path] {

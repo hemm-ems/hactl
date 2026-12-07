@@ -47,10 +47,14 @@ type healthResult struct {
 	TimeZone         string `json:"timezone"`
 	ErrorCount       int    `json:"errors"`
 	SafeMode         bool   `json:"safe_mode,omitempty"`
+	RecoveryMode     bool   `json:"recovery_mode,omitempty"`
 	CompanionVersion string `json:"companion_version,omitempty"`
 	CompanionStatus  string `json:"companion_status,omitempty"`
 	HAConfigValid    *bool  `json:"ha_config_valid,omitempty"`
 	HAConfigErrors   string `json:"ha_config_errors,omitempty"`
+	// Problems is the verdict's reasons (D-384): one code per finding behind
+	// a non-zero exit, absent when there is none.
+	Problems []string `json:"problems,omitempty"`
 }
 
 // haConfig holds the subset of /api/config we care about.
@@ -67,6 +71,7 @@ type haConfig struct {
 	Components      []string `json:"components"`
 	AllowlistExtURL []string `json:"allowlist_external_urls"`
 	SafeMode        bool     `json:"safe_mode"`
+	RecoveryMode    bool     `json:"recovery_mode"`
 }
 
 func runHealth(ctx context.Context, w io.Writer) error {
@@ -116,6 +121,7 @@ func runHealth(ctx context.Context, w io.Writer) error {
 		LocationName:   haCfg.LocationName,
 		TimeZone:       haCfg.TimeZone,
 		SafeMode:       haCfg.SafeMode,
+		RecoveryMode:   haCfg.RecoveryMode,
 	}
 
 	// Companion discovery and health check (non-fatal)
@@ -126,11 +132,15 @@ func runHealth(ctx context.Context, w io.Writer) error {
 	hr.CompanionVersion = companionVersion
 	hr.HAConfigValid = configValid
 	hr.HAConfigErrors = configErrors
+	hr.Problems = healthProblems(hr, comp, flagHealthCheckConfig)
 
 	if flagJSON {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		return enc.Encode(hr)
+		if err := enc.Encode(hr); err != nil {
+			return err
+		}
+		return healthVerdict(hr.Problems)
 	}
 
 	if errorCount >= 0 {
@@ -144,6 +154,11 @@ func runHealth(ctx context.Context, w io.Writer) error {
 		// only glyph in the product, on its most-called command, in the one
 		// condition a caller most needs to match on reliably.
 		_, _ = fmt.Fprintf(w, "WARNING: SAFE MODE ACTIVE\n")
+	}
+	if haCfg.RecoveryMode {
+		// Recovery mode is Home Assistant's answer to a configuration it could
+		// not load: it runs a minimal core and none of the user's integrations.
+		_, _ = fmt.Fprintf(w, "WARNING: RECOVERY MODE ACTIVE\n")
 	}
 
 	// Companion status line. The machine contract keeps the reason code
@@ -168,7 +183,67 @@ func runHealth(ctx context.Context, w io.Writer) error {
 		}
 	}
 
-	return nil
+	return healthVerdict(hr.Problems)
+}
+
+// The codes of healthResult.Problems (D-384).
+const (
+	problemSafeMode             = "safe_mode"
+	problemRecoveryMode         = "recovery_mode"
+	problemConfigInvalid        = "config_invalid"
+	problemConfigUnchecked      = "config_unchecked"
+	problemCompanionUnreachable = "companion_unreachable"
+)
+
+// healthProblems is `health`'s verdict: what it found that stays broken until
+// someone acts (D-384, D-36). Each is already a line of the report; this names
+// them so the exit code can carry them.
+//
+// Deliberately not a problem: a companion that is not FOUND — the companion is
+// optional, the report names why, and `companion status` is the command whose
+// subject it is (D-36: the exit code follows the subject); the error count,
+// which every instance has; and HA's state, because a start or a stop resolves
+// itself and `state=` is on the first line.
+func healthProblems(hr healthResult, comp companionProbe, checkConfig bool) []string {
+	var p []string
+	if hr.SafeMode {
+		p = append(p, problemSafeMode)
+	}
+	if hr.RecoveryMode {
+		p = append(p, problemRecoveryMode)
+	}
+	if checkConfig {
+		switch {
+		case hr.HAConfigValid == nil:
+			// Asked a yes/no question and did not get a yes.
+			p = append(p, problemConfigUnchecked)
+		case !*hr.HAConfigValid:
+			p = append(p, problemConfigInvalid)
+		}
+	}
+	if comp.headline == companionUnreachableHeadline {
+		p = append(p, problemCompanionUnreachable)
+	}
+	return p
+}
+
+// healthVerdictError is `health`'s exit code when it found a problem. The
+// report is rendered before it is returned (D-33), so the caller has both
+// channels: the body says what is wrong, the exit code that something is.
+type healthVerdictError struct{ problems []string }
+
+func (e *healthVerdictError) Error() string {
+	return "health: " + strings.Join(e.problems, ", ")
+}
+
+func (e *healthVerdictError) ExitCode() int { return 1 }
+
+// healthVerdict is nil for an instance with nothing wrong.
+func healthVerdict(problems []string) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	return &healthVerdictError{problems: problems}
 }
 
 // countErrorEntries counts entries logged at ERROR level.
@@ -181,6 +256,11 @@ func countErrorEntries(entries []analyze.LogEntry) int {
 	}
 	return count
 }
+
+// companionUnreachableHeadline is the probe's headline for a companion that
+// was found and did not answer its health check — the one companion state that
+// is `health`'s verdict (D-384).
+const companionUnreachableHeadline = "unreachable"
 
 // companionProbe is what `health` learned about the companion.
 //
@@ -246,7 +326,7 @@ func discoverCompanion(ctx context.Context, cfg *config.Config, checkConfig bool
 		if checkConfig {
 			notFoundErrors = "companion unreachable"
 		}
-		return companionProbe{status: "unreachable", headline: "unreachable", configErrors: notFoundErrors}
+		return companionProbe{status: companionUnreachableHeadline, headline: companionUnreachableHeadline, configErrors: notFoundErrors}
 	}
 
 	status := health.Status

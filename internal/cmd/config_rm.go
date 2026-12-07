@@ -56,10 +56,11 @@ func init() {
 // that cut the JSON as well, so a 329-path directory could not be seen whole
 // before it went to the trash (#246).
 func rmShown(n int) int {
-	if flagFull || flagTop <= 0 || flagTop >= n {
+	top := topRows()
+	if flagFull || top <= 0 || top >= n {
 		return n
 	}
-	return flagTop
+	return top
 }
 
 // rmMore is the text-only `more` line of a preview listing shown of total
@@ -266,7 +267,7 @@ func (r rmSummary) String() string {
 		return head
 	}
 	var b strings.Builder
-	_ = tbl.Render(&b, format.RenderOpts{Top: flagTop, Full: flagFull, MoreHint: "--full or --top 0 lists every row"})
+	_ = tbl.Render(&b, format.RenderOpts{Top: topRows(), Full: flagFull, MoreHint: "--full or --top 0 lists every row"})
 	lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 	for i, l := range lines {
 		lines[i] = "\n    " + strings.TrimRight(l, " ")

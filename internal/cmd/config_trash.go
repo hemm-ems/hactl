@@ -86,7 +86,7 @@ func runConfigTrashLs(ctx context.Context, w io.Writer) error {
 			cellInt(b.Files), cellInt64(b.Bytes), cellYesNo(b.Validated), trashStatus(b),
 		})
 	}
-	return tbl.Render(w, format.RenderOpts{Top: flagTop, Full: flagFull, Compact: true})
+	return tbl.Render(w, format.RenderOpts{Top: topRows(), Full: flagFull, Compact: true})
 }
 
 // trashStatus is whether a restore can go ahead, as far as the listing sees:

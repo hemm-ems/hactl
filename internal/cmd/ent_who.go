@@ -224,7 +224,7 @@ func runEntWho(ctx context.Context, w io.Writer, entityID string) error {
 		}
 	}
 	if err := tbl.Render(w, format.RenderOpts{
-		Top:     flagTop,
+		Top:     topRows(),
 		Full:    flagFull,
 		Compact: true,
 	}); err != nil {

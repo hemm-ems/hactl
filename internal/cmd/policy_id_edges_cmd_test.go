@@ -80,7 +80,7 @@ profiles:
 				t.Errorf("policy check %q: exit %d, want 1 (D-68 refined: an invalid resource is refused)", args, cliExitCode(err))
 				continue
 			}
-			if out != "" {
+			if !isRefusalStdout(out, args) {
 				t.Errorf("policy check %q: a refusal wrote to stdout (a refusal carries no verdict): %q", args, out)
 			}
 		}

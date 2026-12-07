@@ -77,7 +77,7 @@ func TestExecute_ConfirmGuardKeysOnTheFileFlag(t *testing.T) {
 func TestWitnessArgsRule(t *testing.T) {
 	resetSubcommandFlags()
 	t.Cleanup(resetSubcommandFlags)
-	if err := svcCallCmd.ParseFlags([]string{"--return", "--json", "--data", `{"a": 1}`, "--confirm", "--top", "3"}); err != nil {
+	if err := svcCallCmd.ParseFlags([]string{"--return", "--json", "--data", `{"a": 1}`, "--confirm", "--timeout", "3s"}); err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(witnessArgs(svcCallCmd, []string{"light.turn_on"}), " ")

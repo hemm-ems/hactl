@@ -114,7 +114,7 @@ func runEnergyShow(ctx context.Context, w io.Writer) error {
 		for i, r := range rows {
 			tbl.Rows[i] = []string{r.Type, r.Direction, r.Statistic}
 		}
-		if err := tbl.Render(w, format.RenderOpts{Top: flagTop, Full: flagFull, JSON: false, Compact: true}); err != nil {
+		if err := tbl.Render(w, format.RenderOpts{Top: topRows(), Full: flagFull, JSON: false, Compact: true}); err != nil {
 			return err
 		}
 	}

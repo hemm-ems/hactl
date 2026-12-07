@@ -20,6 +20,11 @@
 #     error depended on which command you happened to be running (#54). It is now
 #     declared by its nine readers, and the tree refuses it everywhere else with
 #     the flag's address in the message.
+#   - `--top` was the same shape: a root flag every command offered and the
+#     eighty-odd without a table ignored (`version --top 5` exited 0). It is
+#     declared by its 31 readers since D-385, proven both ways by
+#     TestEveryCommandDeclaringTopReadsIt and
+#     TestNoCommandReadsTopWithoutDeclaringIt.
 #   - `--pattern` sat on five listings, four case-insensitive and one that
 #     stopped being so in a *consistency* commit (D-2).
 #   - `--raw` names a FORMAT on `dash show` and CONTENT on `config file` — one
@@ -52,7 +57,7 @@
 # no single gate says so, and a flag whose spelling carries two meanings that
 # would be a breaking CLI change to separate. A two-meanings debt is carried by
 # every declaration of the pair, so the ceiling counts declarations.
-#ceiling 15
+#ceiling 14
 
 --allow-heavy (hactl auto ls) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
 --allow-heavy (hactl changes) = proven: TestAllowHeavyIsDeclaredOnlyOnTheHeavyReaders
@@ -241,7 +246,37 @@
 
 --tokensmax (hactl) = proven: TestProseOutputIsStillTokenCapped
 
---top (hactl) = debt: honoured by every command that renders a table and inert on the rest — clause 1's other half, which `--since` closed and this flag has not. Moving it to its consumers is the same change and would take `--full` with it; deliberately not made here.
+--top (hactl area ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl auto ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl cc logs) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl cc ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl changes) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl companion logs) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl config entries) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl config files) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl config rm) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl config trash ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl dash grep) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl dash ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl dash resources) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl device ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl device show) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl energy show) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ent anomalies) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ent hist) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ent ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ent related) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ent who) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl floor ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl grep) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl helper ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl issues) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl label ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl log) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ref scan) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl ref validate) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl script ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl stats ls) = proven: TestEveryCommandDeclaringTopReadsIt
 
 --tunnel (hactl companion wireguard) = exempt: declared once, on the `companion wireguard` group, and inherited by four subcommands that each address a tunnel. The group itself only prints help, so there is no second declaration and no second meaning to reconcile.
 

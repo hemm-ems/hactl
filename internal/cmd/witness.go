@@ -82,12 +82,20 @@ func witnessKey(session, cmdPath string, args []string) string {
 	return session + "|" + cmdPath + "|" + strings.Join(args, " ")
 }
 
+// isOutputShapingFlag reports whether f is one of hactl's global flags, or
+// `--top`, which left the root for the commands that render a table (D-385)
+// but still shapes only what is shown: a `--top 0` preview witnesses the plain
+// `--confirm` exactly as it did while it was global.
+func isOutputShapingFlag(f *pflag.Flag) bool {
+	return rootCmd.PersistentFlags().Lookup(f.Name) == f || f.Name == "top"
+}
+
 // witnessArgs is what a witness records of one invocation besides its command
 // path: the positional arguments, then every flag the caller set explicitly,
 // sorted by name, each shell-quoted so the result is unambiguous and can be
 // run as it stands (dryRunForm prints it). The rule has two exceptions:
 // --confirm itself, which is the one word a preview and its write differ by,
-// and hactl's global flags (--json, --top, --timeout, --dir, …), which shape
+// and hactl's global flags (--json, --timeout, --dir, …) and --top, which shape
 // the output or the transport, not what is written — the record is already
 // kept per instance directory. A persistent flag of a family (`wireguard
 // --tunnel`) is not global and counts.
@@ -107,7 +115,7 @@ func witnessArgs(cmd *cobra.Command, args []string) []string {
 	// flags of the call before it.
 	var set []*pflag.Flag
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {
-		if !f.Changed || f.Name == "confirm" || rootCmd.PersistentFlags().Lookup(f.Name) == f {
+		if !f.Changed || f.Name == "confirm" || isOutputShapingFlag(f) {
 			return
 		}
 		set = append(set, f)
