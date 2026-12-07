@@ -13,6 +13,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Recorder sees every check a session makes, for the coverage test that a
@@ -23,7 +24,7 @@ type Recorder interface {
 	PlanChecked(checks []reqmap.Check)
 	// RequestChecked is called with the checks of each write request the
 	// request layer decided, allowed or not.
-	RequestChecked(req reqmap.Request, checks []reqmap.Check)
+	RequestChecked(req request.Request, checks []reqmap.Check)
 }
 
 // Options configure a session.
@@ -216,7 +217,7 @@ func (s *Session) ServiceCallChecks(ctx context.Context, domain, service string,
 	if data == nil {
 		data = map[string]any{}
 	}
-	req := reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/" + url.PathEscape(domain) + "/" + url.PathEscape(service)}
+	req := request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/" + url.PathEscape(domain) + "/" + url.PathEscape(service)}
 	body, err := json.Marshal(data)
 	if err != nil {
 		return nil, &Denial{Resource: describe(req), Verb: policy.Control.String(), Rule: "fail-closed: service data does not encode: " + err.Error()}
@@ -254,7 +255,7 @@ func (s *Session) RecordRefReplacePlan(oldVal, newVal string, changes []reqmap.P
 // names itself is denied (D-138); an exempt request passes. Every write
 // decision is written to the audit log; reads are not audited (D-146). The
 // session's own questions (reqgate.Own) are never refused as reads.
-func (s *Session) Check(ctx context.Context, req reqmap.Request) error {
+func (s *Session) Check(ctx context.Context, req request.Request) error {
 	res := s.classify(ctx, req)
 	switch {
 	case res.Refused() && !res.Mutating:
@@ -317,7 +318,7 @@ func (s *Session) Check(ctx context.Context, req reqmap.Request) error {
 // CheckHop decides a redirect hop of a request Check allowed (D-74): the hop
 // is mapped again, and refused when it maps to another row or other checks.
 // A hop that maps the same records nothing new.
-func (s *Session) CheckHop(ctx context.Context, orig, hop reqmap.Request) error {
+func (s *Session) CheckHop(ctx context.Context, orig, hop request.Request) error {
 	a := s.classify(ctx, orig)
 	b := s.classify(ctx, hop)
 	if a.Disposition == b.Disposition && a.Row == b.Row && strings.Join(a.Strings(), "\n") == strings.Join(b.Strings(), "\n") {
@@ -330,7 +331,7 @@ func (s *Session) CheckHop(ctx context.Context, orig, hop reqmap.Request) error 
 }
 
 // Observe records the facts a successful answer establishes (D-72).
-func (s *Session) Observe(req reqmap.Request, resp []byte) {
+func (s *Session) Observe(req request.Request, resp []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cache = s.cache.forHash(s.pol.Hash())
@@ -367,7 +368,7 @@ func (s *Session) StoredDashboard(ctx context.Context, urlPath string) (raw json
 // classify maps a request with what this invocation knows, asking Home
 // Assistant first for what the request's row needs and the invocation has
 // not read yet.
-func (s *Session) classify(ctx context.Context, req reqmap.Request) reqmap.Result {
+func (s *Session) classify(ctx context.Context, req request.Request) reqmap.Result {
 	res := s.classifyRow(ctx, req)
 	if res.Disposition == reqmap.Write {
 		// A registry edit that puts an entity under a targeted container needs
@@ -428,7 +429,7 @@ func (s *Session) factsFor(reach *reqmap.Reach, cascade bool) *reqmap.Facts {
 }
 
 // classifyRow maps a request by its row alone.
-func (s *Session) classifyRow(ctx context.Context, req reqmap.Request) reqmap.Result {
+func (s *Session) classifyRow(ctx context.Context, req request.Request) reqmap.Result {
 	s.mu.Lock()
 	s.cache = s.cache.forHash(s.pol.Hash())
 	pre := reqmap.Classify(req, s.factsFor(nil, false))
@@ -483,7 +484,7 @@ func homeassistantFanOutPath(p string) bool {
 	return false
 }
 
-func needsOf(row string, req reqmap.Request) needs {
+func needsOf(row string, req request.Request) needs {
 	switch row {
 	case "rest POST /api/services/{domain}/{service}":
 		// A call with no data names no target and no entity: its service
@@ -518,7 +519,7 @@ func needsOf(row string, req reqmap.Request) needs {
 	}
 	// A storage helper delete removes its entity's registry entry with it
 	// (D-242): the registries name that entity.
-	if req.Transport == reqmap.WS && strings.HasPrefix(row, "ws ") && strings.HasSuffix(row, "/delete") &&
+	if req.Transport == request.WS && strings.HasPrefix(row, "ws ") && strings.HasSuffix(row, "/delete") &&
 		slices.Contains(policy.HelperDomains(), strings.TrimSuffix(strings.TrimPrefix(row, "ws "), "/delete")) {
 		return needs{registries: true}
 	}
@@ -529,7 +530,7 @@ func needsOf(row string, req reqmap.Request) needs {
 // read, and returns the request's own reach answer. A question Home
 // Assistant does not answer leaves the fact unread: the mapping then refuses
 // or checks a superset (reqmap's pole), never less.
-func (s *Session) gather(ctx context.Context, req reqmap.Request, need needs) *reqmap.Reach {
+func (s *Session) gather(ctx context.Context, req request.Request, need needs) *reqmap.Reach {
 	f := s.fetcher
 	s.mu.Lock()
 	c := s.cache
@@ -710,8 +711,8 @@ func (s *Session) verdictLine(layer string, dryRun bool, c reqmap.Check, v polic
 // describe names a request the way a refusal of it does: `ws <type>`,
 // `rest <METHOD> <path>`, `companion <METHOD> <route>` — never its body or
 // query, which may carry content.
-func describe(req reqmap.Request) string {
-	if req.Transport == reqmap.WS {
+func describe(req request.Request) string {
+	if req.Transport == request.WS {
 		return "ws " + req.Type
 	}
 	return fmt.Sprintf("%s %s %s", req.Transport, upperMethod(req.Method), routeOf(req.Path))
@@ -726,7 +727,7 @@ func routeOf(p string) string {
 }
 
 // queryValue reads one query parameter from the path's query and Query.
-func queryValue(req reqmap.Request, key string) string {
+func queryValue(req request.Request, key string) string {
 	if _, raw, ok := strings.Cut(req.Path, "?"); ok {
 		if q, err := url.ParseQuery(raw); err == nil && q.Get(key) != "" {
 			return q.Get(key)

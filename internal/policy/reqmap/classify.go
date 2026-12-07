@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // failClosedError is a mapping failure that names its own fail-closed rule. Any
@@ -24,7 +26,7 @@ func refuse(rule, format string, args ...any) error {
 
 // call is one request matched to one row, with what the mapper may read.
 type call struct {
-	req   Request
+	req   request.Request
 	facts *Facts
 	vars  map[string]string // decoded placeholder values
 	query url.Values
@@ -90,11 +92,11 @@ type mapper func(c *call) (mapping, error)
 // Classify maps one outgoing request to its disposition and checks. It is
 // pure: it sends nothing and reads nothing beyond req and facts. facts may be
 // nil.
-func Classify(req Request, facts *Facts) Result {
+func Classify(req request.Request, facts *Facts) Result {
 	switch req.Transport {
-	case WS:
+	case request.WS:
 		return classifyWS(req, facts)
-	case REST, Companion:
+	case request.REST, request.Companion:
 		return classifyHTTP(req, facts)
 	}
 	return Result{
@@ -105,7 +107,7 @@ func Classify(req Request, facts *Facts) Result {
 	}
 }
 
-func classifyWS(req Request, facts *Facts) Result {
+func classifyWS(req request.Request, facts *Facts) Result {
 	if req.Type == supervisorType {
 		return classifySupervisor(req, facts)
 	}
@@ -125,7 +127,7 @@ func classifyWS(req Request, facts *Facts) Result {
 // classifySupervisor keys the generic supervisor/api proxy on (method,
 // endpoint), never on the type alone: any other pair is unmapped, hence
 // refused.
-func classifySupervisor(req Request, facts *Facts) Result {
+func classifySupervisor(req request.Request, facts *Facts) Result {
 	c := &call{req: req, facts: facts}
 	endpoint, err := c.requiredParam("endpoint")
 	if err != nil {
@@ -142,7 +144,7 @@ func classifySupervisor(req Request, facts *Facts) Result {
 	return matchPath(supervisorRows, upper(method), endpoint, c, what, true)
 }
 
-func classifyHTTP(req Request, facts *Facts) Result {
+func classifyHTTP(req request.Request, facts *Facts) Result {
 	rawPath, rawQuery, _ := strings.Cut(req.Path, "?")
 	query, err := url.ParseQuery(rawQuery)
 	method := upper(req.Method)
@@ -155,7 +157,7 @@ func classifyHTTP(req Request, facts *Facts) Result {
 		query[k] = append(query[k], vs...)
 	}
 	rows := restRows
-	if req.Transport == Companion {
+	if req.Transport == request.Companion {
 		rows = companionRows
 	}
 	return matchPath(rows, method, rawPath, &call{req: req, facts: facts, query: query}, what, mutating)

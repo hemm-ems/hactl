@@ -3,6 +3,7 @@ package reqmap_test
 import (
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
 
@@ -13,7 +14,7 @@ var fieldLive = &reqmap.LiveStates{EntityIDs: []string{
 }}
 
 // fieldRegistries holds the shopping list's platform.
-var fieldRegistries = &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+var fieldRegistries = &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 	{EntityID: "todo.shopping_list", UniqueID: "sl", Platform: "shopping_list"},
 	{EntityID: "light.kitchen", UniqueID: "u-kitchen", Platform: "hue"},
 }}
@@ -29,13 +30,13 @@ var entryLive = &reqmap.LiveStates{EntityIDs: []string{"light.kitchen", "light.p
 
 func entryFacts(reach ...string) *reqmap.Facts {
 	return &reqmap.Facts{Live: entryLive, Reach: &reqmap.Reach{EntityIDs: reach}, Registries: &reqmap.Registries{
-		Entities: []reqmap.RegistryEntity{
+		Entities: []haapi.EntityRegistryEntry{
 			{EntityID: "light.kitchen", ConfigEntryID: "ce-hue"},
 			{EntityID: "light.porch", DeviceID: "bridge"},
 			{EntityID: "sensor.hue_bridge", DeviceID: "bridge", ConfigEntryID: "ce-hue"},
 			{EntityID: "lock.front_door", DeviceID: "lockdev", ConfigEntryID: "ce-other"},
 		},
-		Devices: []reqmap.RegistryDevice{{ID: "bridge", AreaID: "garden", ConfigEntries: []string{"ce-hue"}}, {ID: "lockdev", ConfigEntries: []string{"ce-other"}}},
+		Devices: []haapi.DeviceRegistryEntry{{ID: "bridge", AreaID: "garden", ConfigEntries: []string{"ce-hue"}}, {ID: "lockdev", ConfigEntries: []string{"ce-other"}}},
 	}}
 }
 

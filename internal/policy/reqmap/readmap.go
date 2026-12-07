@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hemm-ems/hactl/internal/policy"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Reads (W-2, D-138..D-147). A read row answers two things: what the request
@@ -401,12 +402,12 @@ func readRefHits(rows string) mapper {
 // command decodes it (D-182): the filter of a row whose answer a command only
 // prints — never writes back — or FilterNone. It needs no fact: the row alone
 // decides it, so the session does not map the write a second time.
-func AnswerFilter(req Request) ReadFilter {
+func AnswerFilter(req request.Request) ReadFilter {
 	var rows []*row
 	switch req.Transport {
-	case REST:
+	case request.REST:
 		rows = restRows
-	case Companion:
+	case request.Companion:
 		rows = companionRows
 	default:
 		return ReadFilter{}

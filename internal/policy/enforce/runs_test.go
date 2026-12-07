@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // storedFetcher is a fakeFetcher that also reads stored configs (D-207),
@@ -37,11 +39,11 @@ profiles:
 `
 
 func runsFetcher() storedFetcher {
-	ents := make([]reqmap.RegistryEntity, 0, 6)
+	ents := make([]haapi.EntityRegistryEntry, 0, 6)
 	for _, uid := range []string{"goodnight", "inner", "allowed", "loop_a", "loop_b"} {
-		ents = append(ents, reqmap.RegistryEntity{EntityID: "script." + uid, UniqueID: uid})
+		ents = append(ents, haapi.EntityRegistryEntry{EntityID: "script." + uid, UniqueID: uid})
 	}
-	ents = append(ents, reqmap.RegistryEntity{EntityID: "script.unkeyed"})
+	ents = append(ents, haapi.EntityRegistryEntry{EntityID: "script.unkeyed"})
 	f := &fakeFetcher{
 		reg: &reqmap.Registries{Entities: ents}, complete: true,
 		live: []string{"light.hall", "lock.front_door", "automation.night_lockup", "script.goodnight",
@@ -67,7 +69,7 @@ func runsFetcher() storedFetcher {
 func runCall(t *testing.T, body string, f enforce.Fetcher, domain, service, data string) error {
 	t.Helper()
 	s, _ := newSession(t, body, f)
-	return s.Check(context.Background(), reqmap.Request{Transport: reqmap.REST, Method: "POST",
+	return s.Check(context.Background(), request.Request{Transport: request.REST, Method: "POST",
 		Path: "/api/services/" + domain + "/" + service, Body: []byte(data)})
 }
 

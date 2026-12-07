@@ -17,7 +17,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // WSClient is a WebSocket client for the Home Assistant API.
@@ -977,22 +977,22 @@ func (c *wsConn) filter(msg any, result json.RawMessage) (json.RawMessage, error
 
 // wsRequest reads an outgoing message the way it goes on the wire — its JSON
 // — as the classifier's request: the type, and every other key but the id.
-func wsRequest(msg any) (reqmap.Request, error) {
+func wsRequest(msg any) (request.Request, error) {
 	b, err := json.Marshal(msg)
 	if err != nil {
-		return reqmap.Request{}, err
+		return request.Request{}, err
 	}
 	var m map[string]any
 	if err := json.Unmarshal(b, &m); err != nil {
-		return reqmap.Request{}, err
+		return request.Request{}, err
 	}
 	typ, ok := m["type"].(string)
 	if !ok || typ == "" {
-		return reqmap.Request{}, errors.New("the message has no string type")
+		return request.Request{}, errors.New("the message has no string type")
 	}
 	delete(m, "type")
 	delete(m, "id")
-	return reqmap.Request{Transport: reqmap.WS, Type: typ, Params: m}, nil
+	return request.Request{Transport: request.WS, Type: typ, Params: m}, nil
 }
 
 // APIError is returned by WS commands when HA responds with success=false.

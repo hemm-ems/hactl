@@ -51,6 +51,7 @@ internal/surfaceaudit/boolcell.go:handRolledBoolWords = exempt: collects the ide
 internal/jsonwalk/jsonwalk.go:sortedKeys = exempt: this IS a canonicalizer — it collects keys and sort.Strings them so every YAML/JSON walk visits children in one order
 internal/surfaceaudit/layers.go:moduleImports = exempt: walks the files-by-directory map to collect import edges into a slice; every violation built from them is deduplicated and sort.Strings-ed by ImportLayerViolations before a test reports it
 internal/surfaceaudit/layers.go:unplacedPackages = exempt: appends stale-entry messages that ImportLayerViolations sort.Strings-es before a test reports them
+internal/surfaceaudit/layers.go:LinkBanViolations = exempt: sorts each package's import list in place; the walk then follows the sorted lists breadth-first, so the chain a violation names is a function of the code, and the violations are sort.Strings-ed before a test reports them
 internal/surfaceaudit/surface.go:Check ×3 = exempt: three walks of the manifest's entries and of the stale keys grouped by base; each builds a lookup map or appends to Stale or Recounted, and both are sorted before the report renders (a base's group is used only when it holds one key)
 internal/testaudit/assertions.go:scanDir = exempt: ScanRepo sorts the combined tests by file and line before any caller reads them
 

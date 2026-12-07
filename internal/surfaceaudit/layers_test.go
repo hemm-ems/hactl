@@ -24,6 +24,94 @@ func TestImportLayersHold(t *testing.T) {
 	}
 }
 
+// TestTransportLinksNoPolicyModel — D-390: haapi and companion link neither
+// the request classifier (internal/policy/reqmap), the policy-file model
+// (internal/policy) nor its pattern matcher (internal/glob), by any chain of
+// imports. Before the request value moved into internal/policy/request, the
+// transport linked all three through reqgate (review 2026-12-06, lane A, A1).
+func TestTransportLinksNoPolicyModel(t *testing.T) {
+	v, err := surfaceaudit.LinkBanViolations(repoRoot(t), surfaceaudit.LinkBans)
+	if err != nil {
+		t.Fatalf("checking the link bans: %v", err)
+	}
+	for _, s := range v {
+		t.Error(s)
+	}
+}
+
+// TestLinkBanGateGoesRed — a banned package is reported whether the
+// transport imports it directly or links it through a chain, with the chain;
+// a ban naming no package is stale; the baseline, where the transport imports
+// only the request seam, is green.
+func TestLinkBanGateGoesRed(t *testing.T) {
+	base := map[string]string{
+		"internal/policy/request/request.go": "package request\n",
+		"internal/policy/reqgate/reqgate.go": "package reqgate\n\nimport _ \"example.com/fx/internal/policy/request\"\n",
+		"internal/haapi/haapi.go":            "package haapi\n\nimport _ \"example.com/fx/internal/policy/reqgate\"\n",
+		"internal/glob/glob.go":              "package glob\n",
+		"internal/policy/policy.go":          "package policy\n\nimport _ \"example.com/fx/internal/glob\"\n",
+		"internal/policy/reqmap/reqmap.go":   "package reqmap\n\nimport _ \"example.com/fx/internal/policy\"\n",
+		// a test of the transport may link anything
+		"internal/haapi/haapi_test.go": "package haapi\n\nimport _ \"example.com/fx/internal/policy/reqmap\"\n",
+	}
+	bans := []surfaceaudit.LinkBan{{
+		From:   []string{"internal/haapi"},
+		Banned: []string{"internal/policy", "internal/policy/reqmap", "internal/glob"},
+		Why:    "fixture",
+	}}
+	check := func(extra map[string]string, bans []surfaceaudit.LinkBan) []string {
+		t.Helper()
+		files := maps.Clone(base)
+		maps.Copy(files, extra)
+		v, err := surfaceaudit.LinkBanViolations(writeModule(t, files), bans)
+		if err != nil {
+			t.Fatalf("checking the fixture: %v", err)
+		}
+		return v
+	}
+	if v := check(nil, bans); len(v) != 0 {
+		t.Fatalf("the baseline fixture is red: %q", v)
+	}
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		want  []string
+	}{
+		{"transport imports a primitive the ban names", map[string]string{
+			"internal/haapi/match.go": "package haapi\n\nimport _ \"example.com/fx/internal/glob\"\n",
+		}, []string{"internal/haapi links internal/glob (internal/haapi → internal/glob)"}},
+		{"the seam imports the classifier (the b23448d graph)", map[string]string{
+			"internal/policy/reqgate/reqgate.go": "package reqgate\n\nimport _ \"example.com/fx/internal/policy/reqmap\"\n",
+		}, []string{
+			"internal/haapi links internal/glob (internal/haapi → internal/policy/reqgate → internal/policy/reqmap → internal/policy → internal/glob)",
+			"internal/haapi links internal/policy (internal/haapi → internal/policy/reqgate → internal/policy/reqmap → internal/policy)",
+			"internal/haapi links internal/policy/reqmap (internal/haapi → internal/policy/reqgate → internal/policy/reqmap)",
+		}},
+		{"a file for another OS links the policy model", map[string]string{
+			"internal/haapi/gate_plan9.go": "package haapi\n\nimport _ \"example.com/fx/internal/policy\"\n",
+		}, []string{
+			"internal/haapi links internal/glob (internal/haapi → internal/policy → internal/glob)",
+			"internal/haapi links internal/policy (internal/haapi → internal/policy)",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := check(tc.extra, bans)
+			if len(v) != len(tc.want) {
+				t.Fatalf("want %d violations, got %q", len(tc.want), v)
+			}
+			for i, w := range tc.want {
+				if !strings.HasPrefix(v[i], w) {
+					t.Errorf("violation %d: want prefix %q, got %q", i, w, v[i])
+				}
+			}
+		})
+	}
+	stale := []surfaceaudit.LinkBan{{From: []string{"internal/haapi", "internal/gone"}, Banned: bans[0].Banned}}
+	if v := check(nil, stale); len(v) != 1 || !strings.Contains(v[0], "internal/gone") {
+		t.Errorf("a ban naming no package was not reported: %q", v)
+	}
+}
+
 // layerFixture is a module laid out like the product: a transport, a domain
 // package, the command layer, its entry point, and a test-support package.
 func layerFixture(extra map[string]string) map[string]string {

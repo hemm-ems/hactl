@@ -1,6 +1,7 @@
 package reqmap_test
 
 import (
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
@@ -9,7 +10,7 @@ import (
 // held by one vector per domain here, beside the JSON vectors in
 // testdata/policy/requests/vectors.json that hold the manifest.
 func init() {
-	helperReg := &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+	helperReg := &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 		{EntityID: "input_boolean.guest_mode", UniqueID: "guest_mode", Platform: "input_boolean"},
 		{EntityID: "sensor.guest_mode", UniqueID: "guest_mode", Platform: "template"},
 	}}

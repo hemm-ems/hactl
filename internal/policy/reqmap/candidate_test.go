@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
 
@@ -23,7 +24,7 @@ var candLive = &reqmap.LiveStates{EntityIDs: []string{
 	"binary_sensor.door", "light.hall", "light.kitchen", "lock.front", "sensor.temp", "script.pg_x", "input_boolean.guard",
 }}
 
-var candReg = &reqmap.Registries{Entities: []reqmap.RegistryEntity{
+var candReg = &reqmap.Registries{Entities: []haapi.EntityRegistryEntry{
 	{ID: "0eba1f20e56510b59c0d5cffbbf681c7", EntityID: "light.kitchen", DeviceID: "dev1"},
 	{ID: "aa11", EntityID: "light.hall", DeviceID: "dev2"},
 	{ID: "bb22", EntityID: "sensor.temp", DeviceID: "dev2"},

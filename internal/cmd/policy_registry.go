@@ -7,7 +7,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Plan helpers of the registry family (manual "What each write command
@@ -23,7 +23,7 @@ import (
 // in one place — the classifier's. A request the classifier cannot plan joins
 // the plan as a fail-closed denial. With no profile in effect it asks nothing
 // and adds nothing (D-58).
-func (p *writePlan) addRequestMapping(ctx context.Context, req reqmap.Request) *writePlan {
+func (p *writePlan) addRequestMapping(ctx context.Context, req request.Request) *writePlan {
 	sess := policySession
 	if sess == nil {
 		return p
@@ -40,9 +40,9 @@ func (p *writePlan) addRequestMapping(ctx context.Context, req reqmap.Request) *
 // registryDeleteRequest is the websocket message `label delete`, `area delete`
 // and `floor delete` send (haapi.WSClient.LabelRegistryDelete and siblings):
 // `config/<kind>_registry/delete` with `<kind>_id`.
-func registryDeleteRequest(kind policy.Kind, id string) reqmap.Request {
-	return reqmap.Request{
-		Transport: reqmap.WS,
+func registryDeleteRequest(kind policy.Kind, id string) request.Request {
+	return request.Request{
+		Transport: request.WS,
 		Type:      "config/" + string(kind) + "_registry/delete",
 		Params:    map[string]any{string(kind) + "_id": id},
 	}
@@ -50,9 +50,9 @@ func registryDeleteRequest(kind policy.Kind, id string) reqmap.Request {
 
 // configEntryDeleteRequest is the REST request `config delete` sends
 // (haapi.Client.DeleteConfigEntry).
-func configEntryDeleteRequest(entryID string) reqmap.Request {
-	return reqmap.Request{
-		Transport: reqmap.REST, Method: "DELETE",
+func configEntryDeleteRequest(entryID string) request.Request {
+	return request.Request{
+		Transport: request.REST, Method: "DELETE",
 		Path: "/api/config/config_entries/entry/" + url.PathEscape(entryID),
 	}
 }

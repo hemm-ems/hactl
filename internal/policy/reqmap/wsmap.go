@@ -259,7 +259,7 @@ func mapLabelDelete(c *call) (mapping, error) {
 	}
 	for _, a := range reg.Areas {
 		if slices.Contains(a.Labels, id) {
-			cs.add(policy.Edit, policy.KindArea, a.ID, "")
+			cs.add(policy.Edit, policy.KindArea, a.AreaID, "")
 		}
 	}
 	return mapping{checks: cs.out}, cs.err
@@ -306,7 +306,7 @@ func mapFloorDelete(c *call) (mapping, error) {
 	}
 	for _, a := range reg.Areas {
 		if a.FloorID == id {
-			cs.add(policy.Edit, policy.KindArea, a.ID, "")
+			cs.add(policy.Edit, policy.KindArea, a.AreaID, "")
 		}
 	}
 	return mapping{checks: cs.out}, cs.err

@@ -9,6 +9,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // The answer to a write that a command only prints (D-182) — a service
@@ -25,8 +26,8 @@ profiles:
       "entity:light.a/attr/secret": [read]
 `
 
-func svcCall(query string) reqmap.Request {
-	return reqmap.Request{Transport: reqmap.REST, Method: "POST", Path: "/api/services/light/turn_on" + query}
+func svcCall(query string) request.Request {
+	return request.Request{Transport: request.REST, Method: "POST", Path: "/api/services/light/turn_on" + query}
 }
 
 func TestAServiceCallsAnswerIsFilteredInAWriteCommand(t *testing.T) {

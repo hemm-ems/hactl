@@ -7,6 +7,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // RuleLiveUnread refuses a candidate whose mentions cannot be found because
@@ -63,7 +64,7 @@ func (s *Session) candidateDoc(ctx context.Context, domain string, doc any, via 
 	}
 	// A blueprint's actions are in its file: check what it expands to (D-185).
 	doc, unexpanded := reqmap.ExpandBlueprints(doc, domain, s.blueprintReader(ctx))
-	s.gather(ctx, reqmap.Request{}, needs{live: true, registries: true})
+	s.gather(ctx, request.Request{}, needs{live: true, registries: true})
 	s.mu.Lock()
 	var live *reqmap.LiveStates
 	var reg *reqmap.Registries

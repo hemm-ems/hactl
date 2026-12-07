@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // The session's refusal text, its bookkeeping of the first refusal, the audit
@@ -21,7 +21,7 @@ import (
 
 // labelCreate is a request the agentDenyLabelX profile refuses (it creates on
 // every label id, and one label id is denied).
-var labelCreate = reqmap.Request{Transport: reqmap.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}}
+var labelCreate = request.Request{Transport: request.WS, Type: "config/label_registry/create", Params: map[string]any{"name": "x"}}
 
 // TestRequestRefusalAfterAnAllowedPlanSaysItIsABug (D-89): a request the
 // request layer refuses although the command's plan was checked and allowed
@@ -57,7 +57,7 @@ func TestRefusedMidRunIsTheFirstRefusal(t *testing.T) {
 	if first == nil {
 		t.Fatal("the denied request was allowed")
 	}
-	if err := s.Check(ctx, reqmap.Request{Transport: reqmap.Companion, Method: "POST", Path: "/v1/wireguard/stop", Body: []byte(`{}`)}); err != nil {
+	if err := s.Check(ctx, request.Request{Transport: request.Companion, Method: "POST", Path: "/v1/wireguard/stop", Body: []byte(`{}`)}); err != nil {
 		t.Fatalf("an allowed write was refused: %v", err)
 	}
 	second := s.Check(ctx, labelCreate)
@@ -74,8 +74,8 @@ func TestRefusedMidRunIsTheFirstRefusal(t *testing.T) {
 // in the audit log, with the hop's rule.
 func TestRefusedRedirectHopIsAudited(t *testing.T) {
 	s, dir := newSession(t, agentDenyLabelX, nil)
-	orig := reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/states"}
-	if err := s.CheckHop(context.Background(), orig, reqmap.Request{Transport: reqmap.REST, Method: "GET", Path: "/api/config"}); err == nil {
+	orig := request.Request{Transport: request.REST, Method: "GET", Path: "/api/states"}
+	if err := s.CheckHop(context.Background(), orig, request.Request{Transport: request.REST, Method: "GET", Path: "/api/config"}); err == nil {
 		t.Fatal("a hop that maps differently was allowed")
 	}
 	lines := auditLines(t, dir)
@@ -90,7 +90,7 @@ func TestRefusedRedirectHopIsAudited(t *testing.T) {
 // in the refusal and in the audit log alike.
 func TestRefusalNeverCarriesTheQuery(t *testing.T) {
 	s, dir := newSession(t, agentDenyLabelX, nil)
-	err := s.Check(context.Background(), reqmap.Request{Transport: reqmap.Companion, Method: "DELETE", Path: "/v1/no_such_route?secret=hunter2&path=x.yaml"})
+	err := s.Check(context.Background(), request.Request{Transport: request.Companion, Method: "DELETE", Path: "/v1/no_such_route?secret=hunter2&path=x.yaml"})
 	var ref *enforce.DeniedError
 	if !errors.As(err, &ref) {
 		t.Fatalf("an unmapped mutating request was allowed: %v", err)

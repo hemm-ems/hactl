@@ -33,8 +33,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // ===========================================================================
@@ -114,9 +116,9 @@ func normChecks(cs []reqmap.Check) []string {
 	return slices.Compact(out)
 }
 
-func (r vecRequest) build(t *testing.T) reqmap.Request {
+func (r vecRequest) build(t *testing.T) request.Request {
 	t.Helper()
-	req := reqmap.Request{Transport: reqmap.Transport(r.Transport), Method: r.Method, Path: r.Path}
+	req := request.Request{Transport: request.Transport(r.Transport), Method: r.Method, Path: r.Path}
 	if r.Message != nil {
 		req.Params = map[string]any{}
 		for k, v := range r.Message {
@@ -171,20 +173,20 @@ func (f vecFacts) build(t *testing.T) reqmap.Facts {
 		out.Registries = &reqmap.Registries{}
 	}
 	for _, e := range reg.Entities {
-		out.Registries.Entities = append(out.Registries.Entities, reqmap.RegistryEntity{
+		out.Registries.Entities = append(out.Registries.Entities, haapi.EntityRegistryEntry{
 			EntityID: e.EntityID, UniqueID: e.UniqueID, Platform: e.Platform, DeviceID: e.DeviceID,
 			AreaID: deref(e.AreaID), Labels: e.Labels, ConfigEntryID: e.ConfigEntryID, ConfigSubentryID: e.ConfigSubentryID,
 		})
 	}
 	for _, d := range reg.Devices {
-		out.Registries.Devices = append(out.Registries.Devices, reqmap.RegistryDevice{
+		out.Registries.Devices = append(out.Registries.Devices, haapi.DeviceRegistryEntry{
 			ID: d.ID, AreaID: deref(d.AreaID), Labels: d.Labels, ConfigEntries: d.ConfigEntries,
 			ConfigEntryID: d.ConfigEntryID, ConfigSubentryID: d.ConfigSubentryID, ParentDeviceID: d.ParentDeviceID,
 		})
 	}
 	for _, a := range reg.Areas {
-		out.Registries.Areas = append(out.Registries.Areas, reqmap.RegistryArea{
-			ID: a.AreaID, FloorID: a.FloorID, Labels: a.Labels,
+		out.Registries.Areas = append(out.Registries.Areas, haapi.AreaEntry{
+			AreaID: a.AreaID, FloorID: a.FloorID, Labels: a.Labels,
 		})
 	}
 	if f.Reach != nil {

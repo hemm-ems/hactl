@@ -19,7 +19,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/httpretry"
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Content-Type values sent per endpoint. Most write endpoints declare a
@@ -986,7 +986,7 @@ func (c *Client) gate(ctx context.Context, req *http.Request, body []byte) (*htt
 		}
 		route = trimmed
 	}
-	r := reqmap.Request{Transport: reqmap.Companion, Method: req.Method, Path: route, Body: body}
+	r := request.Request{Transport: request.Companion, Method: req.Method, Path: route, Body: body}
 	if err := g.Check(ctx, r); err != nil {
 		return nil, gatedRequest{}, err
 	}
@@ -997,7 +997,7 @@ func (c *Client) gate(ctx context.Context, req *http.Request, body []byte) (*htt
 // gatedRequest is a request the gate decided, to be shown its answer.
 type gatedRequest struct {
 	gate reqgate.Gate
-	req  reqmap.Request
+	req  request.Request
 }
 
 // doOnce performs a single HTTP request attempt and returns the response

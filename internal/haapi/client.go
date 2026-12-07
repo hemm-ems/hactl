@@ -17,7 +17,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/httpretry"
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Client is a REST client for the Home Assistant API.
@@ -542,7 +542,7 @@ func drainRequestBody(req *http.Request) ([]byte, error) {
 // gatedRequest is a request the policy gate decided, to be shown its answer.
 type gatedRequest struct {
 	gate reqgate.Gate
-	req  reqmap.Request
+	req  request.Request
 	ctx  context.Context
 }
 
@@ -572,7 +572,7 @@ func (c *Client) gate(ctx context.Context, req *http.Request, body []byte) (*htt
 		return req, gatedRequest{}, nil
 	}
 	wire := wirePath(req.URL)
-	r := reqmap.Request{Transport: reqmap.REST, Method: req.Method, Path: stripBase(wire, c.basePath), Body: body}
+	r := request.Request{Transport: request.REST, Method: req.Method, Path: stripBase(wire, c.basePath), Body: body}
 	if err := g.Check(ctx, r); err != nil {
 		return nil, gatedRequest{}, err
 	}

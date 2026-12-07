@@ -3,6 +3,7 @@ package reqmap_test
 import (
 	"testing"
 
+	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
 )
 
@@ -12,13 +13,13 @@ func zhaFacts() *reqmap.Facts {
 	return &reqmap.Facts{
 		Live: &reqmap.LiveStates{EntityIDs: []string{"light.zbulb", "switch.zplug", "light.kitchen"}},
 		Registries: &reqmap.Registries{
-			Devices: []reqmap.RegistryDevice{
+			Devices: []haapi.DeviceRegistryEntry{
 				{ID: "zcoord", Identifiers: [][]string{{"zha", "00:12:4b:00:1c:a1:b2:c3"}}},
 				{ID: "zbulb", Identifiers: [][]string{{"zha", "00:0d:6f:00:0a:90:69:e8"}}},
 				{ID: "zplug", ParentDeviceID: "zbulb"},
 				{ID: "hue1", Identifiers: [][]string{{"hue", "00:0d:6f:00:0a:90:69:e8"}}},
 			},
-			Entities: []reqmap.RegistryEntity{
+			Entities: []haapi.EntityRegistryEntry{
 				{EntityID: "light.zbulb", DeviceID: "zbulb"},
 				{EntityID: "switch.zplug", DeviceID: "zplug"},
 				{EntityID: "light.kitchen", DeviceID: "hue1"},

@@ -8,6 +8,7 @@ import (
 
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // Fetcher asks Home Assistant the questions a mapping or a where: selector
@@ -131,12 +132,12 @@ func (c *factCache) facts(reach *reqmap.Reach, cascadeRegistries bool) *reqmap.F
 }
 
 // observe records the facts an answer establishes; at is when it arrived.
-func (c *factCache) observe(req reqmap.Request, resp []byte, at time.Time) {
+func (c *factCache) observe(req request.Request, resp []byte, at time.Time) {
 	switch {
-	case req.Transport == reqmap.WS && req.Type == "lovelace/config":
+	case req.Transport == request.WS && req.Type == "lovelace/config":
 		u, _ := req.Params["url_path"].(string)
 		c.dashboards[canonicalDashboard(u)] = reqmap.StoredDashboard{Config: append(json.RawMessage(nil), resp...)}
-	case req.Transport == reqmap.WS && req.Type == "lovelace/dashboards/list":
+	case req.Transport == request.WS && req.Type == "lovelace/dashboards/list":
 		var list []struct {
 			ID      string `json:"id"`
 			URLPath string `json:"url_path"`
@@ -150,7 +151,7 @@ func (c *factCache) observe(req reqmap.Request, resp []byte, at time.Time) {
 			}
 			c.dashboardIDs = ids
 		}
-	case req.Transport == reqmap.Companion && upperMethod(req.Method) == "GET" && routeOf(req.Path) == "/v1/config/automation":
+	case req.Transport == request.Companion && upperMethod(req.Method) == "GET" && routeOf(req.Path) == "/v1/config/automation":
 		// Verified only when the companion answered with the very config id
 		// asked for — it would otherwise fall back to an alias or an entity id
 		// (D-78).
@@ -161,7 +162,7 @@ func (c *factCache) observe(req reqmap.Request, resp []byte, at time.Time) {
 		if asked != "" && json.Unmarshal(resp, &got) == nil && got.ID == asked {
 			c.verifiedAutomations[asked] = true
 		}
-	case req.Transport == reqmap.REST && upperMethod(req.Method) == "POST" && routeOf(req.Path) == "/api/config/config_entries/options/flow":
+	case req.Transport == request.REST && upperMethod(req.Method) == "POST" && routeOf(req.Path) == "/api/config/config_entries/options/flow":
 		// D-83: the handler of an options flow is the config entry's entry_id.
 		var got struct {
 			FlowID  string `json:"flow_id"`
@@ -170,14 +171,14 @@ func (c *factCache) observe(req reqmap.Request, resp []byte, at time.Time) {
 		if json.Unmarshal(resp, &got) == nil && got.FlowID != "" && got.Handler != "" {
 			c.optionsHandlers[got.FlowID] = got.Handler
 		}
-	case req.Transport == reqmap.Companion:
+	case req.Transport == request.Companion:
 		c.observeCompanionWrite(req, resp, at)
 	}
 }
 
 // observeCompanionWrite records what a companion write's answer establishes:
 // the plans and moves later requests are mapped through.
-func (c *factCache) observeCompanionWrite(req reqmap.Request, resp []byte, at time.Time) {
+func (c *factCache) observeCompanionWrite(req request.Request, resp []byte, at time.Time) {
 	switch upperMethod(req.Method) + " " + routeOf(req.Path) {
 	case "POST /v1/ref/replace":
 		c.observeRefReplace(req, resp)
@@ -195,7 +196,7 @@ func (c *factCache) observeCompanionWrite(req reqmap.Request, resp []byte, at ti
 // Only an answer that says it is a dry run is a plan, whatever the request
 // asked, and only for the threshold the request sent: a deletion's answer
 // authorises nothing further.
-func (c *factCache) observeTrashEmpty(req reqmap.Request, resp []byte, at time.Time) {
+func (c *factCache) observeTrashEmpty(req request.Request, resp []byte, at time.Time) {
 	var body struct {
 		OlderThan *int64 `json:"older_than_seconds"`
 	}
@@ -229,7 +230,7 @@ func (c *factCache) observeTrashEmpty(req reqmap.Request, resp []byte, at time.T
 // plan the confirmed restore of the same trash_id is mapped through (D-282).
 // Only an answer that says it is a dry run is a plan, whatever the request
 // asked: a restore's answer authorises nothing further.
-func (c *factCache) observeTrashRestore(req reqmap.Request, resp []byte) {
+func (c *factCache) observeTrashRestore(req request.Request, resp []byte) {
 	var body struct {
 		TrashID *string `json:"trash_id"`
 	}
@@ -256,7 +257,7 @@ func (c *factCache) observeTrashRestore(req reqmap.Request, resp []byte) {
 // confirmed move of the same ?path is mapped through (D-267). Only an answer
 // that says it is a dry run is a plan, whatever the request asked: a move's
 // answer authorises nothing further.
-func (c *factCache) observeConfigRm(req reqmap.Request, resp []byte) {
+func (c *factCache) observeConfigRm(req request.Request, resp []byte) {
 	path := queryValue(req, "path")
 	if path == "" {
 		return
@@ -279,7 +280,7 @@ func (c *factCache) observeConfigRm(req reqmap.Request, resp []byte) {
 // wins: a command that resolves the changes' typed owners records its plan
 // after the answer arrives (Session.RecordRefReplacePlan), so its plan is the
 // one used.
-func (c *factCache) observeRefReplace(req reqmap.Request, resp []byte) {
+func (c *factCache) observeRefReplace(req request.Request, resp []byte) {
 	var body struct {
 		Old    *string `json:"old"`
 		New    *string `json:"new"`

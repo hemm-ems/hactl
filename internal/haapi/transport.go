@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // INVARIANTS.md H-23 — every connection hactl opens is bounded by the caller's
@@ -187,13 +187,13 @@ func (t *gatedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if mark.Prefix == "" {
 			path = wirePath(req.URL)
 		}
-		hop := reqmap.Request{Transport: mark.Request.Transport, Method: req.Method, Path: path, Body: body}
+		hop := request.Request{Transport: mark.Request.Transport, Method: req.Method, Path: path, Body: body}
 		if err := g.CheckHop(req.Context(), mark.Request, hop); err != nil {
 			return nil, err
 		}
 		return t.base.RoundTrip(req)
 	}
-	r := reqmap.Request{Transport: reqmap.REST, Method: req.Method, Path: wirePath(req.URL), Body: body}
+	r := request.Request{Transport: request.REST, Method: req.Method, Path: wirePath(req.URL), Body: body}
 	if err := g.Check(req.Context(), r); err != nil {
 		return nil, err
 	}

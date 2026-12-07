@@ -47,27 +47,31 @@ type Layer struct {
 
 // ImportLayers is the declared table, lowest rank first.
 //
-// Transport sits above the policy model because haapi and companion carry
-// `reqmap.Request` through the `reqgate` seam today; moving that value type
-// into a leaf (plan W6a) lets the policy model move above transport, and the
-// table changes in the same PR.
+// The transports carry a request value (internal/policy/request) through the
+// reqgate seam, so the seam ranks below them; the policy model that decides
+// the value ranks above them and reads their registry rows directly (D-390).
+// LinkBans adds what one edge at a time cannot say: the transport links no
+// part of the policy model, primitives included.
 var ImportLayers = []Layer{
 	{"primitive", 0, "leaves and near-leaves: rendering, retry predicate, config, caches, the embedded manual", []string{
 		"docs", "internal/backupfile", "internal/cache", "internal/clock", "internal/config",
 		"internal/degeneracy", "internal/format", "internal/glob", "internal/httpretry",
 		"internal/instancelock", "internal/jsonwalk", "internal/manual", "internal/statsmerge", "pkg/ids",
 	}},
-	{"policy model", 1, "the policy file, the request classifier and the gate seam the transports call", []string{
-		"internal/policy", "internal/policy/reqmap", "internal/policy/reqgate",
+	{"request seam", 1, "the request value the transports build and the gate seam they ask", []string{
+		"internal/policy/request", "internal/policy/reqgate",
 	}},
 	{"transport", 2, "every byte to Home Assistant and the companion", []string{
 		"internal/haapi", "internal/companion",
 	}},
-	{"domain", 3, "what the commands share above the wire", []string{
+	{"policy model", 3, "the policy file and the request classifier, over haapi's registry rows", []string{
+		"internal/policy", "internal/policy/reqmap",
+	}},
+	{"domain", 4, "what the commands share above the wire", []string{
 		"internal/analyze", "internal/dashdiff", "internal/mcpserver", "internal/policy/enforce", "internal/writer",
 	}},
-	{"command", 4, "the cobra tree", []string{"internal/cmd"}},
-	{"entry", 5, "main", []string{"cmd/hactl"}},
+	{"command", 5, "the cobra tree", []string{"internal/cmd"}},
+	{"entry", 6, "main", []string{"cmd/hactl"}},
 	{"test support", TestSupport, "rigs, fixtures and gates; never in the binary", []string{
 		"dev/checkmarkers", "internal/companiontest", "internal/companiontest_discovery",
 		"internal/companiontestutil", "internal/hatest", "internal/integration", "internal/livefire",
@@ -196,6 +200,88 @@ func forbiddenEdge(e edge, layerOf map[string]Layer) string {
 		return fmt.Sprintf("%s (%s, rank %d) imports %s (%s, rank %d), a layer above it (%s)", from, fl.Name, fl.Rank, to, tl.Name, tl.Rank, e.file)
 	}
 	return ""
+}
+
+// LinkBan forbids a set of product packages to link others — by a direct
+// import or through any chain of module imports. The rank rule checks one
+// edge at a time and lets a package import every primitive; a ban says what a
+// layer must not carry into the binary at all, whatever the chain (D-390).
+type LinkBan struct {
+	From   []string // module-relative directories
+	Banned []string // module-relative directories
+	Why    string
+}
+
+// LinkBans is the declared set.
+var LinkBans = []LinkBan{{
+	From:   []string{"internal/haapi", "internal/companion"},
+	Banned: []string{"internal/policy", "internal/policy/reqmap", "internal/glob"},
+	Why: "the transport carries a request value (internal/policy/request) through the reqgate seam; " +
+		"the classifier and the policy model decide it from above",
+}}
+
+// LinkBanViolations checks root's module against bans and returns every
+// banned package a From package links, with the import chain that links it,
+// and every ban entry that names no package.
+func LinkBanViolations(root string, bans []LinkBan) ([]string, error) {
+	module, err := modulePath(root)
+	if err != nil {
+		return nil, err
+	}
+	dirs, err := packageDirs(root)
+	if err != nil {
+		return nil, err
+	}
+	edges, err := moduleImports(root, module)
+	if err != nil {
+		return nil, err
+	}
+	imports := map[string][]string{}
+	for _, e := range edges {
+		if !slices.Contains(imports[e.from], e.to) {
+			imports[e.from] = append(imports[e.from], e.to)
+		}
+	}
+	for _, to := range imports {
+		sort.Strings(to)
+	}
+	var out []string
+	for _, b := range bans {
+		for _, p := range slices.Concat(b.From, b.Banned) {
+			if !slices.Contains(dirs, p) {
+				out = append(out, fmt.Sprintf("stale: a link ban names %s, which is no longer a package — delete it from LinkBans", p))
+			}
+		}
+		for _, from := range b.From {
+			via := linkChains(from, imports)
+			for _, banned := range b.Banned {
+				if chain, links := via[banned]; links {
+					out = append(out, fmt.Sprintf("%s links %s (%s) — %s", from, banned, strings.Join(chain, " → "), b.Why))
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// linkChains maps every package from links to the shortest import chain that
+// links it, from first.
+func linkChains(from string, imports map[string][]string) map[string][]string {
+	chains := map[string][]string{from: {from}}
+	queue := []string{from}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		for _, to := range imports[p] {
+			if _, seen := chains[to]; !seen {
+				chains[to] = append(slices.Clone(chains[p]), to)
+				queue = append(queue, to)
+			}
+		}
+	}
+	delete(chains, from)
+	return chains
 }
 
 // modulePath reads the module line of root's go.mod.

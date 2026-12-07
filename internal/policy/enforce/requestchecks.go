@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // RequestChecks is what one write request will be checked as when it is sent,
@@ -18,7 +19,7 @@ import (
 // denial for the plan to carry instead of checks — the request's own
 // fail-closed rule when it has one (an unmappable id, D-69), else
 // `fail-closed: unmapped request <what>`.
-func (s *Session) RequestChecks(ctx context.Context, req reqmap.Request) ([]reqmap.Check, *Denial) {
+func (s *Session) RequestChecks(ctx context.Context, req request.Request) ([]reqmap.Check, *Denial) {
 	res := s.classify(ctx, req)
 	if res.Disposition == reqmap.Write {
 		return res.Checks, nil

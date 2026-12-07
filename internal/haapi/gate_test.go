@@ -14,21 +14,21 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/hemm-ems/hactl/internal/policy/reqgate"
-	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/policy/request"
 )
 
 // recordingGate records every decision the clients ask of it and refuses what
 // refuse says.
 type recordingGate struct {
 	mu       sync.Mutex
-	checks   []reqmap.Request
-	hops     []reqmap.Request
+	checks   []request.Request
+	hops     []request.Request
 	observed []string
-	refuse   func(reqmap.Request) error
+	refuse   func(request.Request) error
 	hopErr   error
 }
 
-func (g *recordingGate) Check(_ context.Context, r reqmap.Request) error {
+func (g *recordingGate) Check(_ context.Context, r request.Request) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.checks = append(g.checks, r)
@@ -38,25 +38,25 @@ func (g *recordingGate) Check(_ context.Context, r reqmap.Request) error {
 	return nil
 }
 
-func (g *recordingGate) CheckHop(_ context.Context, _, hop reqmap.Request) error {
+func (g *recordingGate) CheckHop(_ context.Context, _, hop request.Request) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.hops = append(g.hops, hop)
 	return g.hopErr
 }
 
-func (g *recordingGate) Filter(_ context.Context, _ reqmap.Request, resp []byte) ([]byte, error) {
+func (g *recordingGate) Filter(_ context.Context, _ request.Request, resp []byte) ([]byte, error) {
 	return resp, nil
 }
 
-func (g *recordingGate) Observe(r reqmap.Request, resp []byte) {
+func (g *recordingGate) Observe(r request.Request, resp []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.observed = append(g.observed, describeReq(r)+" => "+string(resp))
 }
 
-func describeReq(r reqmap.Request) string {
-	if r.Transport == reqmap.WS {
+func describeReq(r request.Request) string {
+	if r.Transport == request.WS {
 		return "ws " + r.Type
 	}
 	return string(r.Transport) + " " + r.Method + " " + r.Path
@@ -92,7 +92,7 @@ func TestRESTRequestGetsOneVerdictBeforeItsRetries(t *testing.T) {
 	if hits.Load() != 3 {
 		t.Fatalf("server saw %d attempts, want 3 (two retries)", hits.Load())
 	}
-	if len(g.checks) != 1 || g.checks[0].Transport != reqmap.REST || g.checks[0].Method != http.MethodGet || g.checks[0].Path != "/api/states" {
+	if len(g.checks) != 1 || g.checks[0].Transport != request.REST || g.checks[0].Method != http.MethodGet || g.checks[0].Path != "/api/states" {
 		t.Errorf("verdicts = %+v, want exactly one for GET /api/states", g.checks)
 	}
 	if len(g.observed) != 1 || g.observed[0] != "rest GET /api/states => []" {
@@ -107,7 +107,7 @@ func TestRefusedRESTRequestIsNeverSent(t *testing.T) {
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer srv.Close()
-	g := &recordingGate{refuse: func(reqmap.Request) error { return errRefused }}
+	g := &recordingGate{refuse: func(request.Request) error { return errRefused }}
 	installGate(t, g)
 	c := New(srv.URL, "tok")
 	ctx := context.Background()
@@ -166,7 +166,7 @@ func TestRedirectHopPassesTheGateAgain(t *testing.T) {
 	if reachedTarget.Load() != 0 {
 		t.Error("the refused hop reached its target")
 	}
-	if len(g.checks) != 1 || len(g.hops) != 1 || g.hops[0].Path != "/api/config" || g.hops[0].Transport != reqmap.REST {
+	if len(g.checks) != 1 || len(g.hops) != 1 || g.hops[0].Path != "/api/config" || g.hops[0].Transport != request.REST {
 		t.Errorf("checks %+v hops %+v", g.checks, g.hops)
 	}
 
@@ -186,7 +186,7 @@ func TestUnmarkedRequestIsDecidedAtTheTransport(t *testing.T) {
 	var hits atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer srv.Close()
-	g := &recordingGate{refuse: func(reqmap.Request) error { return errRefused }}
+	g := &recordingGate{refuse: func(request.Request) error { return errRefused }}
 	installGate(t, g)
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/api/x", strings.NewReader(`{"a":1}`))
 	if err != nil {
@@ -254,7 +254,7 @@ func TestEveryWebsocketSendPassesTheGate(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := &recordingGate{refuse: func(r reqmap.Request) error {
+	g := &recordingGate{refuse: func(r request.Request) error {
 		if r.Type == "config/label_registry/create" {
 			return errRefused
 		}
