@@ -5,6 +5,7 @@ package companiontest
 import (
 	"errors"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -25,23 +26,11 @@ func TestE2EHealthCheckConfigInvalidExitsNonZero(t *testing.T) {
 	const writeProgram = `import sys; open("/config/configuration.yaml", "w").write(sys.stdin.read())`
 	original := cr201Py(t, readProgram, "")
 
-	// One integration domain the file does not use yet, with a value its
-	// schema refuses — a second top-level key of the same name would be a YAML
-	// error instead, a different failure than the one asked about.
-	var broken string
-	for _, c := range []struct{ domain, body string }{
-		{"counter", "counter:\n  zz_w5a_bad:\n    initial: not_a_number\n"},
-		{"timer", "timer:\n  zz_w5a_bad:\n    duration: not_a_duration\n"},
-		{"input_number", "input_number:\n  zz_w5a_bad:\n    min: not_a_number\n    max: 10\n"},
-	} {
-		if !strings.Contains("\n"+original, "\n"+c.domain+":") {
-			broken = strings.TrimRight(original, "\n") + "\n\n" + c.body
-			break
-		}
-	}
-	if broken == "" {
-		t.Fatal("configuration.yaml already uses every candidate domain; add another")
-	}
+	// A core-config error. An integration's schema error is not one: Home
+	// Assistant's check_config answers `valid` and lists it under warnings
+	// (probed on 2026.12.0 with `input_number: {x: {min: notanumber}}`), so the
+	// case breaks the `homeassistant:` block, as recovery mode is entered.
+	broken := breakUnitSystem(original)
 	t.Cleanup(func() {
 		cmd := exec.Command("docker", "exec", "-i", cr201Container, "python3", "-c", writeProgram) //nolint:noctx // cleanup outlives t.Context
 		cmd.Stdin = strings.NewReader(original)
@@ -69,4 +58,21 @@ func TestE2EHealthCheckConfigInvalidExitsNonZero(t *testing.T) {
 	if !strings.Contains(out, "config_check=INVALID") {
 		t.Errorf("health --check-config did not print its report before the verdict:\n%s", out)
 	}
+}
+
+// unitSystemLine is a `unit_system:` key inside the `homeassistant:` block.
+var unitSystemLine = regexp.MustCompile(`(?m)^([ \t]+unit_system:).*$`)
+
+// breakUnitSystem returns the configuration with `homeassistant: unit_system`
+// set to a value the core schema refuses: the existing key replaced, or the
+// key added to the block, or the block appended.
+func breakUnitSystem(config string) string {
+	const bad = "bogus_system"
+	if unitSystemLine.MatchString(config) {
+		return unitSystemLine.ReplaceAllString(config, "${1} "+bad)
+	}
+	if strings.HasPrefix(config, "homeassistant:\n") || strings.Contains(config, "\nhomeassistant:\n") {
+		return strings.Replace("\n"+config, "\nhomeassistant:\n", "\nhomeassistant:\n  unit_system: "+bad+"\n", 1)[1:]
+	}
+	return strings.TrimRight(config, "\n") + "\n\nhomeassistant:\n  unit_system: " + bad + "\n"
 }

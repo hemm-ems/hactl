@@ -20,54 +20,65 @@ import (
 // printed "WARNING: SAFE MODE ACTIVE" and exited 0, and a caller branching on
 // the exit code read it as healthy.
 //
-// The oracle half asks HA, not hactl: the fixture carries HA's own `safe-mode`
-// marker file, and /api/config must say `safe_mode: true` — if a future HA
-// stops honouring the marker the test fails on its premise rather than passing
-// on an instance that was never in safe mode.
+// The oracle half asks HA, not hactl: one fixture carries HA's own `safe-mode`
+// marker file, the other a core-config error (recovery mode), and /api/config
+// must report the mode — if a future HA stops entering it, the test fails on
+// its premise rather than passing on an instance that was never in it.
 func TestOracleHealthSafeModeReachesTheExitCode(t *testing.T) {
-	inst := hatest.Start(t, hatest.WithFixture("safemode"))
+	for _, tc := range []struct{ fixture, key, warning string }{
+		{"safemode", "safe_mode", "WARNING: SAFE MODE ACTIVE"},
+		{"recoverymode", "recovery_mode", "WARNING: RECOVERY MODE ACTIVE"},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			assertHealthModeVerdict(t, tc.fixture, tc.key, tc.warning)
+		})
+	}
+}
+
+// assertHealthModeVerdict starts the fixture, asks HA whether /api/config
+// reports key true (the premise), then requires health to print warning and
+// exit 1, and its --json to list key in problems.
+func assertHealthModeVerdict(t *testing.T, fixture, key, warning string) {
+	t.Helper()
+	inst := hatest.Start(t, hatest.WithFixture(fixture))
 	waitForRunning(t, inst)
 
 	raw, err := haapi.New(inst.URL(), inst.Token()).GetConfig(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cfg struct {
-		SafeMode *bool `json:"safe_mode"`
-	}
+	var cfg map[string]any
 	if decodeErr := json.Unmarshal(raw, &cfg); decodeErr != nil {
 		t.Fatalf("/api/config: %v\n%s", decodeErr, raw)
 	}
-	if cfg.SafeMode == nil || !*cfg.SafeMode {
-		t.Fatalf("premise: HA did not start in safe mode from the fixture's marker file; /api/config:\n%s", raw)
+	if on, _ := cfg[key].(bool); !on {
+		t.Fatalf("premise: HA does not report %s: true for fixture %s; /api/config:\n%s", key, fixture, raw)
 	}
 
 	// Text: the report is printed whole (D-33), then the verdict is exit 1.
 	out, err := runHactlDirErr(t, inst.Dir(), "health")
 	if err == nil {
-		t.Fatalf("health exited 0 on an instance HA reports in safe mode:\n%s", out)
+		t.Fatalf("health exited 0 on an instance HA reports with %s:\n%s", key, out)
 	}
 	if code := healthExitCode(err); code != 1 {
-		t.Errorf("health in safe mode: exit %d, want 1", code)
+		t.Errorf("health with %s: exit %d, want 1", key, code)
 	}
-	if !strings.Contains(out, "WARNING: SAFE MODE ACTIVE") {
-		t.Errorf("health in safe mode did not print its report before the verdict:\n%s", out)
+	if !strings.Contains(out, warning) {
+		t.Errorf("health with %s did not print %q before the verdict:\n%s", key, warning, out)
 	}
 
 	// --json: one document, and it names the problem the exit code stands for.
 	out, err = runHactlDirErr(t, inst.Dir(), "health", "--json")
 	if healthExitCode(err) != 1 {
-		t.Errorf("health --json in safe mode: exit %d, want 1", healthExitCode(err))
+		t.Errorf("health --json with %s: exit %d, want 1", key, healthExitCode(err))
 	}
-	var report struct {
-		SafeMode bool     `json:"safe_mode"`
-		Problems []string `json:"problems"`
-	}
+	var report map[string]any
 	if decodeErr := json.Unmarshal([]byte(out), &report); decodeErr != nil {
 		t.Fatalf("health --json is not one JSON document: %v\n%s", decodeErr, out)
 	}
-	if !report.SafeMode || !slices.Contains(report.Problems, "safe_mode") {
-		t.Errorf("health --json: safe_mode=%v problems=%v, want true and [safe_mode]", report.SafeMode, report.Problems)
+	problems, _ := report["problems"].([]any)
+	if on, _ := report[key].(bool); !on || !slices.Contains(problems, any(key)) {
+		t.Errorf("health --json: %s=%v problems=%v, want true and [%s]", key, report[key], problems, key)
 	}
 }
 
