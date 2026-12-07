@@ -56,10 +56,18 @@ func runCompanionLogs(cmd *cobra.Command, w io.Writer) error {
 	if flagJSON {
 		limit = 0 // no source-side cap: --json is the complete window
 	}
+	// The add-on reads `since` as one number and one unit (routes/logs.py
+	// `_SINCE_RE`): `1h30m`, `1d12h` and `1.5h` pass the shared grammar and
+	// came back 400 when forwarded as typed. Whole seconds, rounded up, is a
+	// form every add-on version reads.
+	window, err := parseSince(sinceWindow())
+	if err != nil {
+		return err
+	}
 	res, err := cc.Logs(ctx, companion.LogsParams{
 		Component: flagLogsComponent,
 		Level:     flagLogsLevel,
-		Since:     sinceWindow(),
+		Since:     fmt.Sprintf("%ds", int64((window+time.Second-1)/time.Second)),
 		Limit:     limit,
 	})
 	if err != nil {

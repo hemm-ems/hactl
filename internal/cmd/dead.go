@@ -347,7 +347,7 @@ func judgeDeadRows(r *deadRows, windowStart time.Time) (deadVerdict, bool) {
 
 // parseDeadWindow reads the --dead value: a window like --since's, capped.
 func parseDeadWindow(raw string) (time.Duration, error) {
-	d, err := parseSinceRaw(strings.TrimSpace(raw))
+	d, err := parseDuration(strings.TrimSpace(raw))
 	if err != nil {
 		return 0, fmt.Errorf("--dead %q: %w", raw, err)
 	}

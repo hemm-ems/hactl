@@ -23,7 +23,7 @@ func TestScriptLsJSON(t *testing.T) {
 }
 
 func TestScriptLsJSONSchema(t *testing.T) {
-	entries := runHactlJSON[[]map[string]string](t, "script", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "script", "ls")
 	if len(entries) == 0 {
 		t.Skip("no scripts loaded in HA")
 	}
@@ -36,7 +36,7 @@ func TestScriptLsJSONSchema(t *testing.T) {
 }
 
 func TestScriptLsHasFixtureScripts(t *testing.T) {
-	entries := runHactlJSON[[]map[string]string](t, "script", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "script", "ls")
 	ids := make(map[string]bool)
 	for _, e := range entries {
 		ids[e["id"]] = true
@@ -49,7 +49,7 @@ func TestScriptLsHasFixtureScripts(t *testing.T) {
 }
 
 func TestScriptShow(t *testing.T) {
-	entries := runHactlJSON[[]map[string]string](t, "script", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "script", "ls")
 	if len(entries) == 0 {
 		t.Skip("no scripts available for script show test")
 	}
@@ -93,7 +93,7 @@ func TestScriptLsPattern(t *testing.T) {
 
 func TestScriptLsPatternSubstring(t *testing.T) {
 	// Verify substring matching works (the bug we fixed)
-	entries := runHactlJSON[[]map[string]string](t, "script", "ls")
+	entries := runHactlJSON[[]jsonRow](t, "script", "ls")
 	if len(entries) == 0 {
 		t.Skip("no scripts loaded in HA")
 	}
@@ -111,7 +111,7 @@ func TestScriptLsPatternGlob(t *testing.T) {
 }
 
 func TestScriptLsPatternJSON(t *testing.T) {
-	var entries []map[string]string
+	var entries []jsonRow
 	out := runHactl(t, "script", "ls", "--pattern", "kino", "--json")
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("script ls --pattern kino --json invalid: %v", err)

@@ -492,8 +492,8 @@ func TestStatsMergeRefusals(t *testing.T) {
 		want string
 	}{
 		"the same id twice": {args: []string{"sensor.new_meter", "sensor.new_meter"}, want: "both the old and the new"},
-		"no old statistic":  {args: []string{"sensor.nothing", "sensor.new_meter"}, want: "no such statistic: sensor.nothing"},
-		"no new statistic":  {args: []string{"sensor.old_meter", "sensor.nothing"}, want: "no such statistic: sensor.nothing"},
+		"no old statistic":  {args: []string{"sensor.nothing", "sensor.new_meter"}, want: `no statistic matches "sensor.nothing"`},
+		"no new statistic":  {args: []string{"sensor.old_meter", "sensor.nothing"}, want: `no statistic matches "sensor.nothing"`},
 		"an external old":   {args: []string{"vendor:old", "sensor.new_meter"}, want: "vendor:old is an external statistic — the integration that owns it"},
 		"an external new":   {args: []string{"sensor.old_meter", "vendor:new"}, want: "vendor:new is an external statistic"},
 		"a sum and a mean": {seed: func(r *mergeRig) { r.means("sensor.temp", "°C", -20, 1) },

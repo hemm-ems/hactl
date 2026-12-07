@@ -276,7 +276,7 @@ func runLogShow(_ context.Context, w io.Writer, logID string) error {
 
 	key, ok := reg.Resolve(logID)
 	if !ok {
-		return fmt.Errorf("unknown log ID: %s", logID)
+		return refMiss("log id", logID, "hactl log (ids last until hactl cache clear)")
 	}
 
 	// key format: "timestamp|component|message"

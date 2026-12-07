@@ -220,13 +220,15 @@ func statisticMetadata(ctx context.Context, ws *haapi.WSClient, id string) (*haa
 func errNoStatistic(ctx context.Context, client *haapi.Client, ws *haapi.WSClient, id string) error {
 	similar := similarStatisticIDs(ctx, ws, id)
 	if isExternalStatisticID(id) {
-		return fmt.Errorf("no long-term statistic %q on this instance "+
-			"(external statistic ids feeding the energy dashboard are listed by `energy show`)%s", id, similar)
+		return fmt.Errorf("%w%s", refMiss("long-term statistic", id,
+			"hactl energy show (the external statistic ids feeding the energy dashboard)"), similar)
 	}
 	ent, err := fetchEntityState(ctx, client, id)
 	if err != nil {
-		return fmt.Errorf("entity %q: no live state and no long-term statistics "+
-			"(check the entity_id with `ent ls --pattern '*%s*'`)%s", id, lastIDSegment(id), similar)
+		if isNotFound(err) {
+			return fmt.Errorf("%w%s", entityStateMiss(id, "entity_ids with a live state or long-term statistics", "", err), similar)
+		}
+		return fmt.Errorf("entity %q: no long-term statistics, and its live state could not be read: %w%s", id, err, similar)
 	}
 	stateClass, hasStateClass := ent.Attributes["state_class"]
 	if !hasStateClass {

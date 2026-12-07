@@ -130,7 +130,7 @@ func TestRunDashShow_UnknownDashboardIsStillAnError(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a dashboard that does not exist was reported as a state:\n%s", buf.String())
 	}
-	if !strings.Contains(err.Error(), "not found") {
+	if !strings.Contains(err.Error(), `no dashboard matches "typo-dash"`) || errorClass(err) != classNotFound {
 		t.Errorf("error does not say the dashboard is unknown: %v", err)
 	}
 }
@@ -155,7 +155,7 @@ func TestRunDashReplace_UnknownDashboardIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a replace named a dashboard that does not exist and was previewed:\n%s", buf.String())
 	}
-	if !strings.Contains(err.Error(), "not found") {
+	if !strings.Contains(err.Error(), `no dashboard matches "typo-dash"`) || errorClass(err) != classNotFound {
 		t.Errorf("error does not say the dashboard is unknown: %v", err)
 	}
 	if strings.Contains(buf.String(), "dry-run") {
@@ -206,7 +206,7 @@ func TestRunDashShow_ViewNotFoundOnAZeroViewDashboard(t *testing.T) {
 			if err == nil {
 				t.Fatalf("a missing view was reported as success:\n%s", buf.String())
 			}
-			if !strings.Contains(err.Error(), `--view "absent-view"`) {
+			if !strings.Contains(err.Error(), `--view: no view in this dashboard matches "absent-view"`) {
 				t.Errorf("error = %v, want the view-not-found message", err)
 			}
 			if strings.Contains(buf.String(), "no views") {

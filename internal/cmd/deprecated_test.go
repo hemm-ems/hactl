@@ -146,7 +146,16 @@ func TestDeprecationNoticeGoesToStderrNotStdout(t *testing.T) {
 			t.Errorf("hactl %s and hactl %s answer differently:\n%s\n---\n%s",
 				strings.Join(tc.old, " "), strings.Join(tc.cur, " "), oldOut, curOut)
 		}
-		if strings.Count(oldErr, "deprecated:") != 1 || strings.TrimSpace(oldErr) != tc.notice {
+		// The call's stderr also carries what the run logged at Warn (D-387:
+		// over MCP a run's warnings are the call's), so the notice is held to
+		// its own line, once.
+		var notices []string
+		for l := range strings.SplitSeq(oldErr, "\n") {
+			if strings.HasPrefix(l, "deprecated:") {
+				notices = append(notices, l)
+			}
+		}
+		if strings.Count(oldErr, "deprecated:") != 1 || len(notices) != 1 || notices[0] != tc.notice {
 			t.Errorf("hactl %s: stderr\n got: %q\nwant: %q", strings.Join(tc.old, " "), oldErr, tc.notice)
 		}
 		if strings.Contains(curErr, "deprecated") || strings.Contains(oldOut, "deprecated") {

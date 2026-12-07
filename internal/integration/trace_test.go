@@ -46,7 +46,7 @@ func extractTraceID(out string) string {
 func getFirstAutoEntityID(t *testing.T) string {
 	t.Helper()
 	out := runHactl(t, "auto", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil || len(entries) == 0 {
 		return ""
 	}

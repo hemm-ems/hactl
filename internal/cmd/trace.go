@@ -99,7 +99,10 @@ func runTraceShow(ctx context.Context, w io.Writer, traceID string) error {
 	}
 
 	if flagFull {
-		// Full: pretty-print the raw JSON
+		// Full: pretty-print the raw JSON — Home Assistant's trace, whole.
+		if flagJSON {
+			markPassthroughDocument()
+		}
 		var pretty json.RawMessage
 		if jsonErr := json.Unmarshal(rawJSON, &pretty); jsonErr != nil {
 			// Fallback: write raw
@@ -171,7 +174,7 @@ func resolveTraceID(reg *ids.Registry, traceID string) (domain, itemID, runID st
 	if strings.HasPrefix(traceID, "trc:") {
 		key, ok := reg.Resolve(traceID)
 		if !ok {
-			return "", "", "", fmt.Errorf("unknown trace ID: %s (not in ids registry)", traceID)
+			return "", "", "", refMiss("trace id", traceID, "hactl auto show <automation> (ids last until hactl cache clear)")
 		}
 		// key format: "automation.item_id/run_id"
 		return parseTraceKey(key)

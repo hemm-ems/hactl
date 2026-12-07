@@ -225,7 +225,8 @@ hactl trace show trc:a7 --full            # raw trace JSON
 ```
 
 The run-count column is named for the window it counted: `runs_24h` by default,
-`runs_1h` under `--since 1h`. It counts **runs**, not triggers: a trigger blocked by its conditions never
+`runs_1h` under `--since 1h`. Under `--json` read `runs` (a number) and `window`
+(`since`, `until`) instead; `runs_<since>` is deprecated (JSON keys). It counts **runs**, not triggers: a trigger blocked by its conditions never
 entered the actions and does not count — it appears in `auto show`'s trace table as
 `result: failed_conditions`. An errored run still counts, with the failure reported in
 `errors`. The two reconcile — `runs_24h` equals the trace rows *not* marked
@@ -3250,9 +3251,9 @@ is no config left for them to delete — and name `ent delete`.
 - **Token cap & estimate:** output is truncated at `--tokensmax` tokens (default 500, `0` = off) with a hint naming filters that shrink it; prefer filters to raising the cap. `--full` removes it too, unless you pass `--tokensmax` yourself. `--tokens` prints a `[~N tok]` estimate (stderr under `--json`). **Documents are never capped** (a cut leaves them unparseable or incomplete): `--json`, `dash show --raw|--yaml|--view`, `<family> cat`, `config file|block`, `policy show`, `completion`, `--help`.
 - **Tables:** one header line, one row per item; `…+N more` for overflow, capped by `--top`.
 - **Stable IDs:** `trc:a7` (`auto`/`script show`), `log:f2` (`log` incl. `--unique`, `cc logs`) — kept in `cache/ids.json` until `cache clear`; `ent anomalies` mints none.
-- **Timestamps:** short form in your zone (`09:42` today, `04-16 09:42` otherwise); `--full` does **not** make them ISO. **`--json` always gives full ISO8601 with your offset**, table listings included. Boolean columns are JSON booleans (`"admin": true`); numeric cells stay strings (`"runs_24h": "0"`) — parse them, never test them for truthiness.
+- **Timestamps:** short form in your zone (`09:42` today, `04-16 09:42` otherwise); `--full` does **not** make them ISO. **`--json` always gives full ISO8601 with your offset**, table listings included. Boolean columns are JSON booleans (`"admin": true`); counts are numbers (`"runs": 0`); each key and type: JSON keys.
 - **No decoration:** no emojis, no color.
-- **JSON mode:** `--json` extracts fields; filter first on large datasets. **Commands that refuse `--json`:** `auto|script|helper|tpl cat`, `auto|script diff`, `config file|block`, `rtfm`, `cache refresh|clear`, `setup`, `mcp`, `policy activate`, `agent add`, `help`, `completion` (and a command group, or `--help`; the refusal says where the fields are); every other command honours it. Previews return `{"dry_run":true,"action","details","hint"}`, a confirmed write `{"dry_run":false,"ok":true,"action","details"}` (+`"warnings"`) — read `dry_run`, not your flags.
+- **JSON mode:** `--json` extracts fields; filter first on large datasets. **Commands that refuse `--json`:** `auto|script|helper|tpl cat`, `auto|script diff`, `config file|block`, `rtfm`, `cache refresh|clear`, `setup`, `mcp`, `policy activate`, `agent add`, `help`, `completion` (and a command group, or `--help`; the refusal says where the fields are); every other command honours it. Previews return `{"dry_run":true,"action","details","hint"}`, a confirmed write `{"dry_run":false,"ok":true,"action","details"}`; any object answer may add `"warnings"` — read `dry_run`, not your flags.
 - **Bad input is refused, not absorbed** (exit 1, stderr; stdout empty but for `--json`'s error object): a blank identifier (an empty string is never a wildcard), an argument a command does not take (`ent ls sensor` → `--domain sensor`), an unknown subcommand in any family, a flag the command does not take (the error names the ones that do), a value outside a flag's range (`--top -1`, `--timeout 0s`), or two inputs naming one thing (`dash show --raw --yaml`). Nothing mistyped ever exits 0 with help.
 - **Exit codes:** `0` done, `1` not done (failed, refused, or the answer is no), `2` no instance. A `--json` failure that printed nothing prints `{"ok":false,"error":"<class>","message"}` (the classes: Exit codes).
 - **Dry runs resolve their target** and parse the `-f` file before printing a plan: a preview fails exactly where `--confirm` would, so a misspelled id is an error, not a plan. A `--confirm` is refused non-interactively (how-to on stderr, exit 1) unless the **same command, target and flags** (global ones like `--json` aside) ran without it in the last 30 min — dry-run, then repeat.
@@ -3265,7 +3266,7 @@ is no config left for them to delete — and name `ent delete`.
 | Flag | Default | Effect |
 |------|---------|--------|
 | `--dir` | auto | Instance directory (overrides `HACTL_DIR` and auto-discovery) |
-| `--since` | `24h` | Time range (`1h`, `7d`, …) — **only on** `log`, `cc logs`, `companion logs`, `changes`, `auto ls`, `script ls`, `ent hist`, `ent anomalies`, `ent who` |
+| `--since` | `24h` | Time range (`1h`, `7d`, `1d12h`) — **only on** `log`, `cc logs`, `companion logs`, `changes`, `auto ls`, `script ls`, `ent hist`, `ent anomalies`, `ent who` |
 | `--top` | `10` | Max rows in tables; prefer filters. `0` = every row. `--json` returns the full set regardless. Only on commands that print a table |
 | `--full` | off | Raw/verbose: all attributes (`ent show`), raw JSON (`trace show`). **Lifts both caps** — `--top` rows and `--tokensmax` tokens — so it can return a lot; an explicit `--tokensmax` still wins |
 | `--json` | off | JSON output; refused where it cannot reach |
@@ -3297,7 +3298,8 @@ Under `--json`, a command that fails without having printed its answer prints on
 |---------|---------|
 | `usage` | The command line was refused: an unknown command or flag, a flag the command does not take (`--json` included, where it cannot reach), a value the shared flag checks refuse (`--since`, `--top`, `--tokensmax`, `--timeout`, two output formats at once), an argument the command does not take. Fix the command line. A value only one command checks may still come back `failed`. |
 | `config_missing` | No instance is configured (exit 2). |
-| `not_found` | A reference names nothing. Not every family types this yet; others report it as `failed`. |
+| `not_found` | A reference names nothing: `no <noun> matches "<ref>"`, with close spellings when there are any and the command that lists the family — also when Home Assistant or the companion answered 404 for it (`ent show`, `ent hist`, `helper show`, `config file`, …). Not yet `ent delete`: it decides each entity it is given and reports one that does not exist as an entity it keeps (`no such entity: …`), class `failed`. |
+| `ambiguous` | A reference names more than one thing — an automation, script, template entity, device or helper reference that matches two; the message lists them. Pass the canonical id of the one you mean. |
 | `auth` | Home Assistant rejected the token. |
 | `unreachable` | Nothing answered, the request timed out, or the URL redirected to another origin. |
 | `companion_missing` | The command needs the companion and none was found. |
@@ -3309,6 +3311,349 @@ Under `--json`, a command that fails without having printed its answer prints on
 A command that printed its answer before failing (a verdict report, a policy refusal's envelope) keeps that one document; it is not followed by a second. Where this manual says a failure prints nothing on stdout, that is text mode; under `--json` this object is the only thing on stdout — never a verdict, never data.
 
 **Renamed spellings.** An old spelling of a renamed command or flag still runs for one release, exactly as the new one, and says once on stderr which spelling replaces it (`deprecated: '<old>'; use '<new>' instead; …`), and how the new one differs where it does (`log --errors` showed ERROR alone; `--level error` also shows higher levels); stdout, `--json` included, is the new spelling's answer and the exit code is its exit code. Given together with its replacement it is refused (`usage`). Use the new spelling.
+
+---
+
+## Durations
+
+Every flag that takes a duration — `--since`, `--timeout`, `--dead`, `--idle`, `--older`, `--resample`, `stats clear --wait` — reads one grammar: Go's (`90s`, `15m`, `1h30m`) with whole days in front (`7d`, `1d12h`), units in either case (`24H`); `--help` types each as `duration`. Each flag keeps its own range (a look-back is not negative, `--timeout` is positive, `--dead` is at most `30d`). A value outside the grammar is refused before anything is sent, as a `usage` error.
+
+---
+
+## JSON keys
+
+Every key a `--json` answer prints, with the JSON type it has. A key means one thing and has one type everywhere it appears; `null` stands for "no value" under any key and is not a second type. A table's keys are its column headers, plus JSON-only keys the text table does not show (`area_id`, `label_ids`, `runs`, …). Text output does not change when keys are added.
+
+**Deprecated keys** are older spellings kept for one release beside their replacement, which the same object always carries: read the replacement, never the deprecated key. The release after this one drops them. A count under a deprecated key may still be a string (`"runs_24h": "3"`); under its canonical key it is a number.
+
+**Homonyms** are keys listed below with two types, kept from before this table existed; their number only goes down. The row for each type says where it appears.
+
+homonyms: 11
+
+Containers whose keys are not hactl's — Home Assistant's own document passed through, or a map keyed by data — are not listed key by key:
+
+| Command | Container | Holds |
+|---------|-----------|-------|
+| `ent show` | `attributes` | the entity's state attributes, as Home Assistant reports them |
+| `ent show` | `context` | Home Assistant's context of the last state change (`id`, `parent_id`, `user_id`) |
+| `config show` | `entry` | Home Assistant's config-entry record |
+| `config show` | `config` | the integration's diagnostics dump or options-flow defaults |
+| `config flow-inspect` | `data_schema` | the flow step's form fields |
+| `dash show` | `.` | the dashboard's stored config, whole |
+| `energy show` | `device_consumption` | Home Assistant's tracked-device preferences (`stat_consumption`, `name`) |
+| `companion wireguard status` | `monitor.resolved` | one key per hostname the tunnel monitor resolved |
+
+| Key | Type | Meaning |
+|-----|------|---------|
+| `action` | string | what a write did or would do, in the preview's words (`set entity area`) |
+| `added` | number | `dash save` summary: items added |
+| `admin` | bool | the dashboard is shown to admins only |
+| `after` | object | `dash save` totals after the save |
+| `allow_all` | bool | the active profile allows every verb on every resource |
+| `allowed` | bool | `policy check`: the policy allows the verb on the resource |
+| `allowed_ips` | string | a WireGuard peer's allowed IPs |
+| `area` | string | deprecated → `area_name`: the area's name (the id when the registry does not name it) |
+| `area_id` | string | the effective area's id: an entity's own area, else its device's (device-inherited); a device's or automation's own; `""` for none. In a `set-area` result: the area just assigned, `null` after `--clear` (an entity then follows its device's area again) |
+| `area_name` | string | the effective (device-inherited) area's name, as `area_id`; `""` for none |
+| `attempt` | number | tunnel monitor: reconnect attempt counter |
+| `attributes` | object | an entity's state attributes (Home Assistant's, see containers) |
+| `auth_mode` | string | how the companion authenticates callers |
+| `auto_id` | string | the automation a trace belongs to |
+| `backup` | string | path of the backup written before the change |
+| `badges` | object | `dash save` summary: badge changes |
+| `base` | string | hash of the dashboard config the save is based on; pass it to the next save |
+| `before` | object | `dash save` totals before the save |
+| `breaks_in` | string | the Home Assistant release a repair issue breaks in |
+| `bytes` | number | size in bytes |
+| `cards` | number | `dash save` totals: number of cards |
+| `cards` | object | `dash save` summary: card changes |
+| `case_sensitive` | bool | `grep` matched case-sensitively |
+| `change` | string | `dash save` diff: what happened to the item |
+| `changed` | number | `dash save` summary: items changed |
+| `changed_by` | string | who or what caused a change: a user, an automation, a script, a service |
+| `changed_by_source` | string | where `changed_by` was read: `logbook` or `state context` |
+| `changed_entities` | array | entity ids whose state the service call changed |
+| `changed_lines` | number | lines the apply changed |
+| `checked` | string | what the delete checked before removing |
+| `color` | string | a label's color |
+| `commit` | string | the build's git commit |
+| `companion_status` | string | the companion's health as `health` sees it |
+| `companion_version` | string | the companion add-on's version |
+| `component` | string | the integration a log entry comes from |
+| `config` | object | `config show`: the integration's config (see containers); `grep`: the config-file half of the search |
+| `config_bytes` | number | size of the dashboard config sent, in bytes |
+| `config_entry` | string | the config entry the device belongs to |
+| `config_entry_id` | string | the config entry an entity or device belongs to |
+| `config_id` | string | an automation's config id (what `automation:` policy rules name) |
+| `config_key` | string | the script's key in its config |
+| `config_source` | string | where `config` was read: `diagnostics`, `options_flow` or `unavailable` |
+| `config_url` | string | the companion's configuration URL |
+| `configured` | bool | the energy dashboard is configured |
+| `content` | string | the helper's config as YAML |
+| `context` | object | Home Assistant's context of the last state change (see containers) |
+| `context_entity_id` | string | logbook: the entity that caused the change |
+| `context_entity_id_name` | string | logbook: that entity's name |
+| `context_event_type` | string | logbook: the event type that caused the change |
+| `context_id` | string | logbook: the change's context id |
+| `context_name` | string | logbook: the name of what caused the change |
+| `context_source` | string | logbook: the source of what caused the change |
+| `context_user_id` | string | logbook: the user who caused the change |
+| `count` | number | how many; `shown` lists the first of them |
+| `create` | array | `policy review`: what the profile lets the agent create |
+| `current_area` | string | deprecated → `current_own_area_id`: the area before the change, as `Name (id)` |
+| `current_label_ids` | array | set-label preview: label ids before the change |
+| `current_labels` | array | deprecated → `current_label_ids`: label ids before the change |
+| `current_own_area_id` | string | set-area preview: the entity's or device's own area id before the change; `""` when it has none (an entity then follows its device's area) |
+| `current_own_area_name` | string | set-area preview: that area's name |
+| `dashboard` | string | a dashboard's url_path |
+| `dashboards` | object | `grep`: the dashboard half of the search |
+| `data` | string | the service call's data, as sent |
+| `data_schema` | array | a flow step's form fields (Home Assistant's, see containers) |
+| `date` | string | the build date |
+| `default` | string | the profile's default verdict |
+| `description` | string | a label's description |
+| `detail` | string | a step's or relationship's detail |
+| `details` | object | a write's facts: what it targeted and changed |
+| `device` | string | the device an entity belongs to, by name |
+| `device_consumption` | array | devices tracked by the energy dashboard (Home Assistant's, see containers) |
+| `device_count` | number | devices of a config entry; `null` when they could not be counted |
+| `device_id` | string | a device's id |
+| `device_name` | string | a device's name |
+| `devices` | number | deprecated → `device_count`: devices of a config entry |
+| `devices_removed` | array | `device delete`: the devices removed |
+| `devices_removed` | object | `config delete`: the devices removed, as `count` + `shown` |
+| `diff` | array | `dash save`: the item-level changes |
+| `direction` | string | energy source: which way the statistic counts (`from grid`, `to grid`, …) |
+| `disabled_by` | string | who disabled it (`user`, `integration`, …); `null` when enabled |
+| `disabled_count` | number | disabled entities |
+| `disabled_entity_ids` | array | the disabled entities' ids |
+| `disclaimer` | string | what the policy does not guarantee |
+| `discovery` | string | how the companion was found |
+| `domain` | string | an integration or entity domain |
+| `draft` | bool | the answer comes from a draft policy, not the active one |
+| `dry_run` | bool | true for a preview, false for a write that ran — read this, not your flags |
+| `endpoint` | string | a WireGuard peer's endpoint |
+| `enforced` | bool | the policy is enforced (not advisory) |
+| `enforced_verbs` | array | the verbs the policy enforces |
+| `entities` | array | `device show`: the device's entity rows |
+| `entities` | number | deprecated → `entity_count`: entities of a config entry |
+| `entities` | string | deprecated → `entity_count` or `entity_ids`: a count (`device ls`) or a comma-joined id list (`tpl delete`) |
+| `entities_detached` | array | `device delete`: entities detached from the device |
+| `entities_detached` | object | `config delete`: entities detached, as `count` + `shown` |
+| `entities_removed` | array | `device delete`: entities removed |
+| `entities_removed` | object | `config delete`: entities removed, as `count` + `shown` |
+| `entities_rows` | number | `dash save` totals: entity rows |
+| `entities_rows` | object | `dash save` summary: entity-row changes |
+| `entity` | string | deprecated → `entity_id`: the referenced entity id |
+| `entity_count` | number | how many entities |
+| `entity_created` | bool | the helper's entity exists after the create |
+| `entity_id` | string | an entity id (`light.kitchen`) |
+| `entity_ids` | array | entity ids |
+| `entries` | array | log entries |
+| `entry` | object | a config entry (Home Assistant's, see containers) |
+| `entry_id` | string | a config entry's id |
+| `error` | string | the error object's class (see Exit codes) |
+| `error_count` | number | errors counted; `null` when they could not be counted |
+| `errors` | number | deprecated → `error_count`: errors in the error log (`-1`: not counted) |
+| `errors` | string | deprecated → `error_count`: errored runs |
+| `events` | array | `ent who`: the changes, newest first |
+| `exists` | bool | the policy file exists |
+| `file` | string | a file path |
+| `files` | number | files in a trash batch |
+| `findings` | array | `policy lint` findings |
+| `fixable` | bool | the repair issue has a fix flow |
+| `floor` | string | an area's floor, by name |
+| `floor_id` | string | a floor's id |
+| `flow_id` | string | a config flow's id |
+| `from` | string | the text replaced |
+| `grants` | array | `policy review`: what the profile grants |
+| `ha_cli` | bool | the companion can run Home Assistant's CLI |
+| `handler` | string | the integration a flow belongs to |
+| `health` | string | the companion's health |
+| `healthy` | bool | the tunnel is healthy |
+| `hint` | string | what to run next (`use --confirm to apply`) |
+| `hits` | array | `grep` matches |
+| `hostnames` | array | hostnames the tunnel monitor watches |
+| `icon` | string | an icon (`mdi:…`) |
+| `id` | string | an item's id in its family (automation, script, helper, log entry, …) |
+| `identifiers` | array | a device's identifiers, as Home Assistant holds them |
+| `idle_check` | string | `device delete`: what the idle check found |
+| `ignored` | bool | the repair issue is ignored |
+| `index` | number | a trace step's position |
+| `indirect` | string | whether indirect reach was checked: `checked` or `unchecked` |
+| `ingress_active` | bool | the companion's ingress is active |
+| `integration` | string | the integration a device belongs to |
+| `interface` | object | the tunnel's WireGuard interface |
+| `inventory` | string | what `policy lint` checked the rules against |
+| `is_built_in` | bool | the component ships with Home Assistant |
+| `issue_id` | string | a repair issue's id |
+| `issues` | array | `stats ls`: what is wrong with the statistic |
+| `issues` | string | deprecated → `issues_url`: where to report hactl issues |
+| `issues_url` | string | where to report hactl issues |
+| `item` | string | `dash save` diff: the item |
+| `item_id` | string | the automation or script a trace ran |
+| `key` | string | `grep`: the key that matched |
+| `key_hits` | number | `grep`: matches in keys |
+| `kind` | string | what sort of thing it is (a file kind, a diff item kind, a hit kind) |
+| `label_id` | string | a label's id |
+| `label_ids` | array | label ids |
+| `label_names` | array | label names, in the order of `label_ids` |
+| `labels` | array | deprecated → `label_ids` or `label_names`: label ids (`set-label` results) or names (`device show`) |
+| `labels` | string | deprecated → `label_names`: label names, comma-joined |
+| `last_changed` | string | when the state last changed (ISO 8601) |
+| `last_check_secs_ago` | number | seconds since the tunnel monitor last checked |
+| `last_err` | string | the last error message |
+| `last_reresolve_secs_ago` | number | seconds since the tunnel monitor last re-resolved |
+| `last_step` | string | the last step a trace reached |
+| `last_triggered` | string | when it last ran (ISO 8601) |
+| `last_updated` | string | when the state last updated (ISO 8601) |
+| `latest_handshake` | string | a WireGuard peer's latest handshake |
+| `latest_handshake_secs` | number | seconds since that handshake |
+| `level` | string | a log level, or a policy level |
+| `line` | number | the policy file line that decided |
+| `lines` | number | lines in the generated config |
+| `lint` | object | `policy review`: the lint result |
+| `listening_port` | number | the WireGuard interface's port |
+| `loaded` | bool | the file was loaded by Home Assistant |
+| `location` | string | where a hit is (a file, `config_entry:<id>`, a dashboard); `health`: the instance's location name |
+| `log_size` | number | cached log entries |
+| `logbook_excluded` | bool | Home Assistant's logbook excludes the entity |
+| `logs_sync` | string | when the log cache last synced |
+| `manufacturer` | string | a device's manufacturer |
+| `message` | string | a message: a log line, a logbook entry, an error |
+| `mode` | string | an automation's or script's run mode; a dashboard's storage mode |
+| `model` | string | a device's model |
+| `monitor` | object | the tunnel monitor's state |
+| `moved` | number | `dash save` summary: items moved |
+| `moved_at` | string | when a trash batch was moved (ISO 8601) |
+| `name` | string | a display name |
+| `never` | array | `policy review`: what the profile never allows |
+| `new_area` | string | deprecated → `new_own_area_id`: the area after the change, as `Name (id)`; `null` for --clear |
+| `new_label_ids` | array | set-label preview: label ids after the change |
+| `new_labels` | array | deprecated → `new_label_ids`: label ids after the change |
+| `new_own_area_id` | string | set-area preview: the entity's or device's own area id after the change; `null` for --clear (an entity then follows its device's area) |
+| `new_own_area_name` | string | set-area preview: that area's name; `null` for --clear |
+| `not_searched` | string | where references were not searched |
+| `notes` | array | notes on the verdict |
+| `occupied` | bool | a trash batch's path is taken; a restore would refuse |
+| `occurrences` | number | `dash replace`: occurrences replaced |
+| `ok` | bool | true on a confirmed write; false in the error object |
+| `options` | bool | deprecated → `supports_options`: the entry has an options flow |
+| `other_keys` | object | `dash save` summary: changes outside views |
+| `partial` | bool | the answer is incomplete; see `notes` or `unread` |
+| `partial_denies` | array | denies that refuse part of the resource |
+| `path` | string | a path: a file, a key path, a dashboard view path |
+| `paths` | array | `dash replace`: the paths changed |
+| `peers` | array | WireGuard peers |
+| `platform` | string | the integration that provides the entity |
+| `problem` | string | what is wrong with a trash batch |
+| `problems` | array | problems with the policy file |
+| `profile` | string | the policy profile in effect |
+| `profiles` | array | the policy's profiles |
+| `project` | string | hactl's project URL |
+| `public_key` | string | a WireGuard public key |
+| `read_back` | string | after a save: `ok`, `mismatch` or `failed` |
+| `readback` | string | deprecated → `read_back` |
+| `recorder` | string | the recorder's status |
+| `references` | string | where the removed entities are still referenced |
+| `regex` | bool | `grep` matched a regular expression |
+| `registry_count` | number | registry entries |
+| `relationship` | string | how an entity is related |
+| `reloaded` | bool | Home Assistant reloaded after the write |
+| `removed` | number | `dash save` summary: items removed |
+| `require_restart` | bool | Home Assistant needs a restart to finish |
+| `required` | bool | the instance requires a policy |
+| `resolved` | object | tunnel monitor: hostname → address (see containers) |
+| `resource` | string | a policy resource (`entity:light.kitchen`) |
+| `restored` | bool | Home Assistant restored the state with nothing live behind it (a ghost) |
+| `result` | string | a run's or a step's result; `tpl eval`'s rendered value |
+| `returned` | number | `grep`: hits returned |
+| `rule` | string | the policy rule that decided |
+| `rules` | array | the policy's rules |
+| `run_id` | string | a trace's run id |
+| `running` | bool | the tunnel monitor is running |
+| `runs` | number | runs in `window` |
+| `runs_<since>` | string | deprecated → `runs`: runs in the `--since` window, named for it (`runs_24h`) |
+| `script` | string | a script's id |
+| `sections` | object | `dash save` summary: section changes |
+| `selected_by` | string | how the profile was selected |
+| `service` | string | the service called (`light.turn_on`) |
+| `severity` | string | a repair issue's severity |
+| `shape` | string | `tpl create`: the template's shape |
+| `shown` | array | the first items of `count` |
+| `sidebar` | bool | the dashboard shows in the sidebar |
+| `since` | string | start of a window (ISO 8601) |
+| `source` | string | where a row comes from |
+| `sources` | array | energy dashboard sources; `grep`'s per-source counts |
+| `stale_check` | string | `dash save`: what the stale-base check found |
+| `start_time` | string | when a trace started (ISO 8601) |
+| `started` | string | when a trace started (ISO 8601) |
+| `state` | string | a state: an entity's, an entry's, a run's |
+| `statistic` | string | deprecated → `statistic_id` |
+| `statistic_id` | string | a long-term statistic's id |
+| `statistics_error` | string | why the entity's statistics could not be read |
+| `status` | string | a status word |
+| `step_id` | string | a flow step's id |
+| `steps` | array | a trace's steps |
+| `summary` | array | `ent who`: changes counted by trigger |
+| `summary` | object | `dash save`: changes counted by item kind |
+| `supervisor_reachable` | bool | the Supervisor answers |
+| `supports_options` | bool | the config entry has an options flow |
+| `sw_version` | string | a device's software version |
+| `template` | string | the template evaluated |
+| `term` | string | what `grep` searched for |
+| `time` | string | when (ISO 8601) |
+| `timeseries_db_size` | number | size of the time-series cache, in bytes |
+| `timeseries_sample_count` | number | samples in the time-series cache |
+| `timestamp` | string | when (ISO 8601) |
+| `timezone` | string | the instance's time zone |
+| `title` | string | a title |
+| `to` | string | the replacement text |
+| `total` | number | how many in all |
+| `totals` | object | `dash save`: counts before and after |
+| `trace_count` | number | cached traces |
+| `traces` | array | recent runs |
+| `traces_db_size` | number | size of the trace cache, in bytes |
+| `traces_sync` | string | when the trace cache last synced |
+| `transfer_rx` | string | bytes received, for a person |
+| `transfer_rx_bytes` | number | bytes received |
+| `transfer_tx` | string | bytes sent, for a person |
+| `transfer_tx_bytes` | number | bytes sent |
+| `trash` | string | the trash folder |
+| `trash_id` | string | a trash batch's id |
+| `trigger` | string | what triggered a run or a change |
+| `truncated` | bool | more hits exist than were returned |
+| `ts` | number | a log entry's Unix time |
+| `tunnel` | string | the tunnel's name or state |
+| `type` | string | a type: a source's, a step's, a resource's |
+| `unchecked` | array | rules or parts not checked |
+| `undo` | string | how to undo the write |
+| `unique_id` | string | a unique id |
+| `unit` | string | a unit of measurement |
+| `unmet_where` | array | `where` conditions not met |
+| `unread` | array | sources `grep` could not read |
+| `until` | string | end of a window (ISO 8601) |
+| `url` | string | a URL |
+| `url_path` | string | a dashboard's url_path |
+| `valid` | bool | the policy file is valid |
+| `validated` | bool | Home Assistant validated the config after the move |
+| `validation` | string | what Home Assistant's validation said |
+| `value` | string | a value |
+| `value_hits` | number | `grep`: matches in values |
+| `verb` | string | a policy verb |
+| `version` | string | a version |
+| `via` | string | how the script was run |
+| `via_unlinked` | array | devices whose `via_device` link the delete removes |
+| `views` | number | `dash save` totals: views |
+| `views` | object | `dash save` summary: view changes |
+| `warning` | string | `config show --probe-options-flow`: what the probe did to the instance — it persisted options and reloaded the entry; one string about this answer, from the command itself. The run's log warnings are `warnings`, an array, which `config show` may carry beside it |
+| `warnings` | array | what went wrong around the answer without stopping it, one string each: a write's own and the run's log warnings (`"<message> (key=value)"`); may come with any object answer of hactl's own — never inside a document passed through from Home Assistant (`dash show`, `trace show --full`, `svc call --return`), whose warnings go to stderr |
+| `what_if` | bool | the answer is for a hypothetical policy |
+| `when` | string | when (ISO 8601) |
+| `where` | string | `dash save` diff: where the item is |
+| `who` | string | deprecated → `changed_by` |
+| `window` | object | the span counted: `since`, `until` |
+| `ws_connect` | string | the companion's WebSocket connection |
 
 ---
 

@@ -468,6 +468,10 @@ func TestPolicyCheckWriteJSONHoldsEachVerbsOwnDocument(t *testing.T) {
 				if _, has := oneDoc["verdicts"]; has {
 					t.Errorf("the one-verb answer for %s carries a verdicts key", v)
 				}
+				// `warnings` is the run's, not the verdict's (D-387): what the
+				// one-verb run logged travels with its document, never inside
+				// the aggregate's per-verb verdicts.
+				delete(oneDoc, "warnings")
 				gj, _ := json.Marshal(verdicts[i])
 				wj, _ := json.Marshal(oneDoc)
 				if string(gj) != string(wj) {

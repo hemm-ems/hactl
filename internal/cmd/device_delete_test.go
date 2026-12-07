@@ -382,7 +382,7 @@ func TestDeviceDeleteDryRunRefusesUnresolvable(t *testing.T) {
 		withFlagDir(t, rig.dir)
 		withDeviceDeleteFlags(t, confirm, "", true, false)
 		for ref, want := range map[string]string{
-			"no_such_device": `device "no_such_device" not found`,
+			"no_such_device": `no device matches "no_such_device"`,
 			"orphan":         `names no config entry; Home Assistant answers "Unknown config entry"`,
 			"ghostent":       `its config entry nope is not in Home Assistant's list`,
 		} {

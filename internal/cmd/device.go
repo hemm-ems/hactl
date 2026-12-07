@@ -136,7 +136,7 @@ func runDeviceSetArea(ctx context.Context, w io.Writer, deviceRef, area string) 
 		var ok bool
 		areaEntry, ok = resolveAreaEntry(areas, area)
 		if !ok {
-			return fmt.Errorf("area %q not found (use 'area ls' to see available areas)", area)
+			return areaMiss(areas, area)
 		}
 	}
 
@@ -179,6 +179,7 @@ func runDeviceSetArea(ctx context.Context, w io.Writer, deviceRef, area string) 
 			with("device_id", device.ID).
 			withIf(deviceUserFacingName(device) != "", "device_name", deviceUserFacingName(device)).
 			with("area_id", nil).
+			with("area_name", nil).
 			text("%s: area cleared", device.ID).
 			render(w)
 	}
@@ -204,6 +205,7 @@ func dryRunDeviceSetAreaSummary(device haapi.DeviceRegistryEntry, area haapi.Are
 		withIf(deviceUserFacingName(device) != "", "device_name", deviceUserFacingName(device)).
 		withIf(currentArea != "", "current_area", currentArea).
 		with("new_area", fmt.Sprintf("%s (%s)", area.Name, area.AreaID)).
+		withAreaChange(areas, device.AreaID, &area).
 		withHint("use --confirm to apply (entities without an own area_id inherit the device's area)")
 }
 
@@ -222,6 +224,7 @@ func dryRunDeviceClearAreaSummary(device haapi.DeviceRegistryEntry, areas []haap
 		withIf(deviceUserFacingName(device) != "", "device_name", deviceUserFacingName(device)).
 		withIf(currentArea != "", "current_area", currentArea).
 		with("new_area", nil).
+		withAreaChange(areas, device.AreaID, nil).
 		withHint("use --confirm to apply (entities without an own area_id keep inheriting whatever the device's area becomes)")
 }
 
@@ -288,6 +291,8 @@ func runDeviceSetLabel(ctx context.Context, w io.Writer, deviceRef string, label
 			withIf(deviceUserFacingName(device) != "", "device_name", deviceUserFacingName(device)).
 			with("current_labels", nonNil(device.Labels)).
 			with("new_labels", nonNil(final)).
+			withJSONOnly("current_label_ids", nonNil(device.Labels)).
+			withJSONOnly("new_label_ids", nonNil(final)).
 			withIf(len(removed) > 0, "removed_labels", removed).
 			withPolicy(note).
 			render(w)
@@ -307,6 +312,8 @@ func runDeviceSetLabel(ctx context.Context, w io.Writer, deviceRef string, label
 		with("device_id", device.ID).
 		withIf(deviceUserFacingName(device) != "", "device_name", deviceUserFacingName(device)).
 		with("labels", nonNil(final)).
+		with("label_ids", nonNil(final)).
+		with("label_names", index.namesOf(final)).
 		withIf(len(removed) > 0, "removed_labels", removed).
 		text("%s: labels set to %v", device.ID, final).
 		render(w)
@@ -368,6 +375,10 @@ func runDeviceLs(cmd *cobra.Command, w io.Writer) error {
 			d.Manufacturer,
 			d.Model,
 		}
+		// The canonical keys (D-386), JSON-only beside the columns they retire.
+		labelIDs, labelNames := deviceLabelKeys(d, rc)
+		setAreaLabelKeys(tbl, i, d.AreaID, deviceAreaName(d, rc), labelIDs, labelNames)
+		tbl.SetMachine(i, "entity_count", len(rc.entityByID[d.ID]))
 	}
 	if verdicts != nil {
 		addDeadColumns(tbl, func(i int) deadVerdict { return verdicts[devices[i].ID] })
@@ -423,6 +434,9 @@ func runDeviceShow(ctx context.Context, w io.Writer, deviceRef string) error {
 			"identifiers":  nonNilIdentifiers(device.Identifiers),
 			"entities":     deviceEntityRows(entities, rc),
 		}
+		// The canonical keys (D-386); `area` and `labels` are deprecated.
+		result["area_name"] = deviceAreaName(device, rc)
+		result["label_ids"], result["label_names"] = deviceLabelKeys(device, rc)
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(result)
@@ -598,9 +612,11 @@ func resolveDevice(devices []haapi.DeviceRegistryEntry, ref string) (haapi.Devic
 			names[i] = fmt.Sprintf("%s (%s)", deviceUserFacingName(d), d.ID)
 		}
 		sort.Strings(names)
-		return haapi.DeviceRegistryEntry{}, fmt.Errorf("device %q is ambiguous: %s", ref, strings.Join(names, ", "))
+		return haapi.DeviceRegistryEntry{}, ambiguousRef("device", ref, names)
 	}
-	return haapi.DeviceRegistryEntry{}, fmt.Errorf("device %q not found (use 'device ls' to see available devices)", ref)
+	return haapi.DeviceRegistryEntry{}, registryResolution("device", "device", ref, len(devices), func(i int) (string, string) {
+		return devices[i].ID, deviceUserFacingName(devices[i])
+	}).notFound(nil)
 }
 
 func deviceAreaName(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext) string {
@@ -628,6 +644,14 @@ func deviceLabelNameList(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext)
 	}
 	sort.Strings(names)
 	return names
+}
+
+// deviceLabelKeys is a device's labels as the canonical arrays (D-386).
+func deviceLabelKeys(d haapi.DeviceRegistryEntry, rc *deviceRegistryContext) (ids, names []string) {
+	return labelIDsAndNames(d.Labels, func(id string) (string, bool) {
+		l, ok := rc.labelByID[id]
+		return l.Name, ok
+	})
 }
 
 func deviceEntityRows(entities []haapi.EntityRegistryEntry, rc *deviceRegistryContext) [][]string {

@@ -393,6 +393,7 @@ func runTplDelete(ctx context.Context, w io.Writer, tplRef string) error {
 		return dryRun("delete template").
 			with("unique_id", remote.UniqueID).
 			with("entities", strings.Join(orphans, ", ")).
+			withJSONOnly("entity_ids", nonNil(orphans)).
 			withPolicy(note).
 			render(w)
 	}
@@ -407,6 +408,7 @@ func runTplDelete(ctx context.Context, w io.Writer, tplRef string) error {
 	return done("delete template").
 		with("unique_id", uniqueID).
 		with("entities", strings.Join(orphans, ", ")).
+		with("entity_ids", nonNil(orphans)).
 		text("deleted template %q", uniqueID).
 		render(w)
 }

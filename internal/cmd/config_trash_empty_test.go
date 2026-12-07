@@ -333,7 +333,7 @@ func TestConfigTrashEmptyRefusesABadOlder(t *testing.T) {
 	}{
 		{nil, "--older is required"},
 		{[]string{"--older", "-1h"}, `--older "-1h" is negative`},
-		{[]string{"--older", "soon"}, `--older "soon": invalid duration: soon`},
+		{[]string{"--older", "soon"}, `"--older" flag: invalid duration: soon`},
 		{[]string{"--older", "30days"}, `invalid duration`},
 		{[]string{"--older", ""}, `invalid duration`},
 	} {

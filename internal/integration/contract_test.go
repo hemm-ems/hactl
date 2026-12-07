@@ -38,7 +38,7 @@ func TestContract_APIConfig(t *testing.T) {
 // TestContract_APIStates verifies /api/states returns an array of state objects.
 func TestContract_APIStates(t *testing.T) {
 	out := runHactl(t, "ent", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("ent ls --json returned invalid JSON: %v\noutput: %s", err, out)
 	}
@@ -279,7 +279,7 @@ func TestContract_AutomationConfigAPI(t *testing.T) {
 func TestContract_Logbook(t *testing.T) {
 	out := runHactl(t, "changes", "--since", "1h", "--json")
 	// The changes command uses GetLogbook — if it returns valid JSON, the API is compatible
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		// An empty result means "no changes" which is also fine
 		if !strings.Contains(out, "no changes") {

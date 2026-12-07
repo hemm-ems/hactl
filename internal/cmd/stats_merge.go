@@ -640,7 +640,7 @@ func (r statsMergeRead) prepare(ctx context.Context, oldID, newID string) (*stat
 	}
 	for _, id := range []string{oldID, newID} {
 		if _, ok := meta[id]; !ok {
-			return nil, fmt.Errorf("no such statistic: %s (`hactl stats ls --pattern …` lists them)", id)
+			return nil, refMiss("statistic", id, "hactl stats ls --pattern …")
 		}
 	}
 	run := &statsMergeRun{oldMeta: meta[oldID], newMeta: meta[newID], dir: configDir()}

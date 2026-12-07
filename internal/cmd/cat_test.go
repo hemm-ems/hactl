@@ -347,7 +347,9 @@ func TestConfigBlockRedirectsToTplCat(t *testing.T) {
 		if strings.Contains(err.Error(), "tpl cat") {
 			t.Errorf("an id that resolves nowhere was sent to tpl cat anyway:\n%s", err.Error())
 		}
-		if !strings.Contains(err.Error(), "reading config block") {
+		// The miss in the shared shape (D-389), with the companion's own
+		// 404 kept inside it.
+		if !strings.Contains(err.Error(), `no config block matches "posclock_jam"`) || errorClass(err) != classNotFound {
 			t.Errorf("the original failure was replaced rather than kept:\n%s", err.Error())
 		}
 	})
@@ -450,7 +452,9 @@ func TestCompanionRefusalPrintsItsMessage(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the companion's 404")
 	}
-	if want := `reading config file: GET /v1/config/file: 404 Not Found: File not found: "nope".yaml`; err.Error() != want {
+	// A 404 is a miss in the shared shape (D-389); the refusal is still the
+	// companion's own message, without its envelope.
+	if want := `no config file matches "nope.yaml"; the companion said (GET /v1/config/file): File not found: "nope".yaml; list them with: hactl config files`; err.Error() != want {
 		t.Errorf("error = %q\nwant  %q", err.Error(), want)
 	}
 }

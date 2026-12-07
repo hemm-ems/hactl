@@ -106,11 +106,15 @@ func runChanges(ctx context.Context, w io.Writer) error {
 		type changeEntryJSON struct {
 			logbookEntry
 
-			Who string `json:"who"`
+			// ChangedBy is the canonical key, `ent show`'s (D-386); Who is
+			// deprecated and kept one release beside it.
+			ChangedBy string `json:"changed_by"`
+			Who       string `json:"who"`
 		}
 		out := make([]changeEntryJSON, len(entries))
 		for i, e := range entries {
-			out[i] = changeEntryJSON{logbookEntry: e, Who: triggerLabel(e, users)}
+			who := triggerLabel(e, users)
+			out[i] = changeEntryJSON{logbookEntry: e, ChangedBy: who, Who: who}
 		}
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")

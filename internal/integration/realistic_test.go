@@ -362,7 +362,7 @@ func TestRealisticAutoLs(t *testing.T) {
 func TestRealisticAutoLsJSON(t *testing.T) {
 	inst := getRealisticHA(t)
 	out := runHactlDir(t, inst.Dir(), "auto", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("auto ls --json invalid JSON: %v\noutput: %s", err, out)
 	}
@@ -484,7 +484,7 @@ func TestRealisticTraceMultipleAutomations(t *testing.T) {
 	// Both guest_welcome and vacation_security were triggered during seedHistory.
 	// Verify auto ls shows non-zero runs for at least one automation.
 	out := runHactlDir(t, inst.Dir(), "auto", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("auto ls --json invalid JSON: %v", err)
 	}
@@ -530,7 +530,7 @@ func TestRealisticEntHistBinarySensorJSON(t *testing.T) {
 	if idx := strings.Index(trimmed, "["); idx >= 0 {
 		trimmed = trimmed[idx:]
 	}
-	var entries []map[string]string
+	var entries []jsonRow
 	if jsonErr := json.Unmarshal([]byte(trimmed), &entries); jsonErr != nil {
 		t.Errorf("ent hist --json invalid JSON: %v\noutput: %s", jsonErr, out)
 	}
@@ -797,7 +797,7 @@ func TestRealisticScriptLs(t *testing.T) {
 func TestRealisticScriptLsJSON(t *testing.T) {
 	inst := getRealisticHA(t)
 	raw := runHactlDir(t, inst.Dir(), "script", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		t.Fatalf("script ls --json invalid JSON: %v\noutput: %s", err, raw)
 	}
@@ -826,7 +826,7 @@ func TestRealisticScriptLsJSON(t *testing.T) {
 func TestRealisticScriptLsHasFixtures(t *testing.T) {
 	inst := getRealisticHA(t)
 	out := runHactlDir(t, inst.Dir(), "script", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("script ls --json invalid: %v", err)
 	}
@@ -872,7 +872,7 @@ func TestRealisticEntLsDomainInputNumber(t *testing.T) {
 
 func TestRealisticEntLsDomainJSON(t *testing.T) {
 	inst := getRealisticHA(t)
-	entries := make([]map[string]string, 0)
+	entries := make([]jsonRow, 0)
 	out := runHactlDir(t, inst.Dir(), "ent", "ls", "--domain", "input_boolean", "--json")
 	if err := json.Unmarshal([]byte(out), &entries); err != nil {
 		t.Fatalf("ent ls --domain --json invalid: %v", err)

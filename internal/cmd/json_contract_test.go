@@ -584,6 +584,9 @@ func assertJSONContract(t *testing.T, dir string, cmdArgs, extra []string, withT
 
 	// (4) no rendered wall clock anywhere in the document.
 	assertNoRenderedClock(t, parsedSmall, "", small)
+	// (8) every key is in the manual's glossary, with the type it was
+	// printed with (D-386).
+	assertKeysInGlossary(t, cmdArgs, parsedSmall)
 
 	// (5) no rendered absence placeholder anywhere in the document.
 	assertNoRenderedPlaceholder(t, parsedSmall, "", small)

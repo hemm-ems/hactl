@@ -329,6 +329,7 @@ func runAutoLs(cmd *cobra.Command, w io.Writer) error {
 	if anyRestored {
 		headers = append(headers, restoredColumn)
 	}
+	window := runWindow(cutoff, time.Now())
 	tbl := &format.Table{
 		Headers: headers,
 		Rows:    make([][]string, len(rows)),
@@ -357,6 +358,12 @@ func runAutoLs(cmd *cobra.Command, w io.Writer) error {
 		// and it differs from the `id` column for every UI-made automation.
 		// A JSON key only: the text table keeps its columns.
 		tbl.SetMachine(i, "config_id", r.configID)
+		// The canonical keys (D-386), JSON-only beside the columns they retire.
+		areaID, areaName := rc.areaKeys("automation." + r.id)
+		labelIDs, labelNames := rc.labelKeys("automation." + r.id)
+		setAreaLabelKeys(tbl, i, areaID, areaName, labelIDs, labelNames)
+		setRunKeys(tbl, i, r.runs, window)
+		tbl.SetMachine(i, "error_count", r.errors)
 		tbl.Rows[i] = row
 	}
 

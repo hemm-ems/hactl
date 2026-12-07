@@ -50,6 +50,11 @@ var (
 	// helpRendered is.
 	structuredOutput bool
 
+	// passthroughOutput is set by a command whose document is Home
+	// Assistant's own — see markPassthroughDocument. Read and reset by the
+	// same pipeline structuredOutput is.
+	passthroughOutput bool
+
 	// capTrailer is the closing lines a command's text answer keeps when the
 	// token cap cuts it — see keepPastCap. Read and reset by the same pipeline.
 	capTrailer []string
@@ -214,7 +219,7 @@ func init() {
 	// --timeout 1s` returned after 1.01s. The wording is unchanged because it was
 	// never wrong — H-23 is the code catching up with it — and the parenthesis
 	// names the set, which is what a caller bounding worst-case latency needs.
-	rootCmd.PersistentFlags().DurationVar(&flagTimeout, "timeout", defaultTimeout,
+	durationVar(rootCmd.PersistentFlags(), &flagTimeout, "timeout", defaultTimeout,
 		"per-request timeout for HA/companion API calls (bounds every connection: REST, WebSocket, companion; must be positive)")
 
 	// Cobra's built-in help output must never go through the --tokensmax cap
@@ -276,6 +281,18 @@ func writeStats(w io.Writer, byteCount int64) {
 // answer, it is a broken one — and a loud refusal would be worse still, since
 // the command CAN answer and the caller asked it to.
 func markStructuredOutput() { structuredOutput = true }
+
+// markPassthroughDocument declares that what this command wrote is Home
+// Assistant's own document, passed through — the dashboard config `dash show`
+// prints, a raw trace, a service's response — not an answer hactl composed.
+// It is a document (markStructuredOutput), and hactl adds nothing to it: the
+// run's `warnings` go to stderr instead (D-387), because a caller feeds such a
+// document back (`dash show --json > d.json; dash save --file d.json`) and a
+// key hactl put there would be written into the dashboard.
+func markPassthroughDocument() {
+	markStructuredOutput()
+	passthroughOutput = true
+}
 
 // keepPastCap names lines a text answer ends with that the token cap must not
 // cut: when it cuts the answer, they follow the cap's hint. `stats clear
@@ -439,12 +456,15 @@ func Execute() error {
 	var capBuf bytes.Buffer
 	rootCmd.SetOut(&capBuf)
 	defer rootCmd.SetOut(nil)
+	endWarnings := beginRunWarnings(nil)
+	defer endWarnings()
 
 	executed, err := rootCmd.ExecuteC()
 	err = refuseJSONHelp(executed, &capBuf, err)
 	err = finishPolicySession(err)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, os.Args[1:])
+	attachRunWarnings(&capBuf, endWarnings())
 	markGeneratedScript(executed)
 	if err == nil {
 		// A preview that ran and succeeded is what authorizes the matching
@@ -527,6 +547,8 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	var capBuf bytes.Buffer
 	rootCmd.SetOut(&capBuf)
 	rootCmd.SetArgs(args[1:]) // skip "hactl" binary name
+	endWarnings := beginRunWarnings(mcpserver.Stderr(ctx))
+	defer endWarnings()
 	defer func() {
 		// A confirmed write taken through this entry point holds the same
 		// instance lock the CLI does; it has to be given back here too, or the
@@ -547,6 +569,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 		flagTimeout = defaultTimeout
 		helpRendered = false
 		structuredOutput = false
+		passthroughOutput = false
 		experimentalRun = false
 		capTrailer = nil
 		// pflag records `Changed` on the flag object, which outlives an
@@ -577,6 +600,7 @@ func RunWithOutputContext(ctx context.Context, args []string, w io.Writer) error
 	err := finishPolicySession(execErr)
 	renderReadRefusal(&capBuf, err)
 	writeErrorObject(&capBuf, err, args[1:])
+	attachRunWarnings(&capBuf, endWarnings())
 	if err == nil && executed != nil {
 		// A preview that succeeded authorizes the matching --confirm here
 		// exactly as in Execute(): an MCP tool call runs through this entry

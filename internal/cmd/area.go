@@ -122,6 +122,9 @@ func runAreaLs(ctx context.Context, w io.Writer) error {
 			floorName,
 			joinStrings(lblNames),
 		}
+		// The canonical label keys (D-386), JSON-only; `labels` is deprecated.
+		tbl.SetMachine(i, "label_ids", nonNil(a.Labels))
+		tbl.SetMachine(i, "label_names", nonNil(lblNames))
 	}
 
 	return tbl.Render(w, format.RenderOpts{
@@ -208,7 +211,7 @@ func runAreaDelete(ctx context.Context, w io.Writer, areaID string) error {
 		return a.AreaID, a.Name
 	})
 	if !ok {
-		return fmt.Errorf("area %q not found (use 'area ls' to see available areas)", areaID)
+		return areaMiss(areas, areaID)
 	}
 
 	// The plan (H-29): the area, and the area_id of every entity and device

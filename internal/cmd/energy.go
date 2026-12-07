@@ -136,7 +136,10 @@ func runEnergyShow(ctx context.Context, w io.Writer) error {
 type energySourceRow struct {
 	Type      string `json:"type"`
 	Direction string `json:"direction"` // see energyDirectionByType
-	Statistic string `json:"statistic"`
+	// StatisticID is the canonical key (D-386); Statistic, the same id, is
+	// deprecated and kept one release beside it.
+	StatisticID string `json:"statistic_id"`
+	Statistic   string `json:"statistic"`
 }
 
 // energyDirections is what the two statistic fields of one source type mean.
@@ -232,6 +235,9 @@ func energySourceRows(prefs *haapi.EnergyPreferences) []energySourceRow {
 		if s.StatEnergyTo != "" {
 			rows = append(rows, energySourceRow{Type: s.Type, Direction: energyDirection(s.Type, true), Statistic: s.StatEnergyTo})
 		}
+	}
+	for i := range rows {
+		rows[i].StatisticID = rows[i].Statistic
 	}
 	return rows
 }

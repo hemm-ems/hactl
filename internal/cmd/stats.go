@@ -170,7 +170,7 @@ func init() {
 		"clear a statistic even though the energy configuration, a config file or a dashboard still names it")
 	cf.BoolVar(&flagStatsClearPartial, "allow-partial", false,
 		"clear even when the reference search could not read the energy configuration, every config file and every dashboard")
-	cf.DurationVar(&flagStatsClearWait, "wait", statsClearWaitDefault,
+	durationVar(cf, &flagStatsClearWait, "wait", statsClearWaitDefault,
 		"how long to wait, per chunk of 50, until the cleared statistics are gone before the run stops (e.g. 30m)")
 	cf.BoolVar(&flagStatsClearIncludeEnergy, "include-energy", false,
 		"only when the owner asked for it: also clear energy and cost statistics that are empty or trivial "+

@@ -513,7 +513,7 @@ func TestHelperDeleteStorageAcceptsTheEntityID(t *testing.T) {
 	for ref, want := range map[string]string{
 		"input_boolean.guest_mode":    "A YAML helper is deleted through the companion, which did not resolve it",
 		"input_boolean.from_template": `platform "template"`,
-		"input_boolean.nothing":       "is not a storage helper",
+		"input_boolean.nothing":       `no storage helper matches "input_boolean.nothing"`,
 	} {
 		for _, confirm := range []bool{false, true} {
 			if _, err := runStorageDelete(t, r.ts.dir, ref, confirm); err == nil || !strings.Contains(err.Error(), want) {

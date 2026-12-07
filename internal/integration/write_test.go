@@ -100,7 +100,7 @@ func TestRollbackNoBackup(t *testing.T) {
 func getFirstAutoID(t *testing.T) string {
 	t.Helper()
 	out := runHactl(t, "auto", "ls", "--json")
-	var entries []map[string]string
+	var entries []jsonRow
 	if err := json.Unmarshal([]byte(out), &entries); err != nil || len(entries) == 0 {
 		t.Skip("no automations available for write-path test")
 	}

@@ -46,7 +46,7 @@ var deviceDeleteCmd = &cobra.Command{
 
 func init() {
 	deviceDeleteCmd.Flags().BoolVar(&flagDeviceConfirm, "confirm", false, "actually remove the device (default is dry-run)")
-	deviceDeleteCmd.Flags().StringVar(&flagDeviceDeleteIdle, "idle", deviceDeleteIdleDefault,
+	durationStringVar(deviceDeleteCmd.Flags(), &flagDeviceDeleteIdle, "idle", deviceDeleteIdleDefault,
 		"refuse unless every entity the remove takes had no valid state for this long (e.g. 14d, at most 30d)")
 	deviceDeleteCmd.Flags().BoolVar(&flagDeviceDeleteIgnoreIdle, "ignore-idle", false,
 		"remove the device even though it is in use or cannot be proven idle")

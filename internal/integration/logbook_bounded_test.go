@@ -71,7 +71,7 @@ func requestedEntities(reqs []*url.URL) []string {
 // listedIDs returns the "id" column of a JSON listing, prefixed with domain.
 func listedIDs(t *testing.T, raw, domain string) []string {
 	t.Helper()
-	var rows []map[string]string
+	var rows []jsonRow
 	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
 		t.Fatalf("listing did not parse: %v\n%s", err, raw)
 	}
@@ -252,7 +252,7 @@ func TestRuns24hIsZeroWhenTheOnlyListedRowWasBlocked(t *testing.T) {
 			oracleBlockedConfigID, total)
 	}
 	raw := runHactlDir(t, inst.Dir(), "auto", "ls", "--json", "--pattern", "oracle_blocked_cond")
-	var rows []map[string]string
+	var rows []jsonRow
 	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
 		t.Fatalf("auto ls --json did not parse: %v\n%s", err, raw)
 	}

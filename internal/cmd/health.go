@@ -40,12 +40,15 @@ func init() {
 
 // healthResult holds structured health data for JSON output.
 type healthResult struct {
-	Version          string `json:"version"`
-	State            string `json:"state"`
-	RecorderStatus   string `json:"recorder"`
-	LocationName     string `json:"location"`
-	TimeZone         string `json:"timezone"`
-	ErrorCount       int    `json:"errors"`
+	Version        string `json:"version"`
+	State          string `json:"state"`
+	RecorderStatus string `json:"recorder"`
+	LocationName   string `json:"location"`
+	TimeZone       string `json:"timezone"`
+	ErrorCount     int    `json:"errors"`
+	// ErrorCountKey is the canonical key (D-386): the count, or null when
+	// the error log could not be read — where the deprecated `errors` says -1.
+	ErrorCountKey    *int   `json:"error_count"`
 	SafeMode         bool   `json:"safe_mode,omitempty"`
 	RecoveryMode     bool   `json:"recovery_mode,omitempty"`
 	CompanionVersion string `json:"companion_version,omitempty"`
@@ -118,6 +121,7 @@ func runHealth(ctx context.Context, w io.Writer) error {
 		State:          haCfg.State,
 		RecorderStatus: recorderStatus,
 		ErrorCount:     errorCount,
+		ErrorCountKey:  knownCount(errorCount),
 		LocationName:   haCfg.LocationName,
 		TimeZone:       haCfg.TimeZone,
 		SafeMode:       haCfg.SafeMode,

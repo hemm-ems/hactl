@@ -699,6 +699,41 @@ already on stdout stays the only one, and the exit code carries the verdict.
 refuses the flag with class `usage` rather than letting a document arrive under
 a flag that promised JSON.
 
+**(8) Every key a document prints is in the glossary, with one type (D-386).**
+The vocabulary had no list, so one concept grew a spelling per family — an area
+as `area` (its name), `area_id`, and `"Name (id)"` under `new_area`; labels a
+comma-joined string of names in listings and an array of ids in `set-label`;
+`who` beside `changed_by`; a count an int in one command and a string in the
+next; a run count whose key changed with `--since`. A caller that learned a key
+in one family read it wrong in the next, and nothing could say how many such
+keys there were. The pole: the manual's `## JSON keys` holds a row per key and
+type, and the gate reads what the commands **print** — every key of every
+object at every depth of every document both sweeps produce — not a list kept
+beside the code. A key printed with a type its rows do not carry is red: a key
+never changes type, a new type gets a new key. The keys listed with two types
+are counted (`homonyms: N`, equal to the live number), so a new homonym is a
+visible edit rather than a drift. A retiring key travels with its replacement
+in the same object for one release, so a caller reading the new key never meets
+an object that lacks it. Containers whose keys are Home Assistant's are listed
+as containers and not read key by key. The gate's reach is the sweeps' reach: a
+key only an undriven branch prints is unproven, not unlisted.
+
+**What a run warns about reaches the document (D-387).** A read had no
+`warnings` key, so a degraded read — traces counted because the logbook did not
+answer, a `--label` filter emptied because the registry did not — said so in a
+log line a machine never reads, and over MCP on the server's stderr, which no
+client shows the model. The route is structural rather than 53 hand edits:
+every run collects what is logged at Warn or above, whatever the log level, and
+the entry point that flushes stdout adds it to an object document as
+`warnings`, after any a write already carries. An array document keeps its
+shape — clause (1), and a key never changes type — and its warnings stay on
+stderr; over MCP they go to the call's own stderr. A document that is Home
+Assistant's own, passed through (`dash show`, `trace show --full`, `svc call
+--return`), never gets them: a caller feeds it back, and a key hactl put there
+would be written into the dashboard; its output is the same bytes whether the
+run warned or not. What a document does not carry still reaches stderr, also
+when the log level hid it. A run carries one entry per message and at most 20.
+
 - Enforced by: `internal/format/format_test.go` (`TestRenderJSON_TopN` —
   inverted from asserting the truncation bug as correct to asserting `--top`
   has no effect on `--json`), `internal/cmd/json_contract_test.go`
@@ -749,6 +784,18 @@ a flag that promised JSON.
   write half: every `--confirm`-gated command the fixture can answer is driven
   through BOTH branches and must report `dry_run`, `action` and `ok`; a write in
   the tree that is neither driven nor recorded with a reason fails by name),
+  `internal/cmd/json_glossary_test.go` (clause (8): `assertKeysInGlossary`,
+  called by both `TestJSONContract` and `TestJSONConfirmContract` on every
+  document they print; `TestJSONGlossaryIsWellFormed`, which also holds the
+  homonym count to the rows; `TestDeprecatedJSONKeysTravelWithTheirReplacement`),
+  `internal/cmd/runwarn_test.go` (D-387: `TestReadJSONObjectCarriesTheRunsWarnings`
+  over the real entry point, `TestReadJSONArrayKeepsItsShapeWhenWarned` as its
+  control, `TestWarningsAreCollectedWhateverTheLogLevel`,
+  `TestWriteResultWarningsAndRunWarningsMerge`, `TestMCPCallCarriesTheRunsWarnings`,
+  `TestWarningsLeftOutOfADocumentStillReachStderr`, `TestRunWarningsAreBounded`,
+  `TestMCPServerRunCollectsNothingBetweenCalls`; `runwarn_passthrough_test.go`:
+  `TestPassthroughDocumentsNeverCarryRunWarnings`, a forced Warn against a calm
+  run, byte for byte),
   `internal/cmd/json_timestamp_test.go` (the positive half of clause (4):
   `TestEntLsJSON_TimestampIsTheInstantHASent`,
   `TestEntHistJSON_TimestampIsTheInstantHASent`,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -122,6 +123,12 @@ type objectResolution struct {
 	// unread names each source that could not be read, with its error: a
 	// not-found made without it is not the confident negative it reads as (H-7).
 	unread []string
+	// said is the companion's own text for its 404, when it says more than
+	// "not found" — where it looked, the valid range of an index (D-330).
+	said string
+	// route is the companion route that refused, "GET /v1/config/file":
+	// a companion failure names the route it failed on (finding #23).
+	route string
 }
 
 // errObjectRefNotFound is what errors.Is matches a resolver's not-found with.
@@ -145,15 +152,25 @@ func (e *objectRefNotFoundError) Unwrap() []error {
 // notFound is the miss: what was compared, the close spellings, what was not
 // read, and where the family is listed. cause (a companion 404, say) is
 // wrapped, not printed: its text is the address hactl tried, which reads as a
-// statement about the caller's reference.
+// statement about the caller's reference. A companion miss keeps the route it
+// was refused on beside the companion's message (route, said).
 func (r objectResolution) notFound(cause error) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "no %s matches %q (compared with: %s)", r.kind.noun, r.ref, r.kind.compared)
+	fmt.Fprintf(&b, "no %s matches %q", r.kind.noun, r.ref)
+	if r.kind.compared != "" {
+		fmt.Fprintf(&b, " (compared with: %s)", r.kind.compared)
+	}
 	if near := nearObjectRefs(r.cands, r.ref); len(near) > 0 {
 		fmt.Fprintf(&b, "; did you mean %s?", strings.Join(near, ", "))
 	}
 	if len(r.unread) > 0 {
 		fmt.Fprintf(&b, "; not read, so an identifier only it holds was not checked: %s", strings.Join(r.unread, "; "))
+	}
+	switch {
+	case r.said != "" && r.route != "":
+		fmt.Fprintf(&b, "; the companion said (%s): %s", r.route, r.said)
+	case r.said != "":
+		fmt.Fprintf(&b, "; the companion said: %s", r.said)
 	}
 	if r.kind.listHint != "" {
 		fmt.Fprintf(&b, "; list them with: %s", r.kind.listHint)
@@ -167,8 +184,59 @@ func (r objectResolution) ambiguous(matches []objectRef) error {
 	for i, m := range matches {
 		labels[i] = m.label()
 	}
-	return fmt.Errorf("%q names %d %ss: %s — none was picked; pass the canonical id of the one you mean",
-		r.ref, len(matches), r.kind.noun, strings.Join(labels, "; "))
+	return ambiguousRef(r.kind.noun, r.ref, labels)
+}
+
+// The one shape of a miss and of an ambiguous reference (D-389).
+//
+// An identifier that named nothing used to be reported in five shapes —
+// `area %q not found (use 'area ls' …)`, `unknown config entry %q`, `no such
+// statistic: %s`, `unknown log ID: %s`, and the objectResolution shape above —
+// and only the last carried the `not_found` class (D-383) or a near spelling.
+// Every miss in this package is built here now: objectResolution.notFound for a
+// family whose candidates are in hand (the near spellings come from them),
+// refMiss for one whose are not. TestEveryIdentifierMissUsesTheSharedShape
+// fails on a miss worded anywhere else.
+
+// registryResolution is the objectResolution of a registry family — area,
+// floor, label, device, entity — whose candidates are an id and a name each.
+func registryResolution(noun, family, ref string, n int, idName func(i int) (id, name string)) objectResolution {
+	cands := make([]objectRef, 0, n)
+	for i := range n {
+		id, name := idName(i)
+		var names []string
+		if name != "" && name != id {
+			names = []string{name}
+		}
+		cands = append(cands, objectRef{Key: id, Names: names})
+	}
+	return objectResolution{
+		kind:  refKind{noun: noun, compared: noun + " ids and names", listHint: "hactl " + family + " ls"},
+		ref:   ref,
+		cands: cands,
+	}
+}
+
+// refMiss is a miss in a family whose candidates are not in hand: the shape of
+// notFound without the near spellings.
+func refMiss(noun, ref, listHint string) error {
+	return objectResolution{kind: refKind{noun: noun, listHint: listHint}, ref: ref}.notFound(nil)
+}
+
+// errAmbiguousRef is what errors.Is matches an ambiguous reference with.
+var errAmbiguousRef = errors.New("ambiguous reference")
+
+// ambiguousRefError is a reference that names more than one object.
+type ambiguousRefError struct{ msg string }
+
+func (e *ambiguousRefError) Error() string { return e.msg }
+
+func (e *ambiguousRefError) Unwrap() error { return errAmbiguousRef }
+
+// ambiguousRef is the refusal for a reference that names every one of labels.
+func ambiguousRef(noun, ref string, labels []string) error {
+	return &ambiguousRefError{msg: fmt.Sprintf("%q names %d %ss: %s — none was picked; pass the canonical id of the one you mean",
+		ref, len(labels), noun, strings.Join(labels, "; "))}
 }
 
 // nearObjectRefs returns up to three close spellings of ref among the
@@ -548,4 +616,106 @@ func orList(items []string) string {
 		q[i] = fmt.Sprintf("%q", s)
 	}
 	return strings.Join(q, " or ")
+}
+
+// areaMiss, labelMiss, entityRegistryMiss and configEntryMiss are the misses
+// of the families more than one command resolves.
+func areaMiss(areas []haapi.AreaEntry, ref string) error {
+	return registryResolution("area", "area", ref, len(areas), func(i int) (string, string) {
+		return areas[i].AreaID, areas[i].Name
+	}).notFound(nil)
+}
+
+func labelMiss(labels []haapi.LabelEntry, ref string) error {
+	return registryResolution("label", "label", ref, len(labels), func(i int) (string, string) {
+		return labels[i].LabelID, labels[i].Name
+	}).notFound(nil)
+}
+
+func entityRegistryMiss(entries []haapi.EntityRegistryEntry, ref string) error {
+	r := registryResolution("entity", "ent", ref, len(entries), func(i int) (string, string) {
+		return entries[i].EntityID, ""
+	})
+	r.kind.compared = "entity_ids in the entity registry"
+	return r.notFound(nil)
+}
+
+func configEntryMiss(entries []configEntry, ref string) error {
+	r := objectResolution{
+		kind: refKind{noun: "config entry", compared: "entry ids and titles", listHint: "hactl config entries"},
+		ref:  ref,
+	}
+	for _, e := range entries {
+		var names []string
+		if e.Title != "" {
+			names = []string{e.Title}
+		}
+		r.cands = append(r.cands, objectRef{Key: e.EntryID, Names: names})
+	}
+	return r.notFound(nil)
+}
+
+// entityStateMiss is Home Assistant's 404 for /api/states/<entity_id>: no
+// entity by that id has a live state. compared says what was asked — the live
+// states, and whatever else the command looked in (history, statistics);
+// widen is how the caller could look further, or "".
+func entityStateMiss(entityID, compared, widen string, cause error) error {
+	hint := fmt.Sprintf("hactl ent ls --pattern '*%s*'", lastIDSegment(entityID))
+	if widen != "" {
+		hint += ", or " + widen
+	}
+	return objectResolution{kind: refKind{noun: "entity", compared: compared, listHint: hint}, ref: entityID}.notFound(cause)
+}
+
+// companionMiss turns the companion's 404 for a reference into the shared
+// miss, carrying the companion's own text, and returns nil for any other
+// error: a 403, a 5xx, an unreachable companion, a companion without the route
+// (aiohttp's bare 404) are not statements about the reference.
+func companionMiss(noun, ref, listHint string, err error) error {
+	var se *haapi.HTTPStatusError
+	if !errors.As(err, &se) || se.Status != http.StatusNotFound || isBareRouteMiss(err) {
+		return nil
+	}
+	path, _, _ := strings.Cut(se.Path, "?")
+	return objectResolution{kind: refKind{noun: noun, listHint: listHint}, ref: ref, said: se.Body, route: strings.TrimSpace(se.Method + " " + path)}.notFound(err)
+}
+
+// helperRefError is the companion's refusal of a helper reference as the
+// shared shape: its 404 is a miss, and its 409 for a bare id two storage
+// domains share ("Helper id 'x' is ambiguous across storage-backed domains:
+// a, b. Retry with the full entity_id …", routes/helpers.py) is an ambiguous
+// reference naming each entity_id. nil for any other error.
+func helperRefError(helperID string, err error) error {
+	if miss := companionMiss("helper", helperID, "hactl helper ls", err); miss != nil {
+		return miss
+	}
+	var se *haapi.HTTPStatusError
+	if !errors.As(err, &se) || se.Status != http.StatusConflict || !strings.Contains(se.Body, "is ambiguous across") {
+		return nil
+	}
+	_, rest, _ := strings.Cut(se.Body, "domains: ")
+	list, _, _ := strings.Cut(rest, ". ")
+	var labels []string
+	for d := range strings.SplitSeq(list, ",") {
+		if d = strings.TrimSpace(d); d != "" {
+			labels = append(labels, d+"."+helperID)
+		}
+	}
+	if len(labels) < 2 {
+		labels = []string{se.Body}
+	}
+	return ambiguousRef("helper", helperID, labels)
+}
+
+// serviceMiss is a service Home Assistant does not register (GET /api/services
+// lists no such domain.service). No hactl command lists services; Home
+// Assistant's own UI does.
+func serviceMiss(domain, service string) error {
+	return objectResolution{
+		kind: refKind{
+			noun: "service", compared: "the services Home Assistant registers",
+			listHint: "Developer Tools → Actions in Home Assistant",
+		},
+		ref: domain + "." + service,
+	}.notFound(nil)
 }

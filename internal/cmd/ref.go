@@ -1628,6 +1628,8 @@ func renderValidateTable(w io.Writer, refs []danglingRef) error {
 			location = hitLocationText(r.location, r.entry)
 		}
 		tbl.Rows[i] = []string{r.source, location, r.path, r.entity, r.status}
+		// The canonical key (D-386), JSON-only; `entity` is deprecated.
+		tbl.SetMachine(i, "entity_id", r.entity)
 	}
 	return tbl.Render(w, format.RenderOpts{Top: topRows(), Full: true, JSON: flagJSON})
 }

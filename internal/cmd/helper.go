@@ -176,6 +176,9 @@ func runHelperCat(ctx context.Context, w io.Writer, helperID string) error {
 	}
 	resp, err := cc.GetHelper(ctx, helperID)
 	if err != nil {
+		if refErr := helperRefError(helperID, err); refErr != nil {
+			return refErr
+		}
 		return fmt.Errorf("fetching helper: %w", err)
 	}
 	_, _ = fmt.Fprint(w, resp.Content)
@@ -408,6 +411,9 @@ func runHelperShow(ctx context.Context, w io.Writer, helperID string) error {
 
 	resp, err := cc.GetHelper(ctx, helperID)
 	if err != nil {
+		if refErr := helperRefError(helperID, err); refErr != nil {
+			return refErr
+		}
 		return fmt.Errorf("fetching helper: %w", err)
 	}
 
@@ -653,6 +659,9 @@ func runHelperDelete(ctx context.Context, w io.Writer, helperID string) error {
 		if byEntityID && !errors.As(err, &denied) {
 			slog.Debug("the companion does not resolve the entity_id: deleting it as a storage helper", "error", err)
 			return runHelperDeleteByEntityID(ctx, w, helperID)
+		}
+		if refErr := helperRefError(helperID, err); refErr != nil {
+			return refErr
 		}
 		return fmt.Errorf("fetching helper %q: %w", helperID, err)
 	}
