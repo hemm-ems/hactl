@@ -1,10 +1,15 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.12.0
-  description: YAML file access API for Home Assistant. Provides structured CRUD
-    for templates, scripts, and automations, plus raw config file read/write 
-    with !include resolution.
+  version: 2026.12.1
+  description: "YAML file access API for Home Assistant. Provides structured CRUD
+    for templates, scripts, and automations, plus raw config file read/write with
+    !include resolution.\n\nThe API is additive-only: a released route, query parameter
+    or response field is never removed, renamed or retyped, and a parameter's default
+    never changes meaning. A query parameter an operation does not declare is refused
+    with 400, naming it and the parameters the operation accepts (D-19). Every error
+    is the JSON envelope below; a config file that is not valid YAML, or whose top
+    level is the wrong type, is 422 on every operation (D-23)."
 servers:
 - url: /
   description: HA Ingress
@@ -2066,6 +2071,17 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: 'Reads every file Home Assistant reads for `template`: the `!include`
+        target, the domain written out inline in `configuration.yaml`, each `*.yaml`
+        under an `!include_dir_merge_*` directory (walked recursively), each file
+        of an `!include_dir_list` directory (one entry per file), and every package
+        under `homeassistant: packages:`, in each form Home Assistant honours (C-15).
+        409 naming the key when `template` is wired through `!include_dir_named`,
+        or through an include outside the config directory or of a denied file, which
+        this route does not follow — never a partial answer or a fallback file (D-27).
+        422 naming the file when `configuration.yaml` or a file it reaches cannot
+        be read as config (D-23). The conventional file is read only when `configuration.yaml`
+        has no `template` key.'
   /v1/config/template:
     get:
       summary: Get single template definition
@@ -2092,7 +2108,8 @@ paths:
           $ref: '#/components/responses/Error'
       description: For a trigger-based entry, `content` is the whole block 
         (trigger + entity) so the trigger is visible; otherwise it is the entity
-        item.
+        item. The `unique_id` is searched in every file the listing reads 
+        (C-15); 409 if two declare it.
       parameters:
       - name: id
         in: query
@@ -2134,6 +2151,12 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Acts on the entry in the file the read found it in, when that
+        file's root is the `template` collection (an `!include` target or a merge-directory
+        member). 409 naming the file when the entry sits under a key (inline in `configuration.yaml`,
+        a package) or is a whole `!include_dir_list` file: splicing a single entry
+        is only safe at a document's root (C-15, D-25); `PUT /v1/config/file` writes
+        it. The refusal comes in a dry run too."
       parameters:
       - name: id
         in: query
@@ -2278,6 +2301,12 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Acts on the entry in the file the read found it in, when that
+        file's root is the `template` collection (an `!include` target or a merge-directory
+        member). 409 naming the file when the entry sits under a key (inline in `configuration.yaml`,
+        a package) or is a whole `!include_dir_list` file: splicing a single entry
+        is only safe at a document's root (C-15, D-25); `PUT /v1/config/file` writes
+        it. The refusal comes in a dry run too."
       parameters:
       - name: id
         in: query
@@ -2316,6 +2345,16 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: 'Reads every file Home Assistant reads for `script`: the `!include`
+        target, the domain written out inline in `configuration.yaml`, each `*.yaml`
+        under an `!include_dir_merge_*` directory (walked recursively), and every
+        package under `homeassistant: packages:`, in each form Home Assistant honours
+        (C-15). 409 naming the key when `script` is wired through `!include_dir_named`
+        or `!include_dir_list`, or through an include outside the config directory
+        or of a denied file, which this route does not follow — never a partial answer
+        or a fallback file (D-27). 422 naming the file when `configuration.yaml` or
+        a file it reaches cannot be read as config (D-23). The conventional file is
+        read only when `configuration.yaml` has no `script` key.'
   /v1/config/script:
     get:
       summary: Get single script definition
@@ -2337,6 +2376,8 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: The script key is searched in every file the listing reads 
+        (C-15); 409 if two files define it.
       parameters:
       - name: id
         in: query
@@ -2357,6 +2398,12 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Acts on the entry in the file the read found it in, when that
+        file's root is the `script` collection (an `!include` target or a merge-directory
+        member). 409 naming the file when the entry sits under a key (inline in `configuration.yaml`,
+        a package) or is a whole `!include_dir_list` file: splicing a single entry
+        is only safe at a document's root (C-15, D-25); `PUT /v1/config/file` writes
+        it. The refusal comes in a dry run too."
       parameters:
       - name: id
         in: query
@@ -2447,6 +2494,12 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Acts on the entry in the file the read found it in, when that
+        file's root is the `script` collection (an `!include` target or a merge-directory
+        member). 409 naming the file when the entry sits under a key (inline in `configuration.yaml`,
+        a package) or is a whole `!include_dir_list` file: splicing a single entry
+        is only safe at a document's root (C-15, D-25); `PUT /v1/config/file` writes
+        it. The refusal comes in a dry run too."
       parameters:
       - name: id
         in: query
@@ -2483,6 +2536,17 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: 'Reads every file Home Assistant reads for `automation`: the `!include`
+        target, the domain written out inline in `configuration.yaml`, each `*.yaml`
+        under an `!include_dir_merge_*` directory (walked recursively), each file
+        of an `!include_dir_list` directory (one entry per file), and every package
+        under `homeassistant: packages:`, in each form Home Assistant honours (C-15).
+        409 naming the key when `automation` is wired through `!include_dir_named`,
+        or through an include outside the config directory or of a denied file, which
+        this route does not follow — never a partial answer or a fallback file (D-27).
+        422 naming the file when `configuration.yaml` or a file it reaches cannot
+        be read as config (D-23). The conventional file is read only when `configuration.yaml`
+        has no `automation` key.'
   /v1/config/automation:
     get:
       summary: Get single automation definition
@@ -2504,12 +2568,22 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Searches every file the listing reads (C-15). `id` in the answer
+        is the resolved automation's config id (`\"\"` when it has none), not an echo
+        of the reference: a client proves it holds a config id by the answer carrying
+        that very id."
       parameters:
       - name: id
         in: query
         required: true
         schema:
           type: string
+        description: The automation's config `id`, its live `entity_id`, or its 
+          `alias`, matched at once and resolved the same way by GET, PUT and 
+          DELETE (D-26). 409 listing the candidates when the reference names 
+          more than one automation; 503 when a reference shaped like an 
+          entity_id matches nothing else and Home Assistant's states could not 
+          be read.
     put:
       summary: Update automation definition
       tags:
@@ -2524,12 +2598,24 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Acts on the entry in the file the read found it in, when that
+        file's root is the `automation` collection (an `!include` target or a merge-directory
+        member). 409 naming the file when the entry sits under a key (inline in `configuration.yaml`,
+        a package) or is a whole `!include_dir_list` file: splicing a single entry
+        is only safe at a document's root (C-15, D-25); `PUT /v1/config/file` writes
+        it. The refusal comes in a dry run too."
       parameters:
       - name: id
         in: query
         required: true
         schema:
           type: string
+        description: The automation's config `id`, its live `entity_id`, or its 
+          `alias`, matched at once and resolved the same way by GET, PUT and 
+          DELETE (D-26). 409 listing the candidates when the reference names 
+          more than one automation; 503 when a reference shaped like an 
+          entity_id matches nothing else and Home Assistant's states could not 
+          be read.
       - name: dry_run
         in: query
         required: false
@@ -2605,12 +2691,24 @@ paths:
           $ref: '#/components/responses/Error'
         5XX:
           $ref: '#/components/responses/Error'
+      description: "Acts on the entry in the file the read found it in, when that
+        file's root is the `automation` collection (an `!include` target or a merge-directory
+        member). 409 naming the file when the entry sits under a key (inline in `configuration.yaml`,
+        a package) or is a whole `!include_dir_list` file: splicing a single entry
+        is only safe at a document's root (C-15, D-25); `PUT /v1/config/file` writes
+        it. The refusal comes in a dry run too."
       parameters:
       - name: id
         in: query
         required: true
         schema:
           type: string
+        description: The automation's config `id`, its live `entity_id`, or its 
+          `alias`, matched at once and resolved the same way by GET, PUT and 
+          DELETE (D-26). 409 listing the candidates when the reference names 
+          more than one automation; 503 when a reference shaped like an 
+          entity_id matches nothing else and Home Assistant's states could not 
+          be read.
   /v1/config/helpers:
     get:
       summary: List all helpers
