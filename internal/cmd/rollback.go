@@ -70,7 +70,7 @@ func runRollback(ctx context.Context, w io.Writer, automationID string) error {
 	// leave the reference unresolved and answer "no backup found" for an
 	// automation whose backup exists (H-7, SPEC §2a).
 	if automationID != "" {
-		resolved, resolveErr := resolveAutomationConfigID(ctx, client, automationID)
+		resolved, resolveErr := resolveAutomationConfigID(ctx, sessionOf(ctx).resolver(cfg, nil), automationID)
 		if resolveErr != nil {
 			return resolveErr
 		}

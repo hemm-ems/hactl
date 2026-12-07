@@ -574,18 +574,20 @@ func TestAutomationRefExtractorFlagsAnUnresolvedTarget(t *testing.T) {
 	}
 	src := `package cmd
 
-func resolveAutomation(ctx context.Context, c *int, ref string) (int, bool) { return 0, false }
-
-func resolveAutomationConfigID(ctx context.Context, c *int, ref string) string {
-	if _, ok := resolveAutomation(ctx, c, ref); ok {
-		return ref
+func resolveAutomationConfigID(ctx context.Context, r *resolve.Resolver, ref string) string {
+	if t, _ := r.AutomationRef(ctx, "show", ref); t.Matched {
+		return t.Key
 	}
 	return ref
 }
 
 func runAutoDirect(ctx context.Context, w io.Writer, autoID string) error {
-	_, _ = resolveAutomation(ctx, nil, autoID)
+	_, _ = sessionOf(ctx).resolver(nil, nil).AutomationRef(ctx, "show", autoID)
 	return nil
+}
+
+func runAutoLookalike(ctx context.Context, w io.Writer, autoID string) error {
+	return resolveAutomation(autoID) // a function of the resolver's old name is not the resolver
 }
 
 func runAutoViaHelper(ctx context.Context, w io.Writer, automationID string) error {
@@ -627,8 +629,8 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
 	for _, site := range s.Sites {
 		keys = append(keys, site.Key)
 	}
-	if len(keys) != 1 || !strings.HasSuffix(keys[0], ":runAutoBareLookup") {
-		t.Errorf("want exactly the unresolved automation target flagged, got %v", keys)
+	if len(keys) != 2 || !strings.HasSuffix(keys[0], ":runAutoBareLookup") || !strings.HasSuffix(keys[1], ":runAutoLookalike") {
+		t.Errorf("want exactly the unresolved automation targets flagged, got %v", keys)
 	}
 }
 
@@ -642,20 +644,18 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptID string) error {
 func TestScriptRefExtractorFlagsAnUnresolvedTarget(t *testing.T) {
 	src := `package cmd
 
-func resolveScriptRef(ctx context.Context, ref string) (int, error) { return 0, nil }
-
-func scriptKeyFor(ctx context.Context, ref string) string {
-	_, _ = resolveScriptRef(ctx, ref)
-	return ref
+func scriptKeyFor(ctx context.Context, r *resolve.Resolver, ref string) string {
+	t, _ := r.ScriptRef(ctx, "show", ref)
+	return t.Key
 }
 
 func runScriptDirect(ctx context.Context, w io.Writer, scriptID string) error {
-	_, _ = resolveScriptRef(ctx, scriptID)
+	_, _ = newResolver(nil, nil).ScriptRef(ctx, "show", scriptID)
 	return nil
 }
 
 func runScriptViaHelper(ctx context.Context, w io.Writer, scriptRef string) error {
-	_ = scriptKeyFor(ctx, scriptRef)
+	_ = scriptKeyFor(ctx, nil, scriptRef)
 	return nil
 }
 
@@ -678,10 +678,8 @@ func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
 func TestTemplateRefExtractorFlagsAnUnresolvedTarget(t *testing.T) {
 	src := `package cmd
 
-func resolveTemplateRef(ctx context.Context, ref string) (int, error) { return 0, nil }
-
 func runTplCat(ctx context.Context, w io.Writer, tplRef string) error {
-	_, _ = resolveTemplateRef(ctx, tplRef)
+	_, _ = sessionOf(ctx).resolver(nil, cc).TemplateRef(ctx, "cat", tplRef)
 	return nil
 }
 

@@ -1,4 +1,4 @@
-# autoref — an automation reference reaches resolveAutomation, so every
+# autoref — an automation reference reaches resolve.Resolver.AutomationRef, so every
 # command accepts every identifier form the family prints (docs/decisions.md
 # D-1; INVARIANTS.md H-17).
 #

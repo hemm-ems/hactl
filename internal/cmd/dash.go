@@ -21,6 +21,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/mcpserver"
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/policy/reqmap"
+	"github.com/hemm-ems/hactl/internal/resolve"
 )
 
 var flagDashView string
@@ -1414,14 +1415,14 @@ func findDashboardIn(dashboards []haapi.LovelaceDashboard, urlPath string) (haap
 			return d, nil
 		}
 	}
-	r := objectResolution{
-		kind: refKind{noun: "dashboard", compared: "url_paths", listHint: "hactl dash ls"},
-		ref:  dashDisplayPath(urlPath),
+	r := resolve.Resolution{
+		Kind: resolve.Kind{Noun: "dashboard", Compared: "url_paths", ListHint: "hactl dash ls"},
+		Ref:  dashDisplayPath(urlPath),
 	}
 	for _, d := range dashboards {
-		r.cands = append(r.cands, objectRef{Key: d.URLPath})
+		r.Cands = append(r.Cands, resolve.Ref{Key: d.URLPath})
 	}
-	return haapi.LovelaceDashboard{}, r.notFound(nil)
+	return haapi.LovelaceDashboard{}, r.NotFound(nil)
 }
 
 // refuseYamlModeDashboardWrite refuses a write aimed at a YAML-mode dashboard

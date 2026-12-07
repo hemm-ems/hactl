@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hemm-ems/hactl/internal/resolve"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -314,7 +315,7 @@ func nearestFlagNames(cmd *cobra.Command, typo string) []string {
 		if f.Hidden || f.Name == "help" {
 			return
 		}
-		d := editDistance(typo, f.Name)
+		d := resolve.EditDistance(typo, f.Name)
 		if d <= 2 || strings.Contains(f.Name, typo) {
 			found = append(found, candidate{f.Name, d})
 		}
@@ -334,31 +335,6 @@ func nearestFlagNames(cmd *cobra.Command, typo string) []string {
 		names = names[:suggested]
 	}
 	return names
-}
-
-// editDistance is Levenshtein distance, the measure cobra uses for command
-// names. It is reimplemented here because cobra's is unexported and pflag has
-// none — and the alternative, leaving flag typos without the help command
-// typos get, is the asymmetry #48 reported.
-func editDistance(a, b string) int {
-	ar, br := []rune(a), []rune(b)
-	prev := make([]int, len(br)+1)
-	cur := make([]int, len(br)+1)
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(ar); i++ {
-		cur[0] = i
-		for j := 1; j <= len(br); j++ {
-			cost := 1
-			if ar[i-1] == br[j-1] {
-				cost = 0
-			}
-			cur[j] = min(min(cur[j-1]+1, prev[j]+1), prev[j-1]+cost)
-		}
-		prev, cur = cur, prev
-	}
-	return prev[len(br)]
 }
 
 // walkCommandTree calls fn for every command hactl declares, skipping the two

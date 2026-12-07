@@ -224,94 +224,98 @@ func TestScriptApplyCharacterizationConfirm(t *testing.T) {
 	}
 }
 
-// TestScriptApplyCharacterizationFailures — where a failure part-way leaves
-// things: a refused validation writes nothing, a failed write keeps the backup
-// it took and reloads nothing, a failed reload is reported, not raised.
-func TestScriptApplyCharacterizationFailures(t *testing.T) {
-	t.Run("validation unavailable refuses --confirm before anything is written", func(t *testing.T) {
-		r := newScriptApplyRig(t, wsErrorResponse{Code: "unknown_error", Message: "validator down"})
-		out, err := r.run(t, "--confirm")
-		if err == nil || err.Error() != "script validation unavailable; refusing confirmed apply" {
-			t.Fatalf("err = %v, want the refusal\n%s", err, out)
+// The failure characterizations — where a failure part-way leaves things: a
+// refused validation writes nothing, a failed write keeps the backup it took
+// and reloads nothing, a failed reload is reported, not raised.
+
+// TestScriptApplyCharacterizationValidationUnavailable: validation unavailable refuses --confirm before anything is written.
+func TestScriptApplyCharacterizationValidationUnavailable(t *testing.T) {
+	r := newScriptApplyRig(t, wsErrorResponse{Code: "unknown_error", Message: "validator down"})
+	out, err := r.run(t, "--confirm")
+	if err == nil || err.Error() != "script validation unavailable; refusing confirmed apply" {
+		t.Fatalf("err = %v, want the refusal\n%s", err, out)
+	}
+	if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start"}; !slices.Equal(got, want) {
+		t.Errorf("sent %q, want only the read %q", got, want)
+	}
+	if b := r.backups(t); len(b) != 0 {
+		t.Errorf("a refused apply wrote backups: %v", b)
+	}
+	// The preview names the skip and still rehearses.
+	out, err = r.run(t)
+	if err != nil || !strings.Contains(out, "  validation: skipped (validate_config unavailable)\n") {
+		t.Errorf("preview without the validator: err=%v\n%s", err, out)
+	}
+	out, err = r.run(t, "--json")
+	if err != nil {
+		t.Fatalf("preview --json without the validator: %v\n%s", err, out)
+	}
+	want := []any{"script validation unavailable (error=validate_config failed: validator down)"}
+	if got, _ := decodeObject(t, out)["warnings"].([]any); !slices.Equal(got, want) {
+		t.Errorf("warnings = %v, want %v", got, want)
+	}
+}
+
+// TestScriptApplyCharacterizationValidationRejected: validation rejected refuses in the preview too.
+func TestScriptApplyCharacterizationValidationRejected(t *testing.T) {
+	r := newScriptApplyRig(t, map[string]any{"actions": map[string]any{"valid": false, "error": "bad action"}})
+	for _, args := range [][]string{nil, {"--confirm"}} {
+		_, err := r.run(t, args...)
+		if err == nil || err.Error() != "HA rejected the script sequence: bad action" {
+			t.Errorf("%v: err = %v, want the rejection", args, err)
 		}
 		if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start"}; !slices.Equal(got, want) {
-			t.Errorf("sent %q, want only the read %q", got, want)
+			t.Errorf("%v: sent %q, want only the read", args, got)
 		}
-		if b := r.backups(t); len(b) != 0 {
-			t.Errorf("a refused apply wrote backups: %v", b)
-		}
-		// The preview names the skip and still rehearses.
-		out, err = r.run(t)
-		if err != nil || !strings.Contains(out, "  validation: skipped (validate_config unavailable)\n") {
-			t.Errorf("preview without the validator: err=%v\n%s", err, out)
-		}
-		out, err = r.run(t, "--json")
-		if err != nil {
-			t.Fatalf("preview --json without the validator: %v\n%s", err, out)
-		}
-		want := []any{"script validation unavailable (error=validate_config failed: validator down)"}
-		if got, _ := decodeObject(t, out)["warnings"].([]any); !slices.Equal(got, want) {
-			t.Errorf("warnings = %v, want %v", got, want)
-		}
-	})
+	}
+}
 
-	t.Run("validation rejected refuses in the preview too", func(t *testing.T) {
-		r := newScriptApplyRig(t, map[string]any{"actions": map[string]any{"valid": false, "error": "bad action"}})
-		for _, args := range [][]string{nil, {"--confirm"}} {
-			_, err := r.run(t, args...)
-			if err == nil || err.Error() != "HA rejected the script sequence: bad action" {
-				t.Errorf("%v: err = %v, want the rejection", args, err)
-			}
-			if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start"}; !slices.Equal(got, want) {
-				t.Errorf("%v: sent %q, want only the read", args, got)
-			}
-		}
-	})
+// TestScriptApplyCharacterizationFailedWrite: a failed write keeps its backup and reloads nothing.
+func TestScriptApplyCharacterizationFailedWrite(t *testing.T) {
+	r := newScriptApplyRig(t, scriptApplyValid)
+	r.failPut = true
+	out, err := r.run(t, "--confirm")
+	if err == nil || !strings.HasPrefix(err.Error(), "writing script: ") {
+		t.Fatalf("err = %v, want writing script: …\n%s", err, out)
+	}
+	if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start", "PUT /v1/config/script?id=kino_start&dry_run=false"}; !slices.Equal(got, want) {
+		t.Errorf("sent %q, want %q", got, want)
+	}
+	if b := r.backups(t); len(b) != 1 {
+		t.Errorf("backups = %v, want the one taken before the write", b)
+	}
+}
 
-	t.Run("a failed write keeps its backup and reloads nothing", func(t *testing.T) {
-		r := newScriptApplyRig(t, scriptApplyValid)
-		r.failPut = true
-		out, err := r.run(t, "--confirm")
-		if err == nil || !strings.HasPrefix(err.Error(), "writing script: ") {
-			t.Fatalf("err = %v, want writing script: …\n%s", err, out)
-		}
-		if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start", "PUT /v1/config/script?id=kino_start&dry_run=false"}; !slices.Equal(got, want) {
-			t.Errorf("sent %q, want %q", got, want)
-		}
-		if b := r.backups(t); len(b) != 1 {
-			t.Errorf("backups = %v, want the one taken before the write", b)
-		}
-	})
+// TestScriptApplyCharacterizationFailedReload: a failed reload is reported in the result.
+func TestScriptApplyCharacterizationFailedReload(t *testing.T) {
+	r := newScriptApplyRig(t, scriptApplyValid)
+	r.failLoad = true
+	out, err := r.run(t, "--confirm", "--json")
+	if err != nil {
+		t.Fatalf("confirm with a failed reload: %v\n%s", err, out)
+	}
+	m := decodeObject(t, out)
+	d, _ := m["details"].(map[string]any)
+	if d["reloaded"] != false || m["ok"] != true {
+		t.Errorf("reloaded = %v, want false\n%s", d["reloaded"], out)
+	}
+	want := []any{"script reload failed, config was written but not activated (error=POST /api/services/script/reload: 500 Internal Server Error: reload broke)"}
+	if got, _ := m["warnings"].([]any); !slices.Equal(got, want) {
+		t.Errorf("warnings = %v, want %v", got, want)
+	}
+}
 
-	t.Run("a failed reload is reported in the result", func(t *testing.T) {
-		r := newScriptApplyRig(t, scriptApplyValid)
-		r.failLoad = true
-		out, err := r.run(t, "--confirm", "--json")
-		if err != nil {
-			t.Fatalf("confirm with a failed reload: %v\n%s", err, out)
-		}
-		m := decodeObject(t, out)
-		d, _ := m["details"].(map[string]any)
-		if d["reloaded"] != false || m["ok"] != true {
-			t.Errorf("reloaded = %v, want false\n%s", d["reloaded"], out)
-		}
-		want := []any{"script reload failed, config was written but not activated (error=POST /api/services/script/reload: 500 Internal Server Error: reload broke)"}
-		if got, _ := m["warnings"].([]any); !slices.Equal(got, want) {
-			t.Errorf("warnings = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("no changes", func(t *testing.T) {
-		r := newScriptApplyRig(t, scriptApplyValid)
-		if err := os.WriteFile(r.file, []byte(scriptApplyStored), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		out, err := r.run(t, "--confirm")
-		if err != nil || out != "no changes detected\n" {
-			t.Errorf("no-op confirm: err=%v\n%q", err, out)
-		}
-		if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start"}; !slices.Equal(got, want) {
-			t.Errorf("sent %q, want only the read", got)
-		}
-	})
+// TestScriptApplyCharacterizationNoChanges: no changes.
+func TestScriptApplyCharacterizationNoChanges(t *testing.T) {
+	r := newScriptApplyRig(t, scriptApplyValid)
+	if err := os.WriteFile(r.file, []byte(scriptApplyStored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.run(t, "--confirm")
+	if err != nil || out != "no changes detected\n" {
+		t.Errorf("no-op confirm: err=%v\n%q", err, out)
+	}
+	if got, want := r.sent(), []string{"GET /v1/config/script?id=kino_start"}; !slices.Equal(got, want) {
+		t.Errorf("sent %q, want only the read", got)
+	}
 }

@@ -84,9 +84,9 @@ asymmetry is the whole design.
 | `confirm` | the live cobra tree | a preview fails exactly where `--confirm` would (H-2) |
 | `writeback` | the same cobra walk, re-keyed | a write is proven by reading it back from Home Assistant directly, never through hactl (H-12) |
 | `target` | `internal/cmd` entrypoints | an unresolvable identifier ends the command rather than becoming a plan |
-| `autoref` | `internal/cmd` entrypoints taking an automation reference | the reference reaches `resolveAutomation`, so every command accepts every identifier form the family prints (D-1, H-17) |
-| `scriptref` | `internal/cmd` entrypoints taking a script reference | the reference reaches `resolveScriptRef`, so every command accepts every identifier form the family prints (D-295, D-298) |
-| `tplref` | `internal/cmd` entrypoints taking a template reference | the reference reaches `resolveTemplateRef`, so every command accepts every identifier form the family prints (D-296, D-298) |
+| `autoref` | `internal/cmd` entrypoints taking an automation reference | the reference reaches `resolve.Resolver.AutomationRef`, so every command accepts every identifier form the family prints (D-1, H-17) |
+| `scriptref` | `internal/cmd` entrypoints taking a script reference | the reference reaches `resolve.Resolver.ScriptRef`, so every command accepts every identifier form the family prints (D-295, D-298) |
+| `tplref` | `internal/cmd` entrypoints taking a template reference | the reference reaches `resolve.Resolver.TemplateRef`, so every command accepts every identifier form the family prints (D-296, D-298) |
 | `clock` | every clock layout in the source | a rendered hour is in the reader's zone, not Home Assistant's UTC |
 | `truncation` | every `<something> + <ellipsis>` in the source | a value shortened to fit a display is shortened by the renderer, never on the way in (H-10) |
 | `maprange` | every range over a map, from the typed source | a map walk is made canonical before anything it feeds renders (H-16) |

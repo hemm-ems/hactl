@@ -16,6 +16,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/degeneracy"
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
+	"github.com/hemm-ems/hactl/internal/resolve"
 )
 
 var ccCmd = family(&cobra.Command{
@@ -248,14 +249,14 @@ func findCustomComponent(components []ccInfo, name string) (*ccInfo, error) {
 			return &components[i], nil
 		}
 	}
-	r := objectResolution{
-		kind: refKind{noun: "custom component", compared: fmt.Sprintf("the domains of the %d installed", len(components)), listHint: "hactl cc ls"},
-		ref:  name,
+	r := resolve.Resolution{
+		Kind: resolve.Kind{Noun: "custom component", Compared: fmt.Sprintf("the domains of the %d installed", len(components)), ListHint: "hactl cc ls"},
+		Ref:  name,
 	}
 	for _, c := range components {
-		r.cands = append(r.cands, objectRef{Key: c.Domain})
+		r.Cands = append(r.Cands, resolve.Ref{Key: c.Domain})
 	}
-	return nil, r.notFound(nil)
+	return nil, r.NotFound(nil)
 }
 
 // fetchCustomComponents returns the custom (non-built-in) integrations HA

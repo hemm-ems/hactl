@@ -15,7 +15,7 @@ import (
 
 func TestResolveTemplate_InlineArg(t *testing.T) {
 	flagTplFile = ""
-	tpl, err := resolveTemplate([]string{"{{ states('sensor.x') }}"})
+	tpl, err := templateSource([]string{"{{ states('sensor.x') }}"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -26,7 +26,7 @@ func TestResolveTemplate_InlineArg(t *testing.T) {
 
 func TestResolveTemplate_NoArgNoFile(t *testing.T) {
 	flagTplFile = ""
-	_, err := resolveTemplate(nil)
+	_, err := templateSource(nil)
 	if err == nil {
 		t.Fatal("expected error when no args and no file")
 	}
@@ -43,7 +43,7 @@ func TestResolveTemplate_FromFile(t *testing.T) {
 	flagTplFile = tmpFile
 	defer func() { flagTplFile = "" }()
 
-	tpl, err := resolveTemplate(nil)
+	tpl, err := templateSource(nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -71,9 +71,9 @@ func TestResolveTemplate_RefusesTwoTemplates(t *testing.T) {
 	flagTplFile = tmpFile
 	defer func() { flagTplFile = "" }()
 
-	tpl, err := resolveTemplate([]string{"from_arg"})
+	tpl, err := templateSource([]string{"from_arg"})
 	if err == nil {
-		t.Fatalf("resolveTemplate accepted both and answered %q — one of the two inputs was discarded in silence", tpl)
+		t.Fatalf("templateSource accepted both and answered %q — one of the two inputs was discarded in silence", tpl)
 	}
 	if !errors.Is(err, errFlagContract) {
 		t.Errorf("refusal is %v, want the flag contract's own error", err)
@@ -89,7 +89,7 @@ func TestResolveTemplate_MissingFile(t *testing.T) {
 	flagTplFile = "/nonexistent/file.j2"
 	defer func() { flagTplFile = "" }()
 
-	_, err := resolveTemplate(nil)
+	_, err := templateSource(nil)
 	if err == nil {
 		t.Fatal("expected error for missing file")
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
+	"github.com/hemm-ems/hactl/internal/resolve"
 )
 
 // The machine class of a failure (D-383).
@@ -73,9 +74,9 @@ func errorClass(err error) string {
 		return classUsage
 	case errors.As(err, &nf):
 		return classConfigMissing
-	case errors.Is(err, errObjectRefNotFound):
+	case errors.Is(err, resolve.ErrNotFound):
 		return classNotFound
-	case errors.Is(err, errAmbiguousRef):
+	case errors.Is(err, resolve.ErrAmbiguous):
 		return classAmbiguous
 	case errors.As(err, &auth),
 		errors.As(err, &status) && status.Status == http.StatusUnauthorized:

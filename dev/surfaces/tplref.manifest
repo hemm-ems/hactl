@@ -1,4 +1,4 @@
-# tplref — a template reference reaches resolveTemplateRef, so every command
+# tplref — a template reference reaches resolve.Resolver.TemplateRef, so every command
 # accepts every identifier form the family prints: the unique_id as the file
 # holds it, the registry's unique_id and the entity_id (docs/decisions.md
 # D-296, D-298).

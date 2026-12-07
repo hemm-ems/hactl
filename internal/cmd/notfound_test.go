@@ -63,7 +63,7 @@ func TestEveryIdentifierMissUsesTheSharedShape(t *testing.T) {
 			calls++
 			text := literalText(call.Args[0])
 			if m := missWording.FindString(text); m != "" {
-				t.Errorf("%s: an error worded %q — a miss is built by objectResolution.notFound/refMiss and an ambiguity by ambiguousRef (D-389), so it has the one shape and the not_found/ambiguous class",
+				t.Errorf("%s: an error worded %q — a miss is built by resolve.Resolution.NotFound/refMiss and an ambiguity by resolve.AmbiguousRef (D-389), so it has the one shape and the not_found/ambiguous class",
 					fset.Position(call.Pos()), m)
 			}
 			return true

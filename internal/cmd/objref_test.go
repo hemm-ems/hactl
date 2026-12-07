@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,86 +13,11 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 )
 
-// The shared shape (D-298): exact forms, refusal on two, near matches on none.
-
-func TestMatchObjectRefMatchesEveryFormExactly(t *testing.T) {
-	cands := []objectRef{
-		{Key: "k1", EntityIDs: []string{"script.one"}, Names: []string{"one", "First One"}},
-		{Key: "k2", EntityIDs: []string{"script.two"}, Names: []string{"two"}},
-	}
-	for _, ref := range []string{"k1", "script.one", "one", "First One"} {
-		if m := matchObjectRef(cands, ref); len(m) != 1 || m[0].Key != "k1" {
-			t.Errorf("%q → %v, want k1", ref, m)
-		}
-	}
-	for _, ref := range []string{"", "  ", "first one", "K1", "script.k1"} {
-		if m := matchObjectRef(cands, ref); len(m) != 0 {
-			t.Errorf("%q → %v, want nothing (exact, case-sensitive, blank names nothing)", ref, m)
-		}
-	}
-}
-
-func TestMatchObjectRefBlankFieldsMatchNoBlankRef(t *testing.T) {
-	// A restored ghost: empty config id, empty name.
-	cands := []objectRef{{Key: "", EntityIDs: []string{"automation.ghost"}, Names: []string{""}}}
-	if m := matchObjectRef(cands, ""); len(m) != 0 {
-		t.Errorf("a blank reference matched %v", m)
-	}
-}
-
-func TestObjectResolutionAmbiguousListsEveryMatch(t *testing.T) {
-	res := objectResolution{kind: automationRefKind, ref: "kitchen"}
-	err := res.ambiguous([]objectRef{
-		{Key: "111", EntityIDs: []string{"automation.kitchen"}},
-		{Key: "222", EntityIDs: []string{"automation.kitchen_lights"}, Names: []string{"kitchen"}},
-	})
-	for _, want := range []string{`"kitchen" names 2 automations`, "111 (automation.kitchen)", "222 (automation.kitchen_lights)", "none was picked"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("ambiguity error %q lacks %q", err, want)
-		}
-	}
-}
-
-func TestObjectResolutionNotFoundNamesNearMatches(t *testing.T) {
-	res := objectResolution{kind: scriptRefKind, ref: "mornng", cands: []objectRef{
-		{Key: "morning", EntityIDs: []string{"script.morning"}},
-		{Key: "evening", EntityIDs: []string{"script.evening"}},
-		{Key: "far_away_name", EntityIDs: []string{"script.far_away_name"}},
-	}}
-	err := res.notFound(nil)
-	msg := err.Error()
-	for _, want := range []string{`no script matches "mornng"`, "compared with: config keys", "did you mean morning?", "hactl script ls"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("not-found %q lacks %q", msg, want)
-		}
-	}
-	if strings.Contains(msg, "far_away") || strings.Contains(msg, "evening") {
-		t.Errorf("not-found suggested a distant name: %q", msg)
-	}
-	if !errors.Is(err, errObjectRefNotFound) {
-		t.Error("not-found is not errors.Is errObjectRefNotFound")
-	}
-}
-
-func TestNearObjectRefsShowsTheCloseFormAndCapsAtThree(t *testing.T) {
-	cands := make([]objectRef, 0, 5)
-	for i := range 5 {
-		cands = append(cands, objectRef{Key: fmt.Sprintf("17000%d", i), Names: []string{fmt.Sprintf("Light Hall %d", i)}})
-	}
-	got := nearObjectRefs(cands, "light hall")
-	if len(got) != 3 {
-		t.Fatalf("got %d suggestions %v, want 3", len(got), got)
-	}
-	if got[0] != `"Light Hall 0" (170000)` {
-		t.Errorf("first suggestion %q, want the close form with its canonical id", got[0])
-	}
-}
-
-func TestNotFoundSaysWhatWasNotRead(t *testing.T) {
-	res := objectResolution{kind: automationRefKind, ref: "x", unread: []string{"the entity registry (boom)"}}
-	if msg := res.notFound(nil).Error(); !strings.Contains(msg, "not read") || !strings.Contains(msg, "the entity registry (boom)") {
-		t.Errorf("not-found hides an unread source: %q", msg)
-	}
+// resolveAutoForTest is the automation resolver over client, in the shape the
+// automation commands carry its answer (automationOf).
+func resolveAutoForTest(client *haapi.Client, ref string) (automationEntity, bool, error) {
+	t, err := newResolver(client, nil).AutomationRef(context.Background(), autoForeignVerb, ref)
+	return automationOf(t), t.Matched, err
 }
 
 // ---------------------------------------------------------------------------
@@ -506,12 +430,12 @@ func TestResolveAutomationByConfigAliasAfterARename(t *testing.T) {
 	ts := autoRefRig(t, nil)
 	client := haapi.New(ts.srv.URL, "test-token")
 	for _, ref := range []string{"Old Alias", "New Name", "cfg1", "automation.old_alias", "old_alias"} {
-		a, ok, err := resolveAutomation(context.Background(), client, ref)
+		a, ok, err := resolveAutoForTest(client, ref)
 		if err != nil || !ok || a.EntityID != "automation.old_alias" || a.Attributes.ID != "cfg1" {
 			t.Errorf("%q → %+v ok=%v err=%v, want automation.old_alias / cfg1", ref, a, ok, err)
 		}
 	}
-	if _, ok, err := resolveAutomation(context.Background(), client, "Nothing Like It"); ok || err != nil {
+	if _, ok, err := resolveAutoForTest(client, "Nothing Like It"); ok || err != nil {
 		t.Errorf("an unknown reference: ok=%v err=%v, want a plain miss", ok, err)
 	}
 }
@@ -527,7 +451,7 @@ func TestResolveAutomationRefusesAnAmbiguousReference(t *testing.T) {
 		},
 	})
 	withFlagDir(t, ts.dir)
-	_, ok, err := resolveAutomation(context.Background(), haapi.New(ts.srv.URL, "test-token"), "kitchen")
+	_, ok, err := resolveAutoForTest(haapi.New(ts.srv.URL, "test-token"), "kitchen")
 	if ok || err == nil || !strings.Contains(err.Error(), "names 2 automations") {
 		t.Errorf("ok=%v err=%v, want a refusal (the first in state order used to win)", ok, err)
 	}
@@ -535,7 +459,7 @@ func TestResolveAutomationRefusesAnAmbiguousReference(t *testing.T) {
 
 func TestResolveAutomationRefusesAScriptID(t *testing.T) {
 	ts := autoRefRig(t, nil)
-	_, _, err := resolveAutomation(context.Background(), haapi.New(ts.srv.URL, "test-token"), "script.morning")
+	_, _, err := resolveAutoForTest(haapi.New(ts.srv.URL, "test-token"), "script.morning")
 	if err == nil || !strings.Contains(err.Error(), "use hactl script show script.morning") {
 		t.Errorf("err = %v", err)
 	}

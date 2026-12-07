@@ -24,6 +24,7 @@ import (
 	"github.com/hemm-ems/hactl/internal/config"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/policy/enforce"
+	"github.com/hemm-ems/hactl/internal/resolve"
 )
 
 // manualExitSection is the `## Exit codes` section of docs/manual.md.
@@ -229,7 +230,7 @@ func TestErrorClassOfEachKind(t *testing.T) {
 		{errors.New(`unknown command "ento" for "hactl"`), classUsage},
 		{errors.New(`required flag(s) "file" not set`), classUsage},
 		{&config.ConfigNotFoundError{}, classConfigMissing},
-		{fmt.Errorf("auto show: %w", &objectRefNotFoundError{msg: "no automation matches"}), classNotFound},
+		{fmt.Errorf("auto show: %w", resolve.Resolution{Kind: resolve.AutomationKind, Ref: "x"}.NotFound(nil)), classNotFound},
 		{fmt.Errorf("device show: %w", ambiguousRef("device", "lamp", []string{"Lamp A (d1)", "Lamp B (d2)"})), classAmbiguous},
 		{&haapi.AuthError{Message: "invalid token"}, classAuth},
 		{fmt.Errorf("fetching: %w", &haapi.HTTPStatusError{Method: "GET", Path: "/api/config", Status: http.StatusUnauthorized}), classAuth},

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -205,12 +204,12 @@ func TestResolveAutomationRefusesABlankReference(t *testing.T) {
 	// states fetch instead of quietly resolving, so the test cannot pass for
 	// the wrong reason.
 	for _, ref := range []string{"", "  ", "\t"} {
-		got, ok, err := resolveAutomation(context.Background(), nil, ref)
+		got, ok, err := resolveAutoForTest(nil, ref)
 		if err != nil {
-			t.Fatalf("resolveAutomation(%q): unexpected error %v", ref, err)
+			t.Fatalf("AutomationRef(%q): unexpected error %v", ref, err)
 		}
 		if ok {
-			t.Errorf("resolveAutomation(%q) resolved to %s, want no match", ref, got.EntityID)
+			t.Errorf("AutomationRef(%q) resolved to %s, want no match", ref, got.EntityID)
 		}
 	}
 }

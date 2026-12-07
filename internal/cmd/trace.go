@@ -191,7 +191,7 @@ func resolveTraceID(reg *ids.Registry, traceID string) (domain, itemID, runID st
 // latestAutomationRun turns an automation reference into the address of its most
 // recent stored run.
 //
-// It resolves through resolveAutomation, the one function that accepts every
+// It resolves through resolve.Resolver.AutomationRef, the one function that accepts every
 // identifier the automation family prints, so this command inherits the contract
 // rather than re-deriving a narrower version of it — which is how `auto diff`
 // and `auto apply` came to refuse ids `auto ls` printed while H-17 asserted they
@@ -203,16 +203,17 @@ func resolveTraceID(reg *ids.Registry, traceID string) (domain, itemID, runID st
 // per automation and forgets the rest, and an automation that has never run has
 // none at all).
 func latestAutomationRun(ctx context.Context, cfg *config.Config, ws *haapi.WSClient, ref string) (domain, itemID, runID string, err error) {
-	client := sessionOf(ctx).restFor(cfg)
-	auto, ok, err := resolveAutomation(ctx, client, ref)
+	res := sessionOf(ctx).resolver(cfg, nil)
+	t, err := res.AutomationRef(ctx, autoForeignVerb, ref)
 	if err != nil {
 		return "", "", "", err
 	}
-	if !ok {
+	if !t.Matched {
 		return "", "", "", fmt.Errorf(
 			"%q is neither a trace address (trc:<hash>, domain.item_id/run_id) nor an automation on this instance — `auto show <id>` lists an automation's recent runs: %w",
-			ref, automationNotFound(ctx, client, ref, nil))
+			ref, res.AutomationNotFound(ctx, ref, nil))
 	}
+	auto := automationOf(t)
 
 	traces, err := ws.TraceList(ctx, "automation")
 	if err != nil {
@@ -258,29 +259,27 @@ func displayAutomationRef(auto automationEntity, ref string) string {
 // file traces under, and HA's "no such trace" would read as a caller typo about
 // an instance hactl never managed to read.
 func automationConfigIDFor(ctx context.Context, cfg *config.Config, ref string) (string, bool, error) {
-	client := sessionOf(ctx).restFor(cfg)
-	a, ok, err := resolveAutomation(ctx, client, ref)
+	t, err := sessionOf(ctx).resolver(cfg, nil).AutomationRef(ctx, autoForeignVerb, ref)
 	if err != nil {
 		return "", false, err
 	}
-	if !ok || a.Attributes.ID == "" {
+	if !t.Matched || t.Key == "" {
 		return ref, false, nil
 	}
-	return a.Attributes.ID, true, nil
+	return t.Key, true, nil
 }
 
 // automationEntityIDFor is automationConfigIDFor's inverse: it maps the config
 // id HA files traces under back to the entity_id every other command speaks.
 func automationEntityIDFor(ctx context.Context, cfg *config.Config, ref string) (string, bool, error) {
-	client := sessionOf(ctx).restFor(cfg)
-	a, ok, err := resolveAutomation(ctx, client, ref)
+	t, err := sessionOf(ctx).resolver(cfg, nil).AutomationRef(ctx, autoForeignVerb, ref)
 	if err != nil {
 		return "", false, err
 	}
-	if !ok || a.EntityID == "" {
+	if !t.Matched || t.EntityID() == "" {
 		return ref, false, nil
 	}
-	return a.EntityID, true, nil
+	return t.EntityID(), true, nil
 }
 
 func parseTraceKey(key string) (string, string, string, error) {
