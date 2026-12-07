@@ -284,8 +284,14 @@ underscore-delimited segment of it. Segment matching made
 config back under the id the user asked for — one automation's config restored
 over another's. Underscore-suffixed ids are ordinary in real HA configs.
 
+A backup also belongs to exactly one *kind*: `script apply`'s backups
+(`<stamp>_script_<key>.yaml`) share the directory, and the automation rollback
+skips them — by name, with the backup's own `id:` deciding for an automation
+whose config id starts with `script_` (D-398).
+
 - Enforced by: `internal/writer/writer_test.go` (`TestContainsAutoID`, the
-  collision cases)
+  collision cases; `TestFindLatestBackup_SkipsScriptBackups`,
+  `TestFindLatestBackup_AnAutomationCalledScriptKeepsItsBackups`)
 
 ## H-7 — A decode that yields nothing never renders as success
 

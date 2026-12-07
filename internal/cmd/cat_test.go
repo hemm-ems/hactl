@@ -45,6 +45,11 @@ func companionEnv(t *testing.T, handler http.HandlerFunc) {
 		t.Fatal(err)
 	}
 	withFlagDir(t, dir)
+	// The cat commands print verbatim YAML and mark the output structured;
+	// only the root's pre-run resets the mark, which a run function called
+	// directly never passes through, so it leaked into whatever test ran next
+	// (TestApplyTokenPolicy_* read it and skipped their truncation).
+	t.Cleanup(func() { structuredOutput = false })
 }
 
 // jsonResp writes v as a JSON response body.

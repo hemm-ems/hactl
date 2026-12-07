@@ -25,10 +25,11 @@ func TestObjectResolutionLivesInResolve(t *testing.T) {
 }
 
 // TestObjectResolutionGateFlagsARegrownResolver feeds the gate a tree whose
-// command layer grew a private script resolver back, declared a method under
-// a resolver's name, and whose internal/resolve lost the template resolver —
-// and requires exactly those three flagged, with the wrapper that calls the
-// real resolver left alone.
+// command layer grew private resolvers back (one per name branch: auto,
+// script, template, tpl), declared a method under a resolver's name, and whose
+// internal/resolve lost the template resolver — and requires exactly those
+// flagged, with the wrapper that calls the real resolver and a resolve…
+// function of no held family left alone.
 func TestObjectResolutionGateFlagsARegrownResolver(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
@@ -56,6 +57,14 @@ func resolveScriptRef(ctx context.Context, ref string) (string, error) {
 	return ref, nil
 }
 
+func resolveAutomationAgain(ref string) string { return ref }
+
+func resolveTemplateUID(ref string) string { return ref }
+
+func resolveTplRef(ref string) string { return ref }
+
+func resolveDeviceRef(ref string) string { return ref }
+
 type fake struct{}
 
 func (fake) ScriptRef(ctx context.Context, verb, ref string) (int, error) { return 0, nil }
@@ -76,9 +85,14 @@ func templateSource(args []string) string { return args[0] }
 	if err != nil {
 		t.Fatalf("checking: %v", err)
 	}
+	// Every family branch of the name rule is exercised; resolveDeviceRef
+	// names no family the gate holds and is left alone.
 	want := []string{
 		"internal/cmd/thing.go:ScriptRef carries the name",
+		"internal/cmd/thing.go:resolveAutomationAgain resolves automation references without",
 		"internal/cmd/thing.go:resolveScriptRef resolves script references without",
+		"internal/cmd/thing.go:resolveTemplateUID resolves template references without",
+		"internal/cmd/thing.go:resolveTplRef resolves template references without",
 		"internal/resolve declares no Resolver.TemplateRef",
 	}
 	if len(v) != len(want) {

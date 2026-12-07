@@ -2,6 +2,7 @@ package writer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -78,7 +79,7 @@ func TestScriptCommitPreviewRehearsesAndWritesNothing(t *testing.T) {
 	rig := &scriptRig{}
 	srv := rig.server(t)
 	dir := filepath.Join(t.TempDir(), "backups")
-	res, err := writerFor(srv, dir).Commit(context.Background(), scriptObject(), false, true)
+	res, err := writerFor(srv, dir).Commit(context.Background(), passed(scriptObject(), false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +101,7 @@ func TestScriptCommitBacksUpTheStoredTextThenWritesThenReloads(t *testing.T) {
 	rig := &scriptRig{}
 	srv := rig.server(t)
 	dir := filepath.Join(t.TempDir(), "backups")
-	res, err := writerFor(srv, dir).Commit(context.Background(), scriptObject(), true, true)
+	res, err := writerFor(srv, dir).Commit(context.Background(), passed(scriptObject(), true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestScriptCommitRefusesToWriteWithoutABackup(t *testing.T) {
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := writerFor(srv, filepath.Join(blocker, "backups")).Commit(context.Background(), scriptObject(), true, true)
+	_, err := writerFor(srv, filepath.Join(blocker, "backups")).Commit(context.Background(), passed(scriptObject(), true))
 	if err == nil || !strings.HasPrefix(err.Error(), "refusing to write without a backup: ") {
 		t.Fatalf("err = %v, want the refusal", err)
 	}
@@ -144,7 +145,7 @@ func TestScriptCommitFailures(t *testing.T) {
 		rig := &scriptRig{failPut: true}
 		srv := rig.server(t)
 		dir := filepath.Join(t.TempDir(), "backups")
-		_, err := writerFor(srv, dir).Commit(context.Background(), scriptObject(), true, true)
+		_, err := writerFor(srv, dir).Commit(context.Background(), passed(scriptObject(), true))
 		if err == nil || !strings.HasPrefix(err.Error(), "writing script: ") {
 			t.Fatalf("err = %v", err)
 		}
@@ -158,7 +159,7 @@ func TestScriptCommitFailures(t *testing.T) {
 	t.Run("reload", func(t *testing.T) {
 		rig := &scriptRig{failReload: true}
 		srv := rig.server(t)
-		res, err := writerFor(srv, filepath.Join(t.TempDir(), "backups")).Commit(context.Background(), scriptObject(), true, true)
+		res, err := writerFor(srv, filepath.Join(t.TempDir(), "backups")).Commit(context.Background(), passed(scriptObject(), true))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,16 +174,16 @@ func TestScriptCommitFailures(t *testing.T) {
 func TestScriptCheck(t *testing.T) {
 	ctx := context.Background()
 	noWS := New(haapi.New("http://localhost", "tok"), nil, companion.New("http://localhost", "tok"), "")
-	if ok, err := noWS.Check(ctx, scriptObject(), false); ok || err != nil {
-		t.Errorf("preview without a validator = (%v, %v), want a skip", ok, err)
+	if c, err := noWS.Check(ctx, scriptObject(), false); c.Validated() || err != nil {
+		t.Errorf("preview without a validator = (%v, %v), want a skip", c.Validated(), err)
 	}
 	if _, err := noWS.Check(ctx, scriptObject(), true); err == nil || err.Error() != "script validation unavailable; refusing confirmed apply" {
 		t.Errorf("confirm without a validator: err = %v", err)
 	}
 	// An automation is written without the check, as auto apply always was.
 	auto := Object{Kind: Automation, ID: "a", Config: map[string]any{"actions": []any{}}}
-	if ok, err := noWS.Check(ctx, auto, true); ok || err != nil {
-		t.Errorf("automation confirm without a validator = (%v, %v), want a skip", ok, err)
+	if c, err := noWS.Check(ctx, auto, true); c.Validated() || err != nil {
+		t.Errorf("automation confirm without a validator = (%v, %v), want a skip", c.Validated(), err)
 	}
 
 	srv := startValidateWSServer(t, map[string]any{"actions": map[string]any{"valid": false, "error": "bad action"}})
@@ -192,5 +193,56 @@ func TestScriptCheck(t *testing.T) {
 	_, err := New(nil, ws, nil, "").Check(ctx, scriptObject(), false)
 	if err == nil || err.Error() != "HA rejected the script sequence: bad action" {
 		t.Errorf("rejected: err = %v", err)
+	}
+}
+
+// passed is what Check returns for a candidate HA's schema check accepted.
+func passed(o Object, confirm bool) Checked {
+	return Checked{o: o, confirm: confirm, validated: true, ok: true}
+}
+
+// TestCommitWritesOnlyWhatCheckPassed — the order is the writer's (#293
+// review): a candidate that did not come out of Check is refused before any
+// request, and so is a confirmed script write whose check did not run, even
+// when the caller holds a token for it.
+func TestCommitWritesOnlyWhatCheckPassed(t *testing.T) {
+	rig := &scriptRig{}
+	srv := rig.server(t)
+	w := writerFor(srv, filepath.Join(t.TempDir(), "backups"))
+	ctx := context.Background()
+
+	if _, err := w.Commit(ctx, Checked{}); err == nil {
+		t.Error("Commit wrote a candidate Check never saw")
+	}
+	unchecked := Checked{o: scriptObject(), confirm: true, validated: false, ok: true}
+	if _, err := w.Commit(ctx, unchecked); err == nil || err.Error() != "script validation unavailable; refusing confirmed apply" {
+		t.Errorf("confirmed script write without a check: err = %v", err)
+	}
+	if got := rig.sent(); len(got) != 0 {
+		t.Errorf("sent %q, want nothing", got)
+	}
+}
+
+// TestWriterRefusesWhatItCannotFinish — a zero Kind has no route, and a
+// script write without a Home Assistant client could not be activated: both
+// are errors before anything is sent, not panics after.
+func TestWriterRefusesWhatItCannotFinish(t *testing.T) {
+	ctx := context.Background()
+	if _, err := New(nil, nil, nil, "").Check(ctx, Object{ID: "x"}, true); !errors.Is(err, errNoKind) {
+		t.Errorf("Check of a zero Kind: err = %v, want errNoKind", err)
+	}
+
+	rig := &scriptRig{}
+	srv := rig.server(t)
+	dir := filepath.Join(t.TempDir(), "backups")
+	w := New(nil, nil, companion.New(srv.URL, "tok"), dir)
+	if _, err := w.Commit(ctx, passed(scriptObject(), true)); err == nil {
+		t.Error("a script write with no HA client to reload through was accepted")
+	}
+	if got := rig.sent(); len(got) != 0 {
+		t.Errorf("sent %q, want nothing", got)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("a backup was taken for a write that was refused (%v)", err)
 	}
 }

@@ -2,6 +2,7 @@ package writer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -84,11 +85,15 @@ var Script = Kind{
 	// entry once, and the backup is that text, byte for byte.
 	stored: func(_ context.Context, _ *Writer, o Object) (string, error) { return o.Stored, nil },
 	backupName: func(stamp, id string) string {
-		return fmt.Sprintf("%s_script_%s.yaml", stamp, strings.ReplaceAll(id, string(os.PathSeparator), "_"))
+		return fmt.Sprintf("%s_%s%s.yaml", stamp, scriptBackupPrefix, strings.ReplaceAll(id, string(os.PathSeparator), "_"))
 	},
 	reloadDomain:  "script",
 	reloadService: "reload",
 }
+
+// scriptBackupPrefix marks a script's backup name, `<stamp>_script_<key>.yaml`;
+// an automation rollback skips it (isOtherKindBackup, D-398).
+const scriptBackupPrefix = "script_"
 
 // Object is one candidate entry to write.
 type Object struct {
@@ -105,35 +110,77 @@ type Object struct {
 	Stored string
 }
 
-// Check validates o's candidate against HA's schema: whether the check ran,
-// and an error when HA rejected the candidate — or, for a kind that requires
-// the check, when a confirmed write could not be checked.
-func (w *Writer) Check(ctx context.Context, o Object, confirm bool) (bool, error) {
-	validated, err := o.Kind.validate(ctx, w, o.Config)
-	if err != nil {
-		return false, err
-	}
-	if !validated && confirm && o.Kind.requireValidation {
-		return false, fmt.Errorf("%s validation unavailable; refusing confirmed apply", o.Kind.noun)
-	}
-	return validated, nil
+// Checked is an Object Check passed, for the mode it was checked in. Only
+// Check produces one, and Commit writes nothing else: the order "check, then
+// write" is the writer's, not each caller's, and a confirmed write of a kind
+// that requires the check cannot be handed to Commit without one.
+type Checked struct {
+	o         Object
+	confirm   bool
+	validated bool
+	ok        bool
 }
 
-// Commit writes o through the companion — or, without confirm, asks the
-// companion to rehearse the same write, so a preview fails exactly where
-// --confirm would (H-2). validated is Check's answer, carried into the result.
+// Validated reports whether HA's schema check ran on the candidate (false
+// when it could not; HA still validates on write).
+func (c Checked) Validated() bool { return c.validated }
+
+// errNoKind is a write of an Object no Kind was given to: a zero Kind has no
+// route to write through.
+var errNoKind = errors.New("writer: the object has no kind (writer.Automation, writer.Script)")
+
+// valid reports whether k is one of the kinds this package defines.
+func (k Kind) valid() bool {
+	return k.write != nil && k.validate != nil && k.stored != nil && k.backupName != nil
+}
+
+// Check validates o's candidate against HA's schema, for a preview (confirm
+// false) or a confirmed write. It fails when HA rejects the candidate or —
+// for a kind that requires the check — when a confirmed write could not be
+// checked.
+func (w *Writer) Check(ctx context.Context, o Object, confirm bool) (Checked, error) {
+	if !o.Kind.valid() {
+		return Checked{}, errNoKind
+	}
+	validated, err := o.Kind.validate(ctx, w, o.Config)
+	if err != nil {
+		return Checked{}, err
+	}
+	if !validated && confirm && o.Kind.requireValidation {
+		return Checked{}, fmt.Errorf("%s validation unavailable; refusing confirmed apply", o.Kind.noun)
+	}
+	return Checked{o: o, confirm: confirm, validated: validated, ok: true}, nil
+}
+
+// Commit writes what Check passed through the companion — or, for a preview,
+// asks the companion to rehearse the same write, so a preview fails exactly
+// where --confirm would (H-2).
 //
 // A confirmed write backs the stored entry up first and does not write
 // without the backup (H-5); a write that landed but was not activated is
 // reported in the result (Reloaded, ReloadError), never raised, because the
 // config is already on disk.
-func (w *Writer) Commit(ctx context.Context, o Object, confirm, validated bool) (*ApplyResult, error) {
+func (w *Writer) Commit(ctx context.Context, c Checked) (*ApplyResult, error) {
+	if !c.ok || !c.o.Kind.valid() {
+		return nil, errors.New("writer: refusing to write a candidate Check did not pass")
+	}
+	o := c.o
+	if !c.validated && c.confirm && o.Kind.requireValidation {
+		// Check refuses this already; Commit holds the rule too, so it does
+		// not live only in the step a caller might skip.
+		return nil, fmt.Errorf("%s validation unavailable; refusing confirmed apply", o.Kind.noun)
+	}
 	if w.cc == nil {
 		return nil, ErrNoCompanion
 	}
-	result := &ApplyResult{ID: o.ID, DryRun: !confirm, Validated: validated}
+	if c.confirm && o.Kind.reloadService != "" && w.client == nil {
+		// Refused before the write: a write this writer could not then
+		// activate would leave the config on disk and HA running the old one.
+		return nil, fmt.Errorf("writer: a %s write reloads through Home Assistant, and this writer has no Home Assistant client", o.Kind.noun)
+	}
+	result := &ApplyResult{ID: o.ID, DryRun: !c.confirm, Validated: c.validated}
 
-	if !confirm {
+	if !c.confirm {
 		// The same route, rehearsed: the companion resolves the entry and
 		// parses the body exactly as it would on the real write.
 		resp, err := o.Kind.write(ctx, w.cc, o.ID, o.Text, true)

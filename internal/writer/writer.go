@@ -203,11 +203,11 @@ func (w *Writer) ApplyContent(ctx context.Context, automationID string, data []b
 		return nil, err
 	}
 	o := Object{Kind: Automation, ID: automationID, Text: localText, Config: localConfig}
-	validated, err := w.Check(ctx, o, confirm)
+	checked, err := w.Check(ctx, o, confirm)
 	if err != nil {
 		return nil, err
 	}
-	return w.Commit(ctx, o, confirm, validated)
+	return w.Commit(ctx, checked)
 }
 
 // Rollback restores the most recent backup for the given automation.
@@ -398,7 +398,8 @@ func (w *Writer) validateCandidate(ctx context.Context, cfg map[string]any) (boo
 	return true, nil
 }
 
-// findLatestBackup returns the path to the most recent backup file.
+// findLatestBackup returns the path to the most recent automation backup —
+// never another kind's backup in the same directory (D-398).
 func (w *Writer) findLatestBackup(automationID string) (string, error) {
 	entries, err := os.ReadDir(w.backupDir)
 	if err != nil {
@@ -415,16 +416,45 @@ func (w *Writer) findLatestBackup(automationID string) (string, error) {
 		if !isYAMLFile(name) {
 			continue
 		}
-		if automationID == "" || containsAutoID(name, automationID) {
-			latest = filepath.Join(w.backupDir, name)
-			break
+		if automationID != "" && !containsAutoID(name, automationID) {
+			continue
 		}
+		path := filepath.Join(w.backupDir, name)
+		if isOtherKindBackup(path) {
+			continue
+		}
+		latest = path
+		break
 	}
 
 	if latest == "" {
 		return "", fmt.Errorf("no backup found for automation %q", automationID)
 	}
 	return latest, nil
+}
+
+// isOtherKindBackup reports whether a backup in the shared directory is not an
+// automation's: a script backup, `<stamp>_script_<key>.yaml` (writer.Script,
+// D-397). The name alone cannot tell it from the backup of an automation
+// whose config id is `script_<key>`, so a name of that shape is a script's
+// unless the file's own `id:` is that config id — an automation's stored
+// entry carries its id, a script's never does (D-398). A file that cannot be
+// read is left to the caller, which reports why it cannot restore it.
+func isOtherKindBackup(path string) bool {
+	id := extractAutoIDFromBackup(path)
+	if !strings.HasPrefix(id, scriptBackupPrefix) {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil {
+		return false
+	}
+	_, isAutomation := idMismatch(&doc, id)
+	return !isAutomation
 }
 
 // maxLCSLines bounds the O(n·m) LCS table in diffLines: 4096² ints ≈ 128 MB

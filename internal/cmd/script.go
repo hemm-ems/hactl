@@ -761,14 +761,14 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 		Config: candidate.Config,
 		Stored: remote.Content,
 	}
-	validated, err := checkScriptCandidate(ctx, cfg, cc, obj)
+	checked, err := checkScriptCandidate(ctx, cfg, cc, obj)
 	if err != nil {
 		return err
 	}
 	// The verdict is carried, not printed, so the preview can render it as one
 	// field of a machine object instead of a prose line ahead of one.
 	scriptValidation := "skipped (validate_config unavailable)"
-	if validated {
+	if checked.Validated() {
 		scriptValidation = "ok (HA validate_config)"
 	}
 	if flagScriptConfirm && !flagJSON {
@@ -779,7 +779,7 @@ func runScriptApply(ctx context.Context, w io.Writer, scriptRef string) error {
 	// preview; under --confirm the backup (H-5), the write, and the
 	// script.reload hactl sends itself (D-73).
 	result, err := writer.New(client, nil, cc, filepath.Join(cfg.Dir, "backups")).
-		Commit(ctx, obj, flagScriptConfirm, validated)
+		Commit(ctx, checked)
 	if err != nil {
 		return err
 	}
@@ -919,7 +919,7 @@ func scriptDiffHasChanges(lines []string) bool {
 // WebSocket opened for it alone and closed before anything is written. A
 // WebSocket that cannot be opened leaves the check unrun, which the writer
 // refuses under --confirm (writer.Script).
-func checkScriptCandidate(ctx context.Context, cfg *config.Config, cc *companion.Client, obj writer.Object) (bool, error) {
+func checkScriptCandidate(ctx context.Context, cfg *config.Config, cc *companion.Client, obj writer.Object) (writer.Checked, error) {
 	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
 	if err := ws.Connect(ctx); err != nil {
 		slog.Warn("could not connect WebSocket for script validation", "error", err)
