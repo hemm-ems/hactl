@@ -14,11 +14,11 @@
 # ceremony and may only rise by editing this line on purpose.
 #ceiling 0
 
-internal/clock/render.go:Short = proven: TestShortConvertsTheWireZone
-internal/clock/render.go:ShortSeconds = proven: TestNaiveWireValueKeepsItsDigits
+internal/clock/render.go:Short ×2 = proven: TestShortConvertsTheWireZone
+internal/clock/render.go:ShortSeconds ×2 = proven: TestNaiveWireValueKeepsItsDigits
 
 internal/cmd/log.go:systemLogToEntries = exempt: builds its value with time.Unix, which returns a Time already located in the reader's zone, so there is nothing to convert
 internal/cmd/companion_logs_cmd.go:writeCompanionLogs = exempt: same shape, time.Unix over the companion's epoch seconds is already local
 
-internal/clock/render.go:ShortColumn = proven: TestShortColumnIsUniformDownTheColumn
+internal/clock/render.go:ShortColumn ×3 = proven: TestShortColumnIsUniformDownTheColumn
 internal/clock/render.go:Long = proven: TestLongNamesTheYearInTheReaderZone

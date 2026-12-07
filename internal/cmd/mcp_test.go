@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -132,6 +133,22 @@ func TestMCPGateRefusesTheFlowWritesReadOnly(t *testing.T) {
 
 // TestMCPResolveSkipsFlags ensures flags interleaved before the subcommand do
 // not break resolution (models often put --dir first).
+// TestWriteFlagRefusesAShorthand — mcpClass finds a write flag on the line by
+// its long spelling only, so a shorthand would let `-p` past a read-only MCP
+// server. writeFlag refuses to mark such a flag (review 2026-12-06, W3a P3).
+func TestWriteFlagRefusesAShorthand(t *testing.T) {
+	c := &cobra.Command{Use: "show"}
+	c.Flags().BoolP("probe", "p", false, "")
+	c.Flags().Bool("probe-long", false, "")
+	writeFlag(c, "probe-long") // spelled in full only: accepted
+	defer func() {
+		if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), "shorthand -p") {
+			t.Errorf("writeFlag accepted a flag with a shorthand (recovered %v)", r)
+		}
+	}()
+	writeFlag(c, "probe")
+}
+
 func TestMCPResolveSkipsFlags(t *testing.T) {
 	got := mcpResolve(t, "--dir /tmp/x ent ls --domain light")
 	if got.Path != "hactl ent ls" || got.Class != mcpserver.ClassRead {

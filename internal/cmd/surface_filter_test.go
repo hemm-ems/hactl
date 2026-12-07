@@ -368,6 +368,27 @@ func TestFilterSurfaceIsClosed(t *testing.T) {
 		}
 	}
 	sort.Strings(missing)
+	// The other direction: a probe or a forwarding record names a filter the
+	// tree still has. A removed flag used to leave its probe behind, exercising
+	// a filter function no command reaches any more, while the listing's
+	// lsfilter row went on saying "proven" (D-370, review 2026-12-06 M3c).
+	live := walkCaseQuestionFlags()
+	var stale []string
+	for key := range probes {
+		if live[key] == nil {
+			stale = append(stale, key)
+		}
+	}
+	for key := range forwardedFilters {
+		if live[key] == nil {
+			stale = append(stale, key)
+		}
+	}
+	sort.Strings(stale)
+	for _, k := range stale {
+		t.Errorf("probe %q names a filter flag the live tree no longer has — the listing lost the flag, "+
+			"or the flag stopped declaring itself a filter (narrowsListing); delete the probe or restore the flag", k)
+	}
 	for _, k := range missing {
 		t.Errorf("filter %q has no probe — add one to `probes` in surface_filter_test.go, "+
 			"so its case behaviour is held to the D-2 pole alongside its siblings "+

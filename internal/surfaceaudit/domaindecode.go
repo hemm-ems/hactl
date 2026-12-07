@@ -130,6 +130,7 @@ func DomainDecodeSurface(root string) (Surface, error) {
 		h := c.byKey[key]
 		sort.Strings(h.why)
 		h.site.Note = strings.Join(h.why, "; ")
+		h.site.Key = CountedKey(h.site.Key, len(h.at))
 		s.Sites = append(s.Sites, h.site)
 	}
 	return s, nil
@@ -139,6 +140,7 @@ func DomainDecodeSurface(root string) (Surface, error) {
 type domainDecodeHit struct {
 	site Site
 	why  []string
+	at   map[string]bool // each piece of evidence once, by file:line (D-371)
 }
 
 // domainDecodeCollector accumulates the surface in two passes: the schemas
@@ -163,10 +165,11 @@ type domainDecodeCollector struct {
 func (c *domainDecodeCollector) record(key, rel string, line int, why string) {
 	h, known := c.byKey[key]
 	if !known {
-		h = &domainDecodeHit{site: Site{Key: key, File: rel, Line: line}}
+		h = &domainDecodeHit{site: Site{Key: key, File: rel, Line: line}, at: map[string]bool{}}
 		c.byKey[key] = h
 		c.order = append(c.order, key)
 	}
+	h.at[rel+":"+strconv.Itoa(line)] = true
 	if !slices.Contains(h.why, why) {
 		h.why = append(h.why, why)
 	}

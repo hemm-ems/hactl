@@ -48,14 +48,21 @@ Debt is legal. Invisible debt is not.
 <site key> = debt:   <what is not proven yet, 25+ chars>
 ```
 
-Four things are hard errors, never ratcheted:
+Five things are hard errors, never ratcheted:
 
 | failure | meaning |
 |---|---|
 | unclassified | the site exists and the manifest is silent — this is the closure property |
 | stale | the manifest names a site that no longer exists, so the ledger has stopped describing the code |
 | phantom | a `proven:` names a test no tier defines — the mechanism that rots an "Enforced by:" list into decoration |
+| misbound | a `proven:` names a test that exists but cannot prove this site: another surface's `…SurfaceIsClosed` closure gate, or a site the extractor itself says no test can prove (D-370) |
 | thin reason | `exempt: n/a`, the idiom this exists to stop from forming |
+
+A surface that merges a function's evidence into one site keys it
+`<file>:<function> ×N` when the function holds N > 1 occurrences (D-371): a
+new walk, decode, loop or cut inside a function that already has a row changes
+the key, so the row goes stale and the new key is unclassified, and whoever
+added it says whether the reason still covers both.
 
 `debt:` entries are printed, not failed, up to the `#ceiling`. Raising a ceiling
 is a one-line, greppable, reviewable act with an author. Forgetting a site is

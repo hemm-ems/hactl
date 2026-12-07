@@ -184,6 +184,7 @@ func DecodeSurface(root string) (Surface, error) {
 	type hit struct {
 		site Site
 		why  []string
+		at   map[token.Position]bool // each decode call once (D-371)
 	}
 	byKey := map[string]*hit{}
 	var order []string
@@ -193,10 +194,11 @@ func DecodeSurface(root string) (Surface, error) {
 			h, ok := byKey[key]
 			if !ok {
 				p := f.fset.Position(pos)
-				h = &hit{site: Site{Key: key, File: f.rel, Line: p.Line}}
+				h = &hit{site: Site{Key: key, File: f.rel, Line: p.Line}, at: map[token.Position]bool{}}
 				byKey[key] = h
 				order = append(order, key)
 			}
+			h.at[f.fset.Position(pos)] = true
 			if !slices.Contains(h.why, why) {
 				h.why = append(h.why, why)
 			}
@@ -212,6 +214,7 @@ func DecodeSurface(root string) (Surface, error) {
 	for _, key := range order {
 		h := byKey[key]
 		h.site.Note = strings.Join(h.why, "; ")
+		h.site.Key = CountedKey(h.site.Key, len(h.at))
 		s.Sites = append(s.Sites, h.site)
 	}
 	return s, nil

@@ -19,9 +19,10 @@
 # have caught them either.
 #
 # `proven` names the case gate that exercises the flag's probe — presence of
-# the probe itself is enforced by TestFilterSurfaceIsClosed, and
-# TestLsFilterProvenRowsCarryPatternFlags pins each proven row to a flag that
-# actually exists in the tree. `exempt` states why narrowing is pointless for
+# the probe itself is enforced by TestFilterSurfaceIsClosed, which also fails on
+# a probe whose flag the tree no longer has. A `proven` row on a listing WITHOUT
+# --pattern is refused by the gate itself (misbound, D-370): removing the flag
+# from `stats ls` used to leave its proven row green (review 2026-12-06, M3c). `exempt` states why narrowing is pointless for
 # that listing; a reviewer signed each sentence.
 #
 # The ceiling is the number of listings known to be unproven. It may fall

@@ -284,3 +284,183 @@ func runPolite(ctx context.Context, c *haapi.Client) error {
 		}
 	}
 }
+
+// TestRetrySurfaceFollowsASendHandedToARetryHelper — review 2026-12-06 P2-a.
+// A retry helper that takes the send as a function value calls a parameter,
+// which has no static callee, so its loop reached nothing and the surface
+// stayed empty while `svc call` fired three times. A loop that calls a
+// function-typed parameter reaches whatever the call sites pass for it — a
+// closure, a method value, or the parameter of a wrapper that forwards it
+// (D-372).
+func TestRetrySurfaceFollowsASendHandedToARetryHelper(t *testing.T) {
+	files := retryModule(retryGated, map[string]string{
+		"internal/cmd/wrap.go": `package cmd
+
+import (
+	"context"
+
+	"example.com/fx/internal/haapi"
+)
+
+func withRetry(n int, f func() error) error {
+	var err error
+	for i := 0; i < n; i++ {
+		if err = f(); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// twice forwards the send it is given to withRetry, one hop further away.
+func twice(f func() error) error { return withRetry(2, f) }
+
+func attempt(n int, f func(context.Context) error, ctx context.Context) error {
+	for range n {
+		if f(ctx) == nil {
+			return nil
+		}
+	}
+	return nil
+}
+
+func runUnlock(ctx context.Context, c *haapi.Client) error {
+	return withRetry(3, func() error { return c.CallService(ctx, "lock", "unlock") })
+}
+
+func runOpen(ctx context.Context, c *haapi.Client) error {
+	return twice(func() error { return c.CallService(ctx, "cover", "open") })
+}
+
+func runPing(ctx context.Context, c *haapi.Client) error {
+	return attempt(3, c.Ping, ctx)
+}
+`,
+		"internal/haapi/ping.go": `package haapi
+
+import "context"
+
+// Ping is a service call, spelled as a method value at its call site.
+func (c *Client) Ping(ctx context.Context) error { return c.CallService(ctx, "system", "ping") }
+`,
+	})
+	keys, res := retryFixture(t, files)
+	want := []string{
+		"internal/cmd/wrap.go:attempt [repeats without httpretry]",
+		"internal/cmd/wrap.go:withRetry [repeats without httpretry]",
+	}
+	if got := unclassifiedKeys(res); !slices.Equal(got, want) {
+		t.Errorf("a retry helper handed the send as a function value: unclassified %q, want %q; sites %q",
+			got, want, keys)
+	}
+}
+
+// TestRetrySurfaceReadsWhereTheRangeElementGoes — review 2026-12-06 P2-b. A
+// backoff ranged over its delays reads the element — in time.Sleep — and was
+// classified a fan-out, one request per element. A range is a fan-out only
+// when its element (or a value computed from it) reaches the send; an element
+// read only by the pause between attempts makes the loop a repeater (D-372).
+func TestRetrySurfaceReadsWhereTheRangeElementGoes(t *testing.T) {
+	files := retryModule(retryGated, map[string]string{
+		"internal/cmd/backoff.go": `package cmd
+
+import (
+	"context"
+	"time"
+
+	"example.com/fx/internal/haapi"
+)
+
+func runBackoff(ctx context.Context, c *haapi.Client) error {
+	var err error
+	for _, d := range []time.Duration{time.Second, 2 * time.Second} {
+		time.Sleep(d)
+		if err = c.CallService(ctx, "lock", "unlock"); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+// A fan-out whose element reaches the send through a value computed from it.
+func runEach(ctx context.Context, c *haapi.Client, ids []string) error {
+	for _, id := range ids {
+		svc := "turn_on_" + id
+		if err := c.CallService(ctx, "light", svc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A fan-out whose send sits in a closure the loop calls.
+func runEachLater(ctx context.Context, c *haapi.Client, ids []string) error {
+	for _, id := range ids {
+		send := func() error { return c.CallService(ctx, "light", id) }
+		if err := send(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+`,
+	})
+	keys, res := retryFixture(t, files)
+	want := []string{"internal/cmd/backoff.go:runBackoff [repeats without httpretry]"}
+	if got := unclassifiedKeys(res); !slices.Equal(got, want) {
+		t.Errorf("a ranged backoff: unclassified %q, want %q; sites %q", got, want, keys)
+	}
+}
+
+// TestRetryRowsBindToOneLoopAndRefuseProof — review 2026-12-06 P2-c and its
+// P3. An exempt row for a function's one chunk loop absorbed any retry added
+// beside it, because the key was file:fn and a verdict (D-371: the key counts
+// the loops); and a `[repeats without httpretry]` row could claim proven,
+// though nothing can prove an unguarded repeat of a non-idempotent send safe
+// (D-370: the gate reports it misbound).
+func TestRetryRowsBindToOneLoopAndRefuseProof(t *testing.T) {
+	const chunks = `package cmd
+
+import (
+	"context"
+
+	"example.com/fx/internal/haapi"
+)
+
+func runChunks(ctx context.Context, c *haapi.Client, n int) {
+	for range n {
+		_ = c.CallService(ctx, "recorder", "purge")
+	}
+	SECOND
+}
+`
+	const key = "internal/cmd/chunks.go:runChunks [repeats without httpretry]"
+	manifest := func(row string) string {
+		return "#ceiling 0\n" + gatedRow + " = proven: TestPostNotRetriedOn5xx\n" + key + row + "\n"
+	}
+	exempt := " = exempt: each pass purges a different chunk of the recorder"
+
+	files := retryModule(retryGated, map[string]string{
+		"internal/cmd/chunks.go":      strings.Replace(chunks, "SECOND", "", 1),
+		"dev/surfaces/retry.manifest": manifest(exempt),
+	})
+	if _, res := retryFixture(t, files); res.Failed() {
+		t.Fatalf("the baseline (one loop, exempt) is red:%s", res.Report())
+	}
+
+	files["internal/cmd/chunks.go"] = strings.Replace(chunks, "SECOND",
+		`for range 3 {
+		if c.CallService(ctx, "lock", "unlock") == nil {
+			break
+		}
+	}`, 1)
+	if _, res := retryFixture(t, files); !slices.Equal(unclassifiedKeys(res), []string{key + " ×2"}) {
+		t.Errorf("a second loop beside an exempt one was absorbed by its row:%s", res.Report())
+	}
+
+	files["internal/cmd/chunks.go"] = strings.Replace(chunks, "SECOND", "", 1)
+	files["dev/surfaces/retry.manifest"] = manifest(" = proven: TestPostNotRetriedOn5xx")
+	if _, res := retryFixture(t, files); len(res.Misbound) != 1 {
+		t.Errorf("a proven row on an unguarded repeat was accepted:%s", res.Report())
+	}
+}

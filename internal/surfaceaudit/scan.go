@@ -154,6 +154,7 @@ func ClockSurface(root string) (Surface, error) {
 	type hit struct {
 		site Site
 		why  []string
+		at   map[token.Position]bool // each piece of evidence once (D-371)
 	}
 	byKey := map[string]*hit{}
 	var order []string
@@ -167,10 +168,11 @@ func ClockSurface(root string) (Surface, error) {
 		h, ok := byKey[key]
 		if !ok {
 			p := f.fset.Position(pos)
-			h = &hit{site: Site{Key: key, File: f.rel, Line: p.Line}}
+			h = &hit{site: Site{Key: key, File: f.rel, Line: p.Line}, at: map[token.Position]bool{}}
 			byKey[key] = h
 			order = append(order, key)
 		}
+		h.at[f.fset.Position(pos)] = true
 		if slices.Contains(h.why, why) {
 			return
 		}
@@ -194,6 +196,7 @@ func ClockSurface(root string) (Surface, error) {
 	for _, key := range order {
 		h := byKey[key]
 		h.site.Note = strings.Join(h.why, "; ")
+		h.site.Key = CountedKey(h.site.Key, len(h.at))
 		s.Sites = append(s.Sites, h.site)
 	}
 	return s, nil
@@ -754,34 +757,124 @@ func ResultSurface(root string) (Surface, error) {
 		Rule:       "a confirmed write reports its outcome through a renderer that honours --json, never as unconditional prose",
 		AllowEmpty: true,
 	}
+	c := &resultCollector{helpers: cmdHelperDecls(files), byKey: map[string]*Site{}}
 	for _, f := range files {
 		if !strings.HasPrefix(f.rel, "internal/cmd/") {
 			continue
 		}
 		for _, decl := range f.ast.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "run") {
-				continue
-			}
-			if !gatesOnConfirm(fn) {
-				continue
-			}
-			writer := writerParamName(fn)
-			if writer == "" {
-				continue
-			}
-			for _, hit := range unguardedWriterPrints(fn, writer) {
-				s.Sites = append(s.Sites, Site{
-					Key:  fmt.Sprintf("%s:%s:%d", f.rel, fn.Name.Name, f.fset.Position(hit.pos).Line),
-					File: f.rel,
-					Line: f.fset.Position(hit.pos).Line,
-					Note: "fmt." + hit.fn + " to " + writer + " with no --json branch above it",
-				})
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "run") && gatesOnConfirm(fn) {
+				c.entrypoint(f, fn)
 			}
 		}
 	}
+	for _, site := range c.byKey {
+		s.Sites = append(s.Sites, *site)
+	}
 	sort.Slice(s.Sites, func(i, j int) bool { return s.Sites[i].Key < s.Sites[j].Key })
 	return s, nil
+}
+
+// resultCollector gathers ResultSurface's sites, one per print line, merging
+// the notes of a helper several entrypoints reach.
+type resultCollector struct {
+	helpers map[string]cmdHelper
+	byKey   map[string]*Site
+}
+
+// entrypoint records a --confirm-gated run function's unguarded prints, and
+// those of the helpers it hands its writer to.
+func (c *resultCollector) entrypoint(f srcFile, fn *ast.FuncDecl) {
+	writer := writerParamName(fn)
+	if writer == "" {
+		return
+	}
+	scan := &writerPrintScan{writer: writer}
+	scan.stmts(fn.Body.List, false)
+	for _, hit := range scan.out {
+		c.add(f, fn.Name.Name, hit, "fmt."+hit.fn+" to "+writer+" with no --json branch above it")
+	}
+	// One helper hop (D-372): the writer handed, unguarded, to a same-package
+	// function is the command's stdout there too. The result of three
+	// `companion wireguard` writes is rendered by writeWireguardAction, and a
+	// prose line above its --json branch passed every gate (review 2026-12-06,
+	// M1d).
+	for _, hop := range scan.hops {
+		h, known := c.helpers[hop.name]
+		if !known || h.decl == fn {
+			continue
+		}
+		param := writerParamAt(h.decl, hop.arg)
+		if param == "" {
+			continue
+		}
+		for _, hit := range unguardedWriterPrints(h.decl, param) {
+			c.add(h.file, h.decl.Name.Name, hit, "fmt."+hit.fn+" to the "+fn.Name.Name+" writer with no --json branch above it")
+		}
+	}
+}
+
+func (c *resultCollector) add(f srcFile, fn string, hit writerPrint, note string) {
+	line := f.fset.Position(hit.pos).Line
+	key := fmt.Sprintf("%s:%s:%d", f.rel, fn, line)
+	if prev := c.byKey[key]; prev != nil {
+		if !strings.Contains(prev.Note, note) {
+			prev.Note += "; " + note
+		}
+		return
+	}
+	c.byKey[key] = &Site{Key: key, File: f.rel, Line: line, Note: note}
+}
+
+// cmdHelper is one package-level function of internal/cmd and its file.
+type cmdHelper struct {
+	file srcFile
+	decl *ast.FuncDecl
+}
+
+// cmdHelperDecls indexes internal/cmd's package-level functions by name, so a
+// writer handed to one can be followed one hop.
+func cmdHelperDecls(files []srcFile) map[string]cmdHelper {
+	out := map[string]cmdHelper{}
+	for _, f := range files {
+		if !strings.HasPrefix(f.rel, "internal/cmd/") {
+			continue
+		}
+		for _, decl := range f.ast.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				out[fn.Name.Name] = cmdHelper{file: f, decl: fn}
+			}
+		}
+	}
+	return out
+}
+
+// writerParamAt names the parameter at position i when it is an io.Writer,
+// or "" when it is not.
+func writerParamAt(fn *ast.FuncDecl, i int) string {
+	if fn.Type.Params == nil {
+		return ""
+	}
+	n := 0
+	for _, field := range fn.Type.Params.List {
+		names := len(field.Names)
+		if names == 0 {
+			names = 1
+		}
+		if i < n+names {
+			sel, ok := field.Type.(*ast.SelectorExpr)
+			if !ok || len(field.Names) == 0 {
+				return ""
+			}
+			pkg, isID := sel.X.(*ast.Ident)
+			if !isID || pkg.Name != "io" || sel.Sel.Name != "Writer" {
+				return ""
+			}
+			return field.Names[i-n].Name
+		}
+		n += names
+	}
+	return ""
 }
 
 // writerParamName returns the name of the function's io.Writer parameter, or
@@ -844,6 +937,16 @@ func unguardedWriterPrints(fn *ast.FuncDecl, writer string) []writerPrint {
 type writerPrintScan struct {
 	writer string
 	out    []writerPrint
+	// hops are the unguarded calls of a package-level function that pass the
+	// writer on — where ResultSurface looks one level further.
+	hops []writerHop
+}
+
+// writerHop is one call that hands the command's writer to a named function,
+// as its arg-th argument.
+type writerHop struct {
+	name string
+	arg  int
 }
 
 // record collects every fmt.Fprint… onto the command's writer inside a node
@@ -852,6 +955,14 @@ func (s *writerPrintScan) record(n ast.Node) {
 	ast.Inspect(n, func(m ast.Node) bool {
 		call, ok := m.(*ast.CallExpr)
 		if !ok {
+			return true
+		}
+		if id, isIdent := call.Fun.(*ast.Ident); isIdent {
+			for i, arg := range call.Args {
+				if a, isArg := arg.(*ast.Ident); isArg && a.Name == s.writer {
+					s.hops = append(s.hops, writerHop{name: id.Name, arg: i})
+				}
+			}
 			return true
 		}
 		sel, isSel := call.Fun.(*ast.SelectorExpr)

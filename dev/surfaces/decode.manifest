@@ -18,7 +18,7 @@
 internal/writer/writer.go:(*Writer).remoteEntry = proven: TestWriter_Diff_EmptyRemoteConfigIsUnparsed
 internal/writer/writer.go:(*Writer).Rollback = proven: TestWriter_Rollback_RefusesEmptyBackup
 internal/writer/identity.go:checkIdentity = proven: TestCheckCandidateIDReadsTheTopLevelIDAsWritten
-internal/realdata/configtext.go:StructureDrift = proven: TestStructureDriftCatchesADanglingScalar
+internal/realdata/configtext.go:StructureDrift ×2 = proven: TestStructureDriftCatchesADanglingScalar
 internal/policy/load.go:parse = proven: TestBrokenFileProblemsNameTheirLine
 
 # --- the user's own input files: a parse failure aborts, empty is refused ------
@@ -33,8 +33,8 @@ internal/cmd/policy_typed.go:yamlTop = exempt: parses the user's own candidate f
 
 # --- transport envelopes: checked explicitly, results re-decoded under the sweep
 internal/haapi/websocket.go:(*wsConn).readResponse = exempt: reads the wsResponse envelope every request shares, skipping frames for another id (D-244); the caller checks the success flag and re-decodes the result payload at a sweep-governed json.Unmarshal site
-internal/haapi/websocket.go:(*WSClient).connect = exempt: reads the auth handshake envelope and branches on its type field explicitly; anything but auth_ok fails the connect
-internal/mcpserver/stdio.go:probeRequest = exempt: re-reads a line that already failed to decode, looking only for the sender's id; nothing is rendered from it and "decoded nothing" is the explicit branch — the message is dropped rather than answered
+internal/haapi/websocket.go:(*WSClient).connect ×2 = exempt: reads the auth handshake envelope and branches on its type field explicitly; anything but auth_ok fails the connect
+internal/mcpserver/stdio.go:probeRequest ×2 = exempt: re-reads a line that already failed to decode, looking only for the sender's id; nothing is rendered from it and "decoded nothing" is the explicit branch — the message is dropped rather than answered
 
 # --- hactl's own on-disk artifacts: hactl also writes them ---------------------
 internal/manual/state.go:loadSession = exempt: hactl's own session-state cache; a corrupt or empty decode deliberately falls back to a fresh state rather than rendering anything
@@ -44,8 +44,8 @@ pkg/ids/ids.go:(*Registry).Load = exempt: hactl's own ids cache file, written by
 internal/hatest/hatest.go:haCoreState = exempt: test rig boot probe; an empty state never satisfies the RUNNING wait, which times out loudly
 internal/hatest/hatest.go:createOwnerUser = exempt: test rig onboarding; an empty auth_code is refused explicitly with the body in the error
 internal/hatest/hatest.go:exchangeAuthCode = exempt: test rig auth plumbing; an empty token fails every subsequent authenticated call in the tier
-internal/hatest/hatest.go:createLongLivedToken = exempt: test rig websocket auth; the success flag is checked and an empty token fails every test that uses the instance
-internal/companiontest_discovery/fake_supervisor.go:(*fakeSupervisor).handleWS = exempt: the fake Supervisor decoding hactl's own outgoing frames; a bad frame fails the fake's protocol and the tier, nothing renders
+internal/hatest/hatest.go:createLongLivedToken ×3 = exempt: test rig websocket auth; the success flag is checked and an empty token fails every test that uses the instance
+internal/companiontest_discovery/fake_supervisor.go:(*fakeSupervisor).handleWS ×2 = exempt: the fake Supervisor decoding hactl's own outgoing frames; a bad frame fails the fake's protocol and the tier, nothing renders
 internal/cmd/ent.go:(*wireAttributes).UnmarshalJSON = exempt: it decodes the attribute map that hangs off entityState/historyEntryFull, whose identity (entity_id, state) is checked by degeneracy.Check on the record around it at every fetch site; an entity legitimately has no attributes at all, so an empty map is an answer and not a failed decode — the same reasoning decodeStateAttributes carries in the H-14 sweep
 internal/livefire/integrity.go:parseCensusRows = proven: TestCensusRefusesAnEmptyListing
 
@@ -62,19 +62,19 @@ internal/policy/reqmap/refowner.go:parseRoot = proven: TestRefChangeOwnersFailsW
 
 # --- the policy gate (H-29) -------------------------------------------------------
 internal/haapi/websocket.go:(*wsConn).ReadJSON = exempt: the gated connection forwards gorilla's ReadJSON to its callers, each of which is its own site on this surface
-internal/policy/enforce/facts.go:(*factCache).observe = exempt: records a fact from an answer the request already returned to its command; a decode failure or a zero value records nothing, and an unrecorded fact can only refuse a later request or widen its check (fail closed), never render an answer
-internal/policy/enforce/facts.go:(*factCache).observeRefReplace = exempt: records a ref/replace dry run as the plan its confirmed write is mapped through; a decode failure records no plan, and a confirmed write without one is refused (D-77)
+internal/policy/enforce/facts.go:(*factCache).observe ×3 = exempt: records a fact from an answer the request already returned to its command; a decode failure or a zero value records nothing, and an unrecorded fact can only refuse a later request or widen its check (fail closed), never render an answer
+internal/policy/enforce/facts.go:(*factCache).observeRefReplace ×2 = exempt: records a ref/replace dry run as the plan its confirmed write is mapped through; a decode failure records no plan, and a confirmed write without one is refused (D-77)
 internal/policy/enforce/facts.go:(*factCache).observeConfigRm = exempt: records a config rm dry run as the plan its confirmed move is mapped through; a decode failure or a status other than dry_run records no plan, and a confirmed move without one is refused (D-267)
-internal/policy/enforce/facts.go:(*factCache).observeTrashRestore = exempt: records a config trash restore dry run as the plan its confirmed restore is mapped through; a decode failure, a missing trash_id or path, or a status other than dry_run records no plan, and a confirmed restore without one is refused (D-282)
-internal/policy/enforce/facts.go:(*factCache).observeTrashEmpty = exempt: records a config trash empty dry run as the plan its confirmed deletion is mapped through; a decode failure, a missing or non-integer threshold, or a status other than dry_run records no plan, and a confirmed deletion without one is refused (D-324)
+internal/policy/enforce/facts.go:(*factCache).observeTrashRestore ×2 = exempt: records a config trash restore dry run as the plan its confirmed restore is mapped through; a decode failure, a missing trash_id or path, or a status other than dry_run records no plan, and a confirmed restore without one is refused (D-282)
+internal/policy/enforce/facts.go:(*factCache).observeTrashEmpty ×2 = exempt: records a config trash empty dry run as the plan its confirmed deletion is mapped through; a decode failure, a missing or non-integer threshold, or a status other than dry_run records no plan, and a confirmed deletion without one is refused (D-324)
 internal/policy/reqmap/companionmap.go:mapTrashRestore = proven: TestClassifyWriteRequests
-internal/policy/reqmap/companionmap.go:mapTrashEmpty = proven: TestClassifyWriteRequests
-internal/policy/enforce/hafetch.go:(*HAFetcher).LiveStates = exempt: decodes each state's entity_id (and its entity_id and id attributes, D-106/D-107) for the policy check; a state without one refuses the whole answer, so a service call's reach is unknown and the call refused (D-73), never computed from a partial set
+internal/policy/reqmap/companionmap.go:mapTrashEmpty ×2 = proven: TestClassifyWriteRequests
+internal/policy/enforce/hafetch.go:(*HAFetcher).LiveStates ×3 = exempt: decodes each state's entity_id (and its entity_id and id attributes, D-106/D-107) for the policy check; a state without one refuses the whole answer, so a service call's reach is unknown and the call refused (D-73), never computed from a partial set
 internal/surfaceaudit/policy.go:releaseTargets = proven: TestPolicyRequestSitesCoverEveryReleaseTarget
 internal/policy/enforce/session.go:needsOf = exempt: decodes a service call's own outgoing data only to see whether it is empty; a body that does not decode keeps every fact asked, and the classifier refuses a body that is no object
 internal/policy/enforce/candidate.go:(*Session).CandidateChecks = proven: TestCandidateChecksRefusesAnUnreadableCandidate
 internal/policy/enforce/runs.go:(*Session).storedConfig = proven: TestRunChecksExpandStoredConfig
-internal/policy/enforce/readfilter.go:(*answerFilter).maskTraceValues = proven: TestFilterTraceMasksValuesWhenConfigReadsDenied
+internal/policy/enforce/readfilter.go:(*answerFilter).maskTraceValues ×2 = proven: TestFilterTraceMasksValuesWhenConfigReadsDenied
 internal/policy/enforce/readfilter.go:(*answerFilter).traceValuesDenied = exempt: decodes the config member of an answer object already decoded, so it is JSON; one that still does not decode masks the trace's values (fail closed, D-208)
 internal/policy/enforce/readfilter.go:(*answerFilter).fileRow = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:(*answerFilter).history = proven: TestReadFilterRefusesAnAnswerItCannotRead
@@ -84,12 +84,12 @@ internal/policy/enforce/readfilter.go:(*answerFilter).object = proven: TestReadF
 internal/policy/enforce/readfilter.go:(*answerFilter).refHits = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:(*answerFilter).serviceCall = proven: TestAShownAnswerFilterNeverFailsTheWrite
 internal/policy/enforce/readfilter.go:(*answerFilter).serviceDomain = proven: TestReadFilterRefusesAnAnswerItCannotRead
-internal/policy/enforce/readfilter.go:(*answerFilter).statistics = proven: TestReadFilterRefusesAnAnswerItCannotRead
+internal/policy/enforce/readfilter.go:(*answerFilter).statistics ×2 = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:(*answerFilter).statisticIssues = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:decodeRow = proven: TestReadFilterRefusesAnAnswerItCannotRead
 internal/policy/enforce/readfilter.go:(*answerFilter).maskState = exempt: decodes a state's attributes only to mask them by name; attributes that are no object are masked whole (`<denied>`), so a decode that yields nothing never shows an unchecked value
 internal/policy/enforce/readfilter.go:stringField = exempt: reads one string field of a row to address it; absent, null or not a string answers "no address", and a row without one is hidden (D-141), never shown unchecked
 internal/policy/enforce/readfilter.go:energyStats = exempt: collects the statistic and entity ids an energy source names; a value that is not a string names nothing, and the source is still decided by every id that did decode — the command re-decodes the filtered answer at its own sweep-governed site
 internal/policy/reqmap/blueprint.go:decodeBlueprint = proven: TestBlueprintExpansion
-internal/policy/enforce/readfilter.go:(*answerFilter).maskEntities = exempt: re-decodes a value cut from an answer the trace filter already decoded whole (a failed decode refuses there), so every value it meets is valid JSON; the masked trace is re-decoded by the command at its own sweep-governed site
-internal/policy/enforce/readfilter.go:(*answerFilter).maskEntityIDs = exempt: re-decodes an entity_id value cut from an answer the trace filter already decoded whole; a value that is neither a string nor a list is walked as any other value, never shown past the mask
+internal/policy/enforce/readfilter.go:(*answerFilter).maskEntities ×2 = exempt: re-decodes a value cut from an answer the trace filter already decoded whole (a failed decode refuses there), so every value it meets is valid JSON; the masked trace is re-decoded by the command at its own sweep-governed site
+internal/policy/enforce/readfilter.go:(*answerFilter).maskEntityIDs ×2 = exempt: re-decodes an entity_id value cut from an answer the trace filter already decoded whole; a value that is neither a string nor a list is walked as any other value, never shown past the mask

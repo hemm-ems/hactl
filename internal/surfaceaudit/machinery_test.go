@@ -167,6 +167,156 @@ func TestManifestRejectsADuplicateKey(t *testing.T) {
 	}
 }
 
+// TestCheckRefusesAnotherSurfacesClosureGateAsProof — D-370: a `proven:` that
+// names a `Test…SurfaceIsClosed` gate proves only that the gate's own surface
+// has rows. Seven flagcontract rows cited one, and name existence accepted
+// them (review 2026-12-06, M14). The invariant ledger is the exception: there
+// the claim IS that a gate quantifies over the law's set.
+func TestCheckRefusesAnotherSurfacesClosureGateAsProof(t *testing.T) {
+	root := writeManifest(t, "#ceiling 0\nknown = proven: TestUnmakeSurfaceIsClosed\n")
+	m, err := surfaceaudit.LoadManifest(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := surfaceaudit.Check(siteSurface("known"), m, allProofsExist)
+	if !res.Failed() || len(res.Misbound) != 1 {
+		t.Fatalf("a closure gate cited as a site's proof passed: misbound %v", res.Misbound)
+	}
+	if !strings.Contains(res.Report(), "misbound") {
+		t.Errorf("the report does not name the misbound proof:\n%s", res.Report())
+	}
+	inv := siteSurface("known")
+	inv.Name = "invariant"
+	if res := surfaceaudit.Check(inv, m, allProofsExist); res.Failed() {
+		t.Errorf("the invariant ledger may cite a closure gate:%s", res.Report())
+	}
+}
+
+// TestCheckRefusesAProofTheExtractorRefutes — D-370: a site the extractor has
+// already seen break the rule (a retry loop that never asks httpretry, a
+// listing with no --pattern) carries RefuseProven, and no test can prove it.
+func TestCheckRefusesAProofTheExtractorRefutes(t *testing.T) {
+	root := writeManifest(t, "#ceiling 0\nknown = proven: TestSomethingReal\n")
+	m, err := surfaceaudit.LoadManifest(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := siteSurface("known")
+	s.Sites[0].RefuseProven = "the extractor saw the rule fail here"
+	res := surfaceaudit.Check(s, m, allProofsExist)
+	if !res.Failed() || len(res.Misbound) != 1 || !strings.Contains(res.Misbound[0], "saw the rule fail") {
+		t.Fatalf("a proven row on a refuted site passed: misbound %v", res.Misbound)
+	}
+	root = writeManifest(t, "#ceiling 0\nknown = "+longReason("exempt")+"\n")
+	if m, err = surfaceaudit.LoadManifest(root, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if res := surfaceaudit.Check(s, m, allProofsExist); res.Failed() {
+		t.Errorf("an exempt row on a refuted site is legal:%s", res.Report())
+	}
+}
+
+// TestResultExtractorFollowsTheWriterOneHop — D-372. Three `companion
+// wireguard` writes render their result through writeWireguardAction; the
+// extractor stopped at the run function, so a prose line above that helper's
+// --json branch passed every gate (review 2026-12-06, M1d). One hop is
+// followed: the writer handed unguarded to a same-package function is the
+// command's stdout there too. A helper called only under a --json guard, and
+// a helper that guards itself, stay quiet.
+func TestResultExtractorFollowsTheWriterOneHop(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "cmd")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	src := `package cmd
+
+func runUp(ctx context.Context, w io.Writer) error {
+	if !flagUpConfirm {
+		return dryRun("up").render(w)
+	}
+	return writeAction(w, "up")
+}
+
+func runDown(ctx context.Context, w io.Writer) error {
+	if !flagDownConfirm {
+		return dryRun("down").render(w)
+	}
+	return writeAction(w, "down")
+}
+
+func writeAction(w io.Writer, what string) error {
+	fmt.Fprintln(w, "done")
+	if flagJSON {
+		return writeJSON(w, what)
+	}
+	fmt.Fprintln(w, what)
+	return nil
+}
+
+func runGuardedHelper(ctx context.Context, w io.Writer) error {
+	if !flagGuardedConfirm {
+		return dryRun("guarded").render(w)
+	}
+	return writeGuarded(w)
+}
+
+func writeGuarded(out io.Writer) error {
+	if flagJSON {
+		return writeJSON(out, "ok")
+	}
+	fmt.Fprintln(out, "ok")
+	return nil
+}
+
+func runCallsHelperUnderJSON(ctx context.Context, w io.Writer) error {
+	if !flagUnderConfirm {
+		return dryRun("under").render(w)
+	}
+	if !flagJSON {
+		return writeProse(w)
+	}
+	return writeJSON(w, "ok")
+}
+
+func writeProse(w io.Writer) error {
+	fmt.Fprintln(w, "prose")
+	return nil
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "hop.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := surfaceaudit.ResultSurface(root)
+	if err != nil {
+		t.Fatalf("deriving: %v", err)
+	}
+	if len(s.Sites) != 1 || !strings.Contains(s.Sites[0].Key, ":writeAction:") {
+		keys := make([]string, 0, len(s.Sites))
+		for _, site := range s.Sites {
+			keys = append(keys, site.Key)
+		}
+		t.Fatalf("want exactly the helper's unguarded prose flagged, once, got %v", keys)
+	}
+	for _, caller := range []string{"runUp", "runDown"} {
+		if !strings.Contains(s.Sites[0].Note, caller) {
+			t.Errorf("the helper's site does not name its caller %s: %q", caller, s.Sites[0].Note)
+		}
+	}
+}
+
+// TestCountedKeyNamesTheOccurrences — D-371: one occurrence keeps the bare
+// key, so a manifest row written before counts existed still binds; a second
+// occurrence is a different key.
+func TestCountedKeyNamesTheOccurrences(t *testing.T) {
+	if got := surfaceaudit.CountedKey("f.go:run", 1); got != "f.go:run" {
+		t.Errorf("one occurrence: %q", got)
+	}
+	if got := surfaceaudit.CountedKey("f.go:run", 2); got != "f.go:run ×2" {
+		t.Errorf("two occurrences: %q", got)
+	}
+}
+
 // TestExtractorsFindTheirOwnPackage — every extractor is run against this
 // repository and must return a non-empty surface.
 //
@@ -251,7 +401,10 @@ func TestExtractorsFindTheirOwnPackage(t *testing.T) {
 			}
 			keys := make([]string, 0, len(s.Sites))
 			for _, site := range s.Sites {
-				keys = append(keys, site.Key)
+				// A per-function key carries its occurrence count (D-371);
+				// what this test asks is whether the function is found.
+				base, _, _ := strings.Cut(site.Key, " ×")
+				keys = append(keys, base)
 			}
 			for _, want := range tc.wantKeys {
 				if !slices.Contains(keys, want) {

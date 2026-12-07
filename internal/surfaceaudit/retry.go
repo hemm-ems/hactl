@@ -43,8 +43,10 @@ import (
 //     of is found the way a known one is.
 //  3. The gate: a repeater is safe only if its loop consults the shared
 //     predicate (httpretry.IsIdempotent, ShouldRetry or NeverSent) through
-//     code that sends nothing itself. A repeater that does not is an
-//     extractor error — H-1 has no exempt disposition.
+//     code that sends nothing itself. A repeater that does not is a site
+//     keyed `[repeats without httpretry]`: never proven (the gate reports a
+//     proven row on it as misbound, D-370), and exempt only where the reason
+//     shows each pass sends a different request.
 //
 // A loop that iterates the elements of a collection and reads the element in
 // its body is a fan-out — one request per target — not a retry, and is not a
@@ -77,6 +79,7 @@ func RetrySurface(root string) (Surface, error) {
 	}
 	sites := map[string]*Site{}
 	notes := map[string]map[string]bool{}
+	loops := map[string]map[int]bool{} // each loop once across builds (D-371)
 	found := map[string]bool{}
 	for _, b := range builds {
 		g, pkgs, lerr := loadProductGraph(root, b)
@@ -92,8 +95,14 @@ func RetrySurface(root string) (Surface, error) {
 			if sites[key] == nil {
 				sites[key] = &Site{Key: key, File: r.file, Line: r.line}
 				notes[key] = map[string]bool{}
+				loops[key] = map[int]bool{}
+				if !r.gated {
+					sites[key].RefuseProven = "the loop repeats a non-idempotent send without asking httpretry; " +
+						"exempt it only where each pass provably sends a different request"
+				}
 			}
 			notes[key][r.shape+" repeating "+r.reaches] = true
+			loops[key][r.line] = true
 		}
 	}
 	var missing []string
@@ -113,6 +122,10 @@ func RetrySurface(root string) (Surface, error) {
 		}
 		sort.Strings(ns)
 		site.Note = strings.Join(ns, "; ")
+		// A second loop in a function that already has a row is a new key:
+		// the `statsClearChunks` exemption is a statement about its one chunk
+		// loop, never about a retry somebody adds beside it (D-371).
+		site.Key = CountedKey(k, len(loops[k]))
 		s.Sites = append(s.Sites, *site)
 	}
 	sort.Slice(s.Sites, func(i, j int) bool { return s.Sites[i].Key < s.Sites[j].Key })
@@ -201,6 +214,8 @@ type retryAnalysis struct {
 	// predicate: the function consults the shared predicate without sending.
 	predicate map[*ssa.Function]bool
 	callees   map[*ssa.Function][]*ssa.Function
+	// flow resolves a call through a function value (D-372).
+	flow *funcFlow
 }
 
 func newRetryAnalysis(g *callGraph, pkgs []*packages.Package, sinks map[string][]string) *retryAnalysis {
@@ -223,9 +238,10 @@ func newRetryAnalysis(g *callGraph, pkgs []*packages.Package, sinks map[string][
 		}
 	}
 	fns := g.moduleFuncs()
+	a.flow = newFuncFlow(fns)
 	callers := map[*ssa.Function][]*ssa.Function{}
 	for _, fn := range fns {
-		cs := g.callees(fn)
+		cs := append(g.callees(fn), a.dynamicCallees(fn)...)
 		a.callees[fn] = cs
 		for _, c := range cs {
 			callers[c] = append(callers[c], fn)
@@ -381,6 +397,11 @@ func (a *retryAnalysis) repeaters() []repeater {
 			continue
 		}
 		for _, l := range loopsIn(body, info) {
+			if r, isRange := l.node.(*ast.RangeStmt); isRange && !l.repeats && !a.elementFeedsSend(fn, r, info) {
+				// The body reads the element, but not into the send: it paces
+				// or counts the passes, and every pass sends the same request.
+				l.repeats, l.shape = true, "range whose element never reaches the send"
+			}
 			if !l.repeats {
 				continue
 			}
@@ -436,11 +457,25 @@ func (a *retryAnalysis) loopCallees(fn *ssa.Function, l loop) ([]*ssa.Function, 
 	return out, wire
 }
 
+// dynamicCallees is what fn's calls through function values can reach.
+func (a *retryAnalysis) dynamicCallees(fn *ssa.Function) []*ssa.Function {
+	var out []*ssa.Function
+	for _, b := range fn.Blocks {
+		for _, instr := range b.Instrs {
+			if c, ok := instr.(ssa.CallInstruction); ok {
+				out = append(out, a.flow.dynamicTargets(c.Common())...)
+			}
+		}
+	}
+	return out
+}
+
 // callTargets appends what one call can reach, and whether it is a wire call.
 func (a *retryAnalysis) callTargets(common *ssa.CallCommon, out []*ssa.Function) ([]*ssa.Function, bool) {
 	if callee := common.StaticCallee(); callee != nil {
 		out = append(out, callee)
 	}
+	out = append(out, a.flow.dynamicTargets(common)...)
 	if common.IsInvoke() {
 		out = append(out, a.g.implementations(common.Value.Type(), common.Method)...)
 	}

@@ -248,7 +248,7 @@ func runWireguardConfig(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeWireguardAction(w, res, "configured")
+	return writeWireguardAction(w, res, "push config to tunnel "+flagWGTunnel)
 }
 
 func runWireguardUp(ctx context.Context, w io.Writer) error {
@@ -268,7 +268,7 @@ func runWireguardUp(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeWireguardAction(w, res, "started")
+	return writeWireguardAction(w, res, "start tunnel "+flagWGTunnel)
 }
 
 func runWireguardDown(ctx context.Context, w io.Writer) error {
@@ -288,7 +288,7 @@ func runWireguardDown(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeWireguardAction(w, res, "stopped")
+	return writeWireguardAction(w, res, "stop tunnel "+flagWGTunnel)
 }
 
 // wireguardPlan is a wireguard write's plan: verb v on system:wireguard, the
@@ -297,13 +297,18 @@ func wireguardPlan(action string, v policy.Verb) *writePlan {
 	return newWritePlan(action).add(v, policy.KindSystem, "wireguard", "")
 }
 
-func writeWireguardAction(w io.Writer, res *companion.WireGuardActionResponse, _ string) error {
-	if flagJSON {
-		return writeJSON(w, res)
-	}
-	_, _ = fmt.Fprintf(w, "wireguard %s  %s", res.Tunnel, res.Status)
-	_, _ = fmt.Fprintln(w)
-	return nil
+// writeWireguardAction renders a confirmed tunnel write as every other write
+// renders its result (H-10): `dry_run: false`, `ok: true` and the action the
+// preview named, with the add-on's answer under details. It used to re-encode
+// the add-on's {"status","tunnel"} bare, which a caller could not tell from a
+// plan — found when TestJSONConfirmContract first drove the three writes
+// (D-372). The human line is unchanged.
+func writeWireguardAction(w io.Writer, res *companion.WireGuardActionResponse, action string) error {
+	return done(action).
+		with("tunnel", res.Tunnel).
+		with("status", res.Status).
+		text("wireguard %s  %s", res.Tunnel, res.Status).
+		render(w)
 }
 
 // writeJSON encodes v as indented JSON to w.

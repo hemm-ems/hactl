@@ -8,9 +8,13 @@
 # as a write or does not map — either because its body reaches a function that
 # sends one, or because it sits below such a function and its body reaches the
 # wire (the retry helper a builder routes through). No helper is named: one
-# nobody has heard of is found the way a known one is. A loop that ranges over a
-# collection and reads the element is a fan-out, one request per target, and no
-# site; every other loop shape is.
+# nobody has heard of is found the way a known one is. A call through a
+# function value reaches what the call sites bind to it, so a send handed to a
+# retry helper as a closure or method value is found in the helper's loop
+# (D-372). A loop that ranges over a collection is a fan-out, one request per
+# target, and no site, only when its element (or a value the body computes from
+# it) reaches the send; a backoff ranged over its delays is a repeater. Every
+# other loop shape is a site.
 #
 # The key ends in the gate verdict. `[gated by httpretry]` means the loop asks
 # the shared predicate (httpretry.IsIdempotent, ShouldRetry or NeverSent)
@@ -18,8 +22,10 @@
 # send below does not gate a loop around it. The verdict is in the key so that
 # a helper that stops asking is a different site: its proven row goes stale and
 # the new key is unclassified. A `[repeats without httpretry]` key is never
-# proven; it is exempt only where the loop provably sends a different request
-# each pass, which the reason must show.
+# proven — the gate reports a proven row on one as misbound (D-370); it is
+# exempt only where the loop provably sends a different request each pass,
+# which the reason must show. A function with N > 1 such loops is keyed `×N`
+# (D-371), so the reason for one loop never absorbs a second added beside it.
 #
 # What this replaced: a hand map of the two POST helpers in internal/haapi, both
 # marked safe, with every other helper skipped. The surface was empty by

@@ -28,15 +28,16 @@ func lsFilterSurface(t *testing.T) surfaceaudit.Surface {
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
 		if c.Name() == "ls" && !c.HasSubCommands() {
-			note := "has --pattern"
+			site := surfaceaudit.Site{Key: c.CommandPath(), File: "cobra tree", Note: "has --pattern"}
 			if c.Flags().Lookup("pattern") == nil {
-				note = "no --pattern"
+				// A `proven` row claims the listing narrows by --pattern; on a
+				// listing without the flag that claim is false, whatever test
+				// it names (D-370, review 2026-12-06 M3c: `stats ls` lost the
+				// flag and its proven row stayed green).
+				site.Note = "no --pattern"
+				site.RefuseProven = "the listing declares no --pattern; exempt it with why there is nothing to narrow, or give it the flag"
 			}
-			s.Sites = append(s.Sites, surfaceaudit.Site{
-				Key:  c.CommandPath(),
-				File: "cobra tree",
-				Note: note,
-			})
+			s.Sites = append(s.Sites, site)
 		}
 		for _, sub := range c.Commands() {
 			walk(sub)
@@ -75,9 +76,12 @@ func TestLsFilterSurfaceIsClosed(t *testing.T) {
 	t.Log(res.Report())
 }
 
-// TestLsFilterProvenRowsCarryPatternFlags — a `proven` row in the lsfilter
-// manifest claims the flag exists; this pins the claim to the tree, so a
-// removed flag turns the row stale loudly rather than staying "proven".
+// TestLsFilterProvenRowsCarryPatternFlags — every listing that has --pattern
+// has a probe under it. The other half of a `proven` row's claim, that the
+// flag exists at all, is the surface's own: a listing without --pattern
+// carries RefuseProven, so Check reports a proven row on it as misbound
+// (D-370), and TestFilterSurfaceIsClosed fails on the probe the removed flag
+// left behind.
 func TestLsFilterProvenRowsCarryPatternFlags(t *testing.T) {
 	for _, site := range lsFilterSurface(t).Sites {
 		if site.Note == "no --pattern" {

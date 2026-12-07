@@ -81,25 +81,35 @@ func TruncationSurface(root string) (Surface, error) {
 		Rule: "a value shortened to fit a display is shortened by the renderer, never on the way in",
 	}
 	for _, f := range files {
-		seen := map[string]bool{}
+		byFn := map[string]*Site{}
+		count := map[string]int{}
+		var order []string
 		ast.Inspect(f.ast, func(n ast.Node) bool {
 			expr, ok := n.(ast.Expr)
 			if !ok || !shortensAString(expr) {
 				return true
 			}
 			fn := enclosingFunc(f.ast, expr.Pos())
-			if fn == "" || seen[fn] {
+			if fn == "" {
 				return true
 			}
-			seen[fn] = true
-			s.Sites = append(s.Sites, Site{
-				Key:  f.rel + ":" + fn,
-				File: f.rel,
-				Line: f.fset.Position(expr.Pos()).Line,
-				Note: "shortens a string and marks the cut",
-			})
+			count[fn]++
+			if byFn[fn] == nil {
+				byFn[fn] = &Site{
+					Key:  f.rel + ":" + fn,
+					File: f.rel,
+					Line: f.fset.Position(expr.Pos()).Line,
+					Note: "shortens a string and marks the cut",
+				}
+				order = append(order, fn)
+			}
 			return true
 		})
+		for _, fn := range order {
+			site := *byFn[fn]
+			site.Key = CountedKey(site.Key, count[fn]) // D-371: a second cut is a new key
+			s.Sites = append(s.Sites, site)
+		}
 	}
 	sort.Slice(s.Sites, func(i, j int) bool { return s.Sites[i].Key < s.Sites[j].Key })
 	return s, nil

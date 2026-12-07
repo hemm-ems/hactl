@@ -86,6 +86,7 @@ func MapRangeSurface(root string) (Surface, error) {
 		h := c.byKey[key]
 		sort.Strings(h.walks)
 		h.site.Note = strings.Join(h.walks, "; ")
+		h.site.Key = CountedKey(h.site.Key, len(h.walks)) // D-371: a second walk is a new key
 		s.Sites = append(s.Sites, h.site)
 	}
 	return s, nil

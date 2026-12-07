@@ -48,20 +48,20 @@ internal/cmd/states.go:statesEnvelope.attributes json.RawMessage = exempt: raw b
 # --- filter-then-decode: the listings the ordering fix reordered ---------------
 internal/cmd/auto.go:fetchAutomations = proven: TestAutoLsIgnoresAttributesOfEntitiesItDiscards
 internal/cmd/script.go:fetchScripts = proven: TestScriptLsIgnoresAttributesOfEntitiesItDiscards
-internal/cmd/states.go:fetchDomainStates = proven: TestStatesWithoutEntityIDStillPoisonsTheListing
+internal/cmd/states.go:fetchDomainStates ×4 = proven: TestStatesWithoutEntityIDStillPoisonsTheListing
 internal/cmd/states.go:decodeStateAttributes = proven: TestStatesDecodeErrorNamesTheEntityAndKey
 
 # --- single-record reads: the address already carries the domain ---------------
-internal/cmd/auto.go:runAutoShow = exempt: decodes one record from /api/states/<entity_id>, and every path into that id prefixes "automation." — the decoded set is the one entity rendered, so the subset holds with nothing to filter
-internal/cmd/script.go:runScriptShow = exempt: decodes one record from /api/states/<entity_id>, the entity_id resolveScriptRef resolved — the decoded set is the one entity rendered
-internal/cmd/script.go:runScriptApply = exempt: best-effort echo of the one script it just wrote, read from /api/states/script.<id> — the decoded set is that entity and nothing else
+internal/cmd/auto.go:runAutoShow ×2 = exempt: decodes one record from /api/states/<entity_id>, and every path into that id prefixes "automation." — the decoded set is the one entity rendered, so the subset holds with nothing to filter
+internal/cmd/script.go:runScriptShow ×2 = exempt: decodes one record from /api/states/<entity_id>, the entity_id resolveScriptRef resolved — the decoded set is the one entity rendered
+internal/cmd/script.go:runScriptApply ×2 = exempt: best-effort echo of the one script it just wrote, read from /api/states/script.<id> — the decoded set is that entity and nothing else
 
 # --- whole-payload reads that impose no domain schema --------------------------
 internal/cmd/ent.go:runEntLs = proven: TestEntListingsStillSeeTheColliderIsTheControl
 internal/cmd/ent.go:runEntRelated = exempt: decodes the whole payload into entityState, whose attributes are map[string]any, and reads only entity_id and state off it — no domain's schema is imposed on anything
 internal/cmd/ent_delete.go:(*entDeleteSession).read = exempt: decodes the whole payload into entityState, whose attributes are map[string]any, and reads only entity_id, state and the restored marker off it — no domain's schema is imposed on anything
-internal/cmd/ent_delete.go:entDeleteLeftBehind = exempt: decodes the whole payload into statesEnvelope, whose attributes stay raw bytes, and reads only entity_id off it — no domain's schema is imposed on anything
-internal/cmd/stats.go:(*statsSession).readOwners = exempt: decodes the whole payload into statesEnvelope, whose attributes stay raw bytes, and reads only entity_id off it (does the statistic's entity have a state) — no domain's schema is imposed on anything
+internal/cmd/ent_delete.go:entDeleteLeftBehind ×3 = exempt: decodes the whole payload into statesEnvelope, whose attributes stay raw bytes, and reads only entity_id off it — no domain's schema is imposed on anything
+internal/cmd/stats.go:(*statsSession).readOwners ×3 = exempt: decodes the whole payload into statesEnvelope, whose attributes stay raw bytes, and reads only entity_id off it (does the statistic's entity have a state) — no domain's schema is imposed on anything
 internal/cmd/dead.go:statesByEntityID = exempt: decodes the whole payload into entityState, whose attributes are map[string]any, and reads entity_id, state, last_changed and the restored flag off it — no domain's schema is imposed on anything
 internal/cmd/cc.go:componentEntityIDs = exempt: decodes the whole payload into entityState, whose attributes are map[string]any, and reads only entity_id off it to learn which registry-attributed entities are live — no domain's schema is imposed on anything
 internal/cmd/cc.go:enrichVersionsFromUpdateEntities = exempt: decodes the whole payload into entityState and reads installed_version out of the map with a type assertion, so a foreign type is a missed enrichment rather than a failed command
