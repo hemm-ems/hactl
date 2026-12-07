@@ -81,7 +81,7 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 	}
 }
 
-// The core block is the per-session cold-start budget (~1.4k tokens). Fail if
+// The core block is the per-session cold-start budget (~2.5k tokens). Fail if
 // manual edits push it well outside that envelope.
 //
 // The upper bound moved from 8192 to 8704 when H-22's contract line was added
@@ -124,10 +124,22 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // commands exist" is one an agent is told not to run. Twenty bytes on an
 // existing line; the core sat 9 bytes under the old bound, and everything
 // else about statistics lives in its family section.
+//
+// And 9568 to 10240 for the generated command index (D-363, D-376, #271). The
+// hand-kept "Full command set" had been squeezed to fit this bound and was
+// missing ten real commands under a sentence telling every caller "No other
+// commands exist" — the budget was what kept the list false. The index is now
+// generated from the tree and held to it by TestCoreCommandIndexIsTheTree, so
+// the two gates pull against each other on purpose: a new command costs its
+// verb in the core, and when that crosses this bound, someone decides whether
+// the core gives up prose or the bound moves. The index took 316 bytes; the
+// `--top` row lost a stale clause and the closing line gained the
+// `rtfm --family` pointer MCP callers now depend on (D-377). The core sat at
+// 9870 bytes when this was written.
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
-	if n < 4096 || n > 9568 {
-		t.Errorf("CoreText() is %d bytes, want 4096..9568 (~1-2k tokens)", n)
+	if n < 4096 || n > 10240 {
+		t.Errorf("CoreText() is %d bytes, want 4096..10240 (~2.5k tokens)", n)
 	}
 }
 
@@ -220,9 +232,10 @@ func TestFamilyFor(t *testing.T) {
 func TestNotesStartWithMarker(t *testing.T) {
 	// dev/tuning/inject_tokens.py identifies injected blocks by this prefix.
 	for name, note := range map[string]string{
-		"CoreNote":   CoreNote,
-		"FullNote":   FullNote,
-		"FamilyNote": FamilyNote("auto"),
+		"CoreNote":    CoreNote,
+		"FullNote":    FullNote,
+		"MCPCoreNote": MCPCoreNote,
+		"FamilyNote":  FamilyNote("auto"),
 	} {
 		if !strings.HasPrefix(note, "[hactl manual") {
 			t.Errorf("%s must start with %q: %.30q", name, "[hactl manual", note)

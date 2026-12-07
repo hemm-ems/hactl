@@ -73,7 +73,7 @@ type stateData struct {
 // new), marks it delivered, refreshes the session's sliding TTL, prunes stale
 // sessions, and persists. cacheDir=="" (instance dir unresolved) still
 // delivers but skips persistence — fail-open: a duplicate injection costs a
-// one-off ~1.4k tokens, a missed one defeats the feature.
+// one-off ~2.5k tokens, a missed one defeats the feature.
 func Claim(cacheDir, session string, mode Mode, family string, now time.Time) string {
 	if mode == ModeOff {
 		return ""

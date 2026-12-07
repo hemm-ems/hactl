@@ -47,7 +47,7 @@ func Sections() map[string]string {
 }
 
 // CoreText returns the cold-start core block: preamble plus CoreHeadings,
-// blank-line joined (~1.4k tokens).
+// blank-line joined (~2.5k tokens; budget in TestCoreTextSize, D-376).
 func CoreText() string {
 	s := Sections()
 	parts := []string{s[PreambleKey]}

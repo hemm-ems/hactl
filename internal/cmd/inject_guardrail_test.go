@@ -33,8 +33,8 @@ func TestTopLevelCommandsHaveManualCoverage(t *testing.T) {
 }
 
 // Every runnable command must appear in the manual as a real `hactl <path>`
-// usage line, not merely as a slot in the compressed "Full command set" list.
-// The compressed list names a command; only prose tells a caller what it does,
+// usage line, not merely as a slot in the core's generated command index.
+// The index names a command; only prose tells a caller what it does,
 // and the manual is the contract for LLM callers — a command listed but never
 // explained reads as an invitation to guess. Fix a failure by writing prose in
 // docs/manual.md, not by relaxing this test.
@@ -42,23 +42,41 @@ func TestEveryCommandHasManualProse(t *testing.T) {
 	rootCmd.InitDefaultHelpCmd()
 	rootCmd.InitDefaultCompletionCmd()
 
-	// The compressed listing is a table of contents, not prose. Strip it so a
+	// The generated index is a table of contents, not prose. Strip it so a
 	// command cannot satisfy this gate by being mentioned there.
-	body := docs.Manual
-	if i := strings.Index(body, "Full command set"); i >= 0 {
-		if j := strings.Index(body[i:], "No other commands exist"); j >= 0 {
-			body = body[:i] + body[i+j:]
-		}
-	}
+	body := stripCommandIndex(docs.Manual)
 
 	for _, path := range runnableCommandPaths(rootCmd) {
 		if manual.Exempt[strings.Fields(path)[0]] {
 			continue
 		}
-		if !strings.Contains(body, "hactl "+path) {
+		if !mentionsCommand(body, path) {
 			t.Errorf("command %q has no manual prose: add a `hactl %s` usage line to docs/manual.md", path, path)
 		}
 	}
+}
+
+// mentionsCommand reports whether text names `hactl <path>` as a whole
+// command: the path must end at a word boundary, so `hactl config block` is
+// not satisfied by `hactl config block-rm`, nor `hactl config file` by
+// `hactl config files` (review G: the gate used to match substrings).
+func mentionsCommand(text, path string) bool {
+	needle := "hactl " + path
+	for i := 0; ; {
+		j := strings.Index(text[i:], needle)
+		if j < 0 {
+			return false
+		}
+		end := i + j + len(needle)
+		if end == len(text) || !isPathRune(rune(text[end])) {
+			return true
+		}
+		i = end
+	}
+}
+
+func isPathRune(r rune) bool {
+	return r == '-' || r == '_' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
 }
 
 // runnableCommandPaths returns the space-joined path of every visible command
@@ -94,35 +112,26 @@ func runnableCommandPaths(root *cobra.Command) []string {
 }
 
 // The reverse of the two gates above: every command the manual NAMES exists.
-// The core's "Full command set" tells every caller "No other commands exist —
+// The core's command index tells every caller "No other commands exist —
 // never invent one", and its quick-routing table says what to run; a
 // manual-first contract commit put `policy show|check|lint` in both while the
 // binary answered `unknown command "policy"` (exit 1 — which the routed
 // command's own contract reads as "denied"). Both directions were needed: the
-// tree→manual gates were green throughout. Every FamilySections key must also
-// be a real top-level command, or the family's prose is delivered for nothing.
+// tree→manual gates were green throughout. The index is held to the tree in
+// both directions by TestCoreCommandIndexIsTheTree (it is generated, D-363);
+// this test holds the routing table — its commands and, since #271, their
+// flags — and every FamilySections key, which must be a real top-level
+// command, or the family's prose is delivered for nothing.
 func TestEveryCommandTheManualNamesExists(t *testing.T) {
 	core := docs.Manual
-	start := strings.Index(core, "Full command set")
-	end := strings.Index(core, "No other commands exist")
 	qs := strings.Index(core, "## Quick routing")
-	if start < 0 || end < start || qs < 0 || qs > start {
-		t.Fatal("the manual core has no quick-routing table followed by a \"Full command set\" … \"No other commands exist\" block — this gate has nothing to check")
-	}
-
-	listed := 0
-	for _, span := range backtickSpans(core[start:end]) {
-		for _, path := range commandSetPaths(span) {
-			assertManualPathExists(t, path, "Full command set")
-			listed++
-		}
-	}
-	if listed < 50 {
-		t.Fatalf("parsed only %d command paths from the Full command set — the parser has stopped matching the manual", listed)
+	end := strings.Index(core, indexBegin)
+	if qs < 0 || end < qs {
+		t.Fatal("the manual core has no quick-routing table followed by the command index — this gate has nothing to check")
 	}
 
 	routed := 0
-	for _, span := range quickRoutingSpans(core[qs:start]) {
+	for _, span := range quickRoutingSpans(core[qs:end]) {
 		words := leadingCommandWords(span)
 		if len(words) == 0 {
 			continue
@@ -130,6 +139,9 @@ func TestEveryCommandTheManualNamesExists(t *testing.T) {
 		found, _, err := rootCmd.Find(words)
 		if err != nil || found == rootCmd || isFamilyGroup(found) {
 			t.Errorf("quick routing names `%s`, which does not resolve to a command (err=%v)", span, err)
+		}
+		if issues := checkInvocation(rootCmd, strings.Fields(span)); len(issues) > 0 {
+			t.Errorf("quick routing names `%s`: %s", span, strings.Join(issues, "; "))
 		}
 		routed++
 	}
@@ -140,35 +152,6 @@ func TestEveryCommandTheManualNamesExists(t *testing.T) {
 	for _, fam := range manual.Families() {
 		assertManualPathExists(t, []string{fam}, "internal/manual FamilySections")
 	}
-}
-
-// commandSetPaths expands one "Full command set" entry — `label|area|floor
-// ls|create|delete`, `log [show <id>]`, `grep` — into command paths.
-func commandSetPaths(span string) [][]string {
-	words := strings.Fields(span)
-	if len(words) == 0 {
-		return nil
-	}
-	var subs []string
-	for _, w := range words[1:] {
-		w = strings.Trim(w, "[]")
-		if w == "" || strings.HasPrefix(w, "<") || strings.HasSuffix(w, ">") {
-			continue
-		}
-		subs = strings.Split(w, "|")
-		break
-	}
-	var out [][]string
-	for fam := range strings.SplitSeq(words[0], "|") {
-		if len(subs) == 0 {
-			out = append(out, []string{fam})
-			continue
-		}
-		for _, sub := range subs {
-			out = append(out, []string{fam, sub})
-		}
-	}
-	return out
 }
 
 // quickRoutingSpans returns the backtick spans of the "Run, in order" column.

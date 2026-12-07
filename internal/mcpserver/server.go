@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/hemm-ems/hactl/docs"
+	"github.com/hemm-ems/hactl/internal/manual"
 )
 
 // Options wires the MCP server to the CLI without importing internal/cmd.
@@ -30,7 +31,7 @@ type Options struct {
 	Resolve func(args []string) (Command, error)
 	// AllowWrites permits mutating commands.
 	AllowWrites bool
-	// NoManualInject disables prepending the manual to the first tool
+	// NoManualInject disables appending the manual's core to the first tool
 	// result of the session (the default self-teaching mechanism; clients
 	// that inject hactl://manual themselves can turn it off).
 	NoManualInject bool
@@ -130,12 +131,13 @@ func toolDescription(opts Options) string {
 		"(windows above 7d need --allow-heavy on changes, auto ls and script ls; " +
 		"ent ls --dead and device ls --dead need it above 7d or 100 history requests).\n\n")
 	if opts.NoManualInject {
-		b.WriteString("Start by running 'rtfm' once: it prints the full manual of all commands and is also " +
-			"available as the MCP resource hactl://manual.\n\n")
+		b.WriteString("Start by running 'rtfm --core' once: it prints the manual's core — every command, " +
+			"the routing table and the conventions. A family's how-to: 'rtfm --family <name>'; the full " +
+			"manual: 'rtfm' or the MCP resource hactl://manual.\n\n")
 	} else {
-		b.WriteString("The full manual is delivered together with your first tool result — read it before " +
-			"interpreting anything; it documents every command, flag, and workflow. " +
-			"(Also available on demand via 'rtfm' or the MCP resource hactl://manual.)\n\n")
+		b.WriteString("The manual's core is delivered after the answer of your first tool call — read it before " +
+			"your next call; it lists every command and the conventions. A family's how-to: " +
+			"'rtfm --family <name>'; the full manual: 'rtfm' or the MCP resource hactl://manual.\n\n")
 	}
 	if opts.AllowWrites {
 		b.WriteString("Writes are ENABLED: mutating commands (svc call, auto apply/create/delete, script apply, ...) " +
@@ -159,9 +161,10 @@ func toolDescription(opts Options) string {
 }
 
 func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
-	// Per-server session state: the first tool result carries the manual so
-	// the agent self-teaches without spending a round on rtfm (measured best
-	// delivery mechanism, see docs/llm-tuning.md). Guarded by runMu.
+	// Per-server session state: the first tool result carries the manual's
+	// core so the agent self-teaches without spending a round on rtfm
+	// (measured best delivery mechanism, see docs/llm-tuning.md). Guarded by
+	// runMu.
 	manualDelivered := opts.NoManualInject
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in toolInput) (*mcp.CallToolResult, any, error) {
 		tokens, err := shlex.Split(in.Command)
@@ -215,28 +218,23 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 		if errBuf.Len() > 0 {
 			extra = append(extra, &mcp.TextContent{Text: errBuf.String()})
 		}
+		out = answerText(out, runErr)
 		if !manualDelivered {
-			// First result of the session: prepend the manual (unless the
-			// call was rtfm — its output already is the manual). Injected
-			// even on errors: that's when the agent needs the manual most —
-			// and then the error's first line leads the item, because the
-			// error that ends it comes after the whole manual (D-345, #253).
+			// First result of the session: the manual's core follows the
+			// answer (D-363, D-377) — not the whole manual before it, which
+			// was 311 KB and put the answer where a client capping tool
+			// output cuts. Injected on errors too: that is when the agent
+			// needs it most, and the error, being the answer, leads (D-345).
+			// An rtfm that printed the core already is the delivery.
 			manualDelivered = true
-			if path != "hactl rtfm" {
-				out = errorLead(runErr) + "[hactl manual — delivered once with this first tool result. Use it for every " +
-					"subsequent command, flag, and workflow decision.]\n\n" + docs.Manual +
-					"\n\n=== RESULT of '" + in.Command + "' ===\n" + out
+			if path != "hactl rtfm" || !rtfmPrintsCore(tokens) {
+				out += "\n\n" + manual.MCPCoreNote + "\n\n" + manual.CoreText()
 			}
 		}
 		if runErr != nil {
-			// The root command silences errors; surface them here, keeping
-			// any partial output the command produced.
-			if out != "" && !strings.HasSuffix(out, "\n") {
-				out += "\n"
-			}
 			return &mcp.CallToolResult{
 				IsError: true,
-				Content: append([]mcp.Content{&mcp.TextContent{Text: out + "error: " + runErr.Error()}}, extra...),
+				Content: append([]mcp.Content{&mcp.TextContent{Text: out}}, extra...),
 			}, nil, nil
 		}
 		return &mcp.CallToolResult{
@@ -245,16 +243,34 @@ func toolHandler(opts Options) mcp.ToolHandlerFor[toolInput, any] {
 	}
 }
 
-// errorLead is the line a result carrying the manual starts with when the
-// command failed — the error's first line, saying the manual follows — and ""
-// when it did not (D-345). It is the CLI's lead (internal/cmd errorLead) in the
-// same words; this package does not import internal/cmd.
-func errorLead(err error) string {
-	if err == nil {
-		return ""
+// answerText is a call's answer: what the command printed, then — the root
+// command silences errors, so they surface here — `error: <full error>` when
+// it failed, keeping any partial output.
+func answerText(out string, runErr error) string {
+	if runErr == nil {
+		return out
 	}
-	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
-	return "error: " + line + " (manual follows)\n\n"
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	return out + "error: " + runErr.Error()
+}
+
+// rtfmPrintsCore reports whether an rtfm command line prints the manual's
+// core: plain `rtfm` prints the whole manual and `--core` the core, while
+// `--family`, `--reference`, `--families` and `--skill` alone print none of it.
+func rtfmPrintsCore(tokens []string) bool {
+	subset := false
+	for _, t := range tokens {
+		name, _, _ := strings.Cut(t, "=")
+		switch name {
+		case "--core":
+			return true
+		case "--family", "--reference", "--families", "--skill":
+			subset = true
+		}
+	}
+	return !subset
 }
 
 // dirFlagValues returns the value of every `--dir X` and `--dir=X` anywhere

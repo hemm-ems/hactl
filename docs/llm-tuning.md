@@ -340,6 +340,9 @@ modes: `full` ≈ today's MCP injection, `off`+rtfm-docstring-hint ≈
   the first token of the `command` string) stays LOW PRIORITY per Jan —
   when it happens, `internal/manual` (Session 4) already has the
   sectioning/state pieces.
+  2026-12-06 (D-363, D-377): `hactl mcp` now appends the core after the
+  first answer; family how-tos are fetched on request (`rtfm --family`),
+  not keyed on the command automatically. Not yet measured in dev/tuning.
 - e01: unchanged. Next idea after routing table did not confirm: put the
   sweep sequence in the *system* prompt for chat-style agents, or accept
   6-call budget.

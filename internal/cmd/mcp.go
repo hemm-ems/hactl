@@ -19,9 +19,11 @@ Read-only by default: mutating commands (svc call, auto apply, script apply, cre
 are rejected unless started with --allow-writes. The server is pinned to one
 instance per process; pass --dir to select it explicitly.
 
-The first tool result of a session includes the full manual so agents
-self-teach without an extra round trip; disable with --no-manual-inject if
-your client provides hactl://manual itself.
+The first tool result of a session carries, after the command's answer, the
+manual's core — every command, the routing table, the conventions — so agents
+self-teach without an extra round trip; a family's how-to comes from
+'rtfm --family <name>'. Disable with --no-manual-inject if your client
+provides hactl://manual itself.
 
 Example client registration:
 
@@ -50,6 +52,6 @@ func mcpOptions() mcpserver.Options {
 
 func init() {
 	mcpCmd.Flags().BoolVar(&flagMCPAllowWrites, "allow-writes", false, "permit mutating commands over MCP")
-	mcpCmd.Flags().BoolVar(&flagMCPNoManualInject, "no-manual-inject", false, "do not prepend the manual to the first tool result")
+	mcpCmd.Flags().BoolVar(&flagMCPNoManualInject, "no-manual-inject", false, "do not append the manual's core to the first tool result")
 	rootCmd.AddCommand(mcpCmd)
 }

@@ -67,7 +67,7 @@ the *worst* delivery mode. When hactl detects an agent-shaped caller (both
 stdout and stderr captured), it delivers [the manual](manual.md) on stderr,
 progressively:
 
-- the **core** (routing table, conventions, flags, ~1.4k tokens) arrives
+- the **core** (every command, routing table, conventions, flags, ~2.5k tokens) arrives
   with the result of the session's first hactl command;
 - each command family's how-to arrives with the first command of that
   family;
