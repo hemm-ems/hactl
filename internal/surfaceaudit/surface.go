@@ -510,6 +510,15 @@ func (r Result) Report() string {
 	case len(r.Debt) > r.Ceiling:
 		fmt.Fprintf(&b, "\ndebt %d exceeds the ceiling of %d. Prove a site, or raise the\n", len(r.Debt), r.Ceiling)
 		fmt.Fprintf(&b, "'%s<n>' line in %s on purpose:\n", ceilingPrefix, r.Surface+".manifest")
+	case len(r.Debt) < r.Ceiling && (len(r.Stale) > 0 || len(r.Unclassified) > 0):
+		// A stale debt row no longer counts, but it may be the row a recount
+		// carries forward or a site that moved: "lower it" here would
+		// contradict the advice above (#283 review, P3).
+		fmt.Fprintf(&b, "\nthe ceiling of %d is above the %d debt row(s) this surface carries now — settle\n", r.Ceiling, len(r.Debt))
+		b.WriteString("the rows above first, then set the ceiling to the debt count they leave (D-374)\n")
+		if len(r.Debt) > 0 {
+			b.WriteString("outstanding debt on this surface:\n")
+		}
 	case len(r.Debt) < r.Ceiling:
 		fmt.Fprintf(&b, "\nthe ceiling of %d is above the %d debt row(s) this surface carries. A ceiling is the\n", r.Ceiling, len(r.Debt))
 		fmt.Fprintf(&b, "live debt count, never headroom (D-374) — lower it: '%s%d' in %s\n", ceilingPrefix, len(r.Debt), r.Surface+".manifest")

@@ -252,13 +252,17 @@ Without the backup the previous config is unrecoverable, so `auto rollback`
 would have nothing to restore; warning and writing anyway traded the user's
 only undo for a log line that `HACTL_LOG_LEVEL` routinely hides.
 
-Scope, as the code stands: four commands write an automation through the
+Scope, as the code stands: six commands write an automation through the
 companion — `auto apply` (`Writer.ApplyContent`), `auto rollback`/`rollback`
-(`Writer.Rollback`), `auto create` and `auto delete`. Only `auto apply` takes
-hactl's per-automation backup, the one `auto rollback` restores; the other
-three rely on the companion's own backup of the file before it is changed
-(companion C-5). Nothing in this repository derives the set of automation
-writes, so the law is debt in `dev/surfaces/invariant.manifest` (D-374).
+(`Writer.Rollback`), `auto create`, `auto delete`, and the two that rewrite a
+reference wherever it stands, `automations.yaml` included, through
+`/v1/ref/replace`: `ref replace --confirm` and `ent rename --confirm` (its
+reference sweep, `addRenameReferences` in `internal/cmd/ent.go`). Only `auto
+apply` takes hactl's per-automation backup, the one `auto rollback` restores;
+the other five rely on the companion's own backup of the file before it is
+changed (companion C-5). Nothing in this repository derives the set of
+automation writes, so the law is debt in `dev/surfaces/invariant.manifest`
+(D-374, revised 2026-12-07).
 
 - Enforced by: `internal/writer/writer_test.go`
   (`TestWriter_Apply_BackupFailureAborts`)

@@ -18,7 +18,7 @@ import (
 )
 
 // ============================================================================
-// Policy addressing — the oracles behind the two NEEDS-ORACLE markers in
+// Policy addressing — the oracles behind the two oracle markers once in
 // dev/surfaces/policy.manifest (permission policy, phase 2). Both answered
 // yes against HA 2026.10.4; the markers are resolved as D-83 and D-84 in
 // docs/decisions.md.

@@ -39,8 +39,10 @@ var (
 	// of them must be the canonical heading above, or the law it introduces
 	// is invisible to the invariant surface — a review probe added
 	// `## H-30: …` with no manifest row and every gate stayed green (lane D,
-	// M8b).
-	lawHeading = regexp.MustCompile(`^\s{0,3}#{1,6}\s*H\s*-?\s*\d`)
+	// M8b). Case and emphasis do not change that (#283 review, P3):
+	// `## h-30 — …`, `## **H-30** — …`, and a bold line standing in for a
+	// heading, `**H-30 — …**`, are each a law nothing would gate.
+	lawHeading = regexp.MustCompile(`(?i)^\s{0,3}(?:#{1,6}[\s*_]*|(?:\*\*|__)\s*)H\s*-?\s*\d`)
 	// repoPath is a path an "Enforced by:" list names, rooted at one of the
 	// repository's top-level directories. The roots are listed rather than
 	// read from disk, so a citation whose first segment is itself a typo

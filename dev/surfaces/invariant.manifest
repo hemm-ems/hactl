@@ -55,9 +55,10 @@ H-6 = exempt: a property of the backup naming scheme itself, which exists in exa
 
 # --- debt: stated as a universal, enforced by an enumeration ------------------
 # H-5 was exempt as "one write path" (review 2026-12-06, lane D, finding 9):
-# four commands write an automation, and only `auto apply` takes hactl's backup;
-# rollback, create and delete rely on the companion's C-5 file backup (D-374).
-H-5 = debt: four commands write an automation through the companion; only auto apply takes hactl's backup before its write, and auto rollback, auto create and auto delete rely on the companion's C-5 file backup — nothing here derives the set of automation writes
+# six commands write an automation, and only `auto apply` takes hactl's backup;
+# rollback, create, delete, `ref replace --confirm` and `ent rename --confirm`
+# rely on the companion's C-5 file backup (D-374, revised 2026-12-07).
+H-5 = debt: six commands write an automation through the companion; only auto apply takes hactl's backup before its write, and auto rollback, auto create, auto delete, ref replace --confirm and ent rename --confirm rely on the companion's C-5 file backup — nothing here derives the set of automation writes
 H-8 = debt: twenty-six cited tests, all naming particular commands; nothing derives the set of commands that report an area
 H-9 = debt: the law covers every lookup key hactl uses, and the citations enumerate the ones that were wrong once
 H-11 = debt: the law covers every count hactl prints, and the citations name the counts that were found wrong rather than the set of counts

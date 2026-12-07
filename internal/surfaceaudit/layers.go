@@ -4,13 +4,16 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
-
-	"golang.org/x/tools/go/packages"
 )
 
 // ---------------------------------------------------------------------------
@@ -72,13 +75,6 @@ var ImportLayers = []Layer{
 	}},
 }
 
-// layerBuilds are the build configurations whose import edges are checked:
-// the untagged build on the host and on Windows (a release target with its
-// own files), and every tag a test tier compiles with.
-var layerBuilds = []struct{ goos, tags string }{
-	{"", ""}, {"windows", ""}, {"", "integration"}, {"", "companion"}, {"", "companion_discovery"}, {"", "livefire"},
-}
-
 // ImportLayerViolations checks root's module against a layer table and returns
 // every unclassified package, every table entry that names no package, and
 // every import edge the table forbids.
@@ -100,17 +96,15 @@ func ImportLayerViolations(root string, layers []Layer) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	edges, err := moduleImports(root, module)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
-	for _, b := range layerBuilds {
-		edges, loadErr := moduleImports(root, module, b.goos, b.tags)
-		if loadErr != nil {
-			return nil, loadErr
-		}
-		for _, e := range edges {
-			if v := forbiddenEdge(e[0], e[1], layerOf); v != "" && !seen[v] {
-				seen[v] = true
-				out = append(out, v)
-			}
+	for _, e := range edges {
+		if v := forbiddenEdge(e, layerOf); v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
 		}
 	}
 	sort.Strings(out)
@@ -140,29 +134,47 @@ func unplacedPackages(root string, layerOf map[string]Layer) ([]string, error) {
 	return out, nil
 }
 
-// moduleImports lists every non-test import edge between two packages of the
-// module in one build configuration, module-relative.
-func moduleImports(root, module, goos, tags string) ([][2]string, error) {
-	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedImports, Dir: root, Env: os.Environ()}
-	if goos != "" {
-		cfg.Env = append(cfg.Env, "GOOS="+goos)
-	}
-	if tags != "" {
-		cfg.BuildFlags = []string{"-tags=" + tags}
-	}
-	pkgs, err := packages.Load(cfg, "./...")
+// edge is one import of a module package by a non-test file of another.
+type edge struct {
+	from, to string
+	file     string // module-relative, for the report
+}
+
+// moduleImports lists every import of a module package by a non-test .go file
+// of the module, read from the file itself with its build constraint ignored
+// (D-373, revised 2026-12-07). Loading the module per build configuration
+// checked only the configurations somebody listed: a file under a new tag, or
+// one constrained to an OS the gate does not run on, compiled into some build
+// and was never seen. An import is in the product the moment any build can
+// compile the file, so every file counts, whatever its constraint says.
+func moduleImports(root, module string) ([]edge, error) {
+	dirs, err := goFilesByDir(root)
 	if err != nil {
-		return nil, fmt.Errorf("listing the module's packages (GOOS=%q tags=%q): %w", goos, tags, err)
+		return nil, err
 	}
-	var out [][2]string
-	for _, p := range pkgs {
-		from, ok := strings.CutPrefix(p.PkgPath, module+"/")
-		if !ok {
-			continue
-		}
-		for imp := range p.Imports {
-			if to, inModule := strings.CutPrefix(imp, module+"/"); inModule {
-				out = append(out, [2]string{from, to})
+	fset := token.NewFileSet()
+	var out []edge
+	for dir, files := range dirs {
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue // a test may link a rig
+			}
+			rel := dir + "/" + name
+			if dir == "." {
+				rel = name
+			}
+			f, parseErr := parser.ParseFile(fset, filepath.Join(root, filepath.FromSlash(rel)), nil, parser.ImportsOnly)
+			if parseErr != nil {
+				return nil, fmt.Errorf("reading the imports of %s: %w", rel, parseErr)
+			}
+			for _, spec := range f.Imports {
+				imp, unquoteErr := strconv.Unquote(spec.Path.Value)
+				if unquoteErr != nil {
+					return nil, fmt.Errorf("%s: import %s: %w", rel, spec.Path.Value, unquoteErr)
+				}
+				if to, inModule := strings.CutPrefix(imp, module+"/"); inModule {
+					out = append(out, edge{from: dir, to: to, file: rel})
+				}
 			}
 		}
 	}
@@ -170,7 +182,8 @@ func moduleImports(root, module, goos, tags string) ([][2]string, error) {
 }
 
 // forbiddenEdge says why the table forbids from importing to, or "".
-func forbiddenEdge(from, to string, layerOf map[string]Layer) string {
+func forbiddenEdge(e edge, layerOf map[string]Layer) string {
+	from, to := e.from, e.to
 	fl, fromKnown := layerOf[from]
 	tl, toKnown := layerOf[to]
 	if !fromKnown || !toKnown || fl.Rank == TestSupport {
@@ -178,9 +191,9 @@ func forbiddenEdge(from, to string, layerOf map[string]Layer) string {
 	}
 	switch {
 	case tl.Rank == TestSupport:
-		return fmt.Sprintf("%s (%s) imports %s, a test-support package — the product may not link a rig or a gate", from, fl.Name, to)
+		return fmt.Sprintf("%s (%s) imports %s, a test-support package — the product may not link a rig or a gate (%s)", from, fl.Name, to, e.file)
 	case tl.Rank > fl.Rank:
-		return fmt.Sprintf("%s (%s, rank %d) imports %s (%s, rank %d), a layer above it", from, fl.Name, fl.Rank, to, tl.Name, tl.Rank)
+		return fmt.Sprintf("%s (%s, rank %d) imports %s (%s, rank %d), a layer above it (%s)", from, fl.Name, fl.Rank, to, tl.Name, tl.Rank, e.file)
 	}
 	return ""
 }
@@ -204,37 +217,43 @@ func modulePath(root string) (string, error) {
 	return "", errors.New("go.mod has no module line")
 }
 
-// packageDirs is every module-relative directory holding a .go file, test
-// files and build-tagged files included: the set the table must cover is
-// every package anybody can write, not the ones one build compiles.
-func packageDirs(root string) ([]string, error) {
-	set := map[string]bool{}
+// goFilesByDir maps every module-relative directory holding a .go file to the
+// names of its .go files, test files and constrained files included — the
+// files the go tool ignores (a leading "_" or ".") aside.
+func goFilesByDir(root string) (map[string][]string, error) {
+	out := map[string][]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		name := d.Name()
 		if d.IsDir() {
-			if path != root && (skipDirs[d.Name()] || strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_")) {
+			if path != root && (skipDirs[name] || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if strings.HasSuffix(d.Name(), ".go") {
-			rel, relErr := filepath.Rel(root, filepath.Dir(path))
-			if relErr != nil {
-				return relErr
-			}
-			set[filepath.ToSlash(rel)] = true
+		if !strings.HasSuffix(name, ".go") || strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") {
+			return nil
 		}
+		rel, relErr := filepath.Rel(root, filepath.Dir(path))
+		if relErr != nil {
+			return relErr
+		}
+		dir := filepath.ToSlash(rel)
+		out[dir] = append(out[dir], name)
 		return nil
 	})
+	return out, err
+}
+
+// packageDirs is every module-relative directory holding a .go file, test
+// files and build-constrained files included: the set the table must cover is
+// every package anybody can write, not the ones one build compiles.
+func packageDirs(root string) ([]string, error) {
+	dirs, err := goFilesByDir(root)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(set))
-	for d := range set {
-		out = append(out, d)
-	}
-	sort.Strings(out)
-	return out, nil
+	return slices.Sorted(maps.Keys(dirs)), nil
 }

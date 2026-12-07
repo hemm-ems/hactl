@@ -180,6 +180,29 @@ func TestCeilingAboveTheDebtIsRed(t *testing.T) {
 	}
 }
 
+// TestCeilingAdviceWaitsForTheRowsAbove — #283 review, P3: a debt row whose
+// count changed is stale until its key is renamed, so the live debt drops
+// below the ceiling. "lower it" would then contradict "carry the row forward";
+// the report says to settle the rows first, and stays red.
+func TestCeilingAdviceWaitsForTheRowsAbove(t *testing.T) {
+	root := writeManifest(t, "#ceiling 1\nf.go:run ×2 = "+longReason("debt")+"\n")
+	m, err := surfaceaudit.LoadManifest(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := surfaceaudit.Check(siteSurface("f.go:run ×3"), m, allProofsExist)
+	if !res.Failed() || len(res.Recounted) != 1 {
+		t.Fatalf("want a red recount, got failed=%v recounted=%d", res.Failed(), len(res.Recounted))
+	}
+	report := res.Report()
+	if strings.Contains(report, "lower it") {
+		t.Errorf("the report asks to lower the ceiling while the debt row is being carried forward:\n%s", report)
+	}
+	if !strings.Contains(report, "settle") {
+		t.Errorf("the report does not say the ceiling waits for the rows above:\n%s", report)
+	}
+}
+
 // TestRecountedSiteAsksForAReasonNotADeletion — review 2026-12-06 of #281
 // (P3): a function keyed `×2` that grows a third walk, or loses one to a
 // helper, is one site whose count changed. The gate is red either way (D-371);

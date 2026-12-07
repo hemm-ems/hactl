@@ -12,8 +12,9 @@ import (
 func m(s string) string { return strings.ReplaceAll(s, "@", "") }
 
 // TestEverySpellingOfAMarkerIsFound — review 2026-12-06, lane D, M21b–d: the
-// lint was `git grep "NEEDS ORACLE"`, so a lower-case marker, a hyphenated one
-// and one wrapped across two comment lines all passed it. Each is the same
+// lint was a case-sensitive grep for the upper-case words joined by one space,
+// so a lower-case marker, a hyphenated one and one wrapped across two comment
+// lines all passed it. Each is the same
 // unverified assumption, and each must block.
 func TestEverySpellingOfAMarkerIsFound(t *testing.T) {
 	for _, tc := range []struct {
@@ -29,11 +30,25 @@ func TestEverySpellingOfAMarkerIsFound(t *testing.T) {
 		{"wrapped in a yaml comment", "# [needs@\n#   oracle: is the add-on's /config one filesystem?]", 1},
 		{"no question", "// [NEEDS@  ORACLE]", 1},
 		{"unbracketed with a question", "NEEDS@ ORACLE: is current integral?", 1},
-		{"a mention of the syntax", "markers are written as `[NEEDS@ ORACLE: …]` text", 0},
-		{"a mention with three dots", "# [NEEDS@ ORACLE: ...] marker", 0},
+		{"a lower-case mention of the syntax", "markers are written as `[needs@ oracle: …]` text", 0},
+		{"a lower-case mention with three dots", "# [needs@ oracle: ...] marker", 0},
 		{"struck through, resolved", "- ~~`[NEEDS@ ORACLE: which entity emits it?]`~~ ANSWERED", 0},
-		{"running prose", "// the oracles behind the two NEEDS@-ORACLE markers in SPEC-x.md", 0},
+		{"lower-case running prose", "// the oracles behind the two needs@-oracle markers in SPEC-x.md", 0},
 		{"ordinary English", "this needs an oracle before it merges", 0},
+		// #283 review, P2-2: the old grep caught every upper-case use, and the
+		// shape rule alone let these through. The upper-case spelling is a
+		// marker wherever it stands; other casings count in a widened shape.
+		{"bold inside brackets", "[**NEEDS@ ORACLE**: does HA return 404 here?]", 1},
+		{"bold, no brackets", "**NEEDS@ ORACLE**: does HA return 404 here?", 1},
+		{"in parentheses", "(NEEDS@ ORACLE) does HA return 404 here?", 1},
+		{"em dash", "NEEDS@ ORACLE — does HA return 404 here?", 1},
+		{"a TODO tag, lower case", "// TODO(needs@-oracle): does HA return 404 here?", 1},
+		{"bare upper case", "NEEDS@ ORACLE does HA return 404 here?", 1},
+		{"singular", "[NEED@ ORACLE: does HA return 404 here?]", 1},
+		{"in backticks", "`NEEDS@ ORACLE`: does HA return 404 here?", 1},
+		{"upper-case running prose", "// the two NEEDS@-ORACLE markers in SPEC-x.md", 1},
+		{"an upper-case mention of the syntax", "markers are written as `[NEEDS@ ORACLE: …]`", 1},
+		{"lower case before an em dash", "needs@ oracle — does HA return 404 here?", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hits := find("f", []byte(m(tc.src)))

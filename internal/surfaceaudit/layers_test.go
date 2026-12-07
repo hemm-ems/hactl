@@ -50,8 +50,10 @@ var fixtureLayers = []surfaceaudit.Layer{
 // TestImportLayerGateGoesRed — each forbidden shape, injected into a module
 // that passes, is reported, and only it: a transport importing a domain
 // package, product code importing a test-support package (a test file of the
-// product may), a domain package importing the command layer, a package
-// nobody placed, and a table naming a package that is gone.
+// product may) — under any build constraint, a tag no tier builds and an OS
+// the gate does not run on included (#283 review, P2-1) — a domain package
+// importing the command layer, a package nobody placed, and a table naming a
+// package that is gone.
 func TestImportLayerGateGoesRed(t *testing.T) {
 	check := func(files map[string]string, layers []surfaceaudit.Layer) []string {
 		t.Helper()
@@ -82,6 +84,18 @@ func TestImportLayerGateGoesRed(t *testing.T) {
 			"internal/realdata/realdata.go": "package realdata\n",
 			"internal/cmd/rig.go":           "//go:build livefire\n\npackage cmd\n\nimport _ \"example.com/fx/internal/realdata\"\n",
 		}, "internal/cmd (command) imports internal/realdata, a test-support package"},
+		{"a file under a tag no tier builds imports test support", map[string]string{
+			"internal/realdata/realdata.go": "package realdata\n",
+			"internal/cmd/zz_wg.go":         "//go:build wg\n\npackage cmd\n\nimport _ \"example.com/fx/internal/realdata\"\n",
+		}, "internal/cmd (command) imports internal/realdata, a test-support package"},
+		{"a file for another OS imports test support", map[string]string{
+			"internal/realdata/realdata.go": "package realdata\n",
+			"internal/cmd/rig_plan9.go":     "package cmd\n\nimport _ \"example.com/fx/internal/realdata\"\n",
+		}, "internal/cmd (command) imports internal/realdata, a test-support package"},
+		{"a linux-only transport file imports domain", map[string]string{
+			"internal/haapi/up.go":        "//go:build linux\n\npackage haapi\n\nimport _ \"example.com/fx/internal/analyze\"\n",
+			"internal/analyze/analyze.go": "package analyze\n",
+		}, "internal/haapi (transport, rank 2) imports internal/analyze (domain, rank 3), a layer above it"},
 		{"domain imports cmd", map[string]string{
 			"internal/dash/dash.go": "package dash\n\nimport _ \"example.com/fx/internal/cmd\"\n",
 		}, "internal/dash (domain, rank 3) imports internal/cmd (command, rank 4), a layer above it"},

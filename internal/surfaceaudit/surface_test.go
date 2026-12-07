@@ -245,6 +245,11 @@ func TestALawUnderAHeadingThatDoesNotParseIsAnError(t *testing.T) {
 		"##H-30 — Every widget is frobnicated",
 		"### H-30 — Every widget is frobnicated",
 		"## H30 — Every widget is frobnicated",
+		// #283 review, P3: case and emphasis.
+		"## h-30 — Every widget is frobnicated",
+		"## **H-30** — Every widget is frobnicated",
+		"**H-30 — Every widget is frobnicated**",
+		"__H-30 — Every widget is frobnicated__",
 	} {
 		root := writeInvariants(t, "# Invariants\n\n## H-1 — A law\n\n"+heading+"\n\n- Enforced by: nothing yet\n")
 		if _, err := surfaceaudit.ParseInvariants(root); err == nil || !strings.Contains(err.Error(), "frobnicated") {

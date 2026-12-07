@@ -8,22 +8,28 @@
 // the checkout, where the markers of a feature that has not opened its branch
 // yet live (D-375).
 //
-// The lint used to be `git grep "NEEDS ORACLE"`: exact and case-sensitive, so
-// `[needs oracle: …]`, `[NEEDS-ORACLE: …]` and a marker wrapped across two
-// comment lines all merged (review 2026-12-06, lane D, M21b–d). A marker is now
-// any spelling of the two words — any case, joined by spaces, hyphens,
-// underscores or nothing, and across a line break with the next line's comment
-// leader (`//`, `#`, `*`, `>`) between them — in the marker's shape: opened by
-// `[`, or followed by the `:` that introduces its question or the `]` that
-// closes it. The two words in running prose ("the two … markers in this file")
-// are a reference to the convention, not an assumption. Two marker-shaped
-// spellings are not markers either:
+// The lint used to be a case-sensitive grep for the upper-case words joined by
+// one space, so the lower-case spelling, the hyphenated one and one wrapped
+// across two comment lines all merged (review 2026-12-06, lane D, M21b–d). The
+// grammar now (D-375, revised 2026-12-07 after the #283 review):
 //
-//   - a mention of the syntax, whose question is only an ellipsis
-//     (`[NEEDS ORACLE: …]`, `[NEEDS ORACLE: ...]`), as prose describing the
-//     convention writes it;
-//   - a struck-through marker (`~~[NEEDS ORACLE: …]~~`), the convention the
-//     workspace mini-specs use to keep a resolved question beside its answer.
+//   - The two words in upper case — NEED or NEEDS, then ORACLE — joined by
+//     anything the separator class allows (spaces, a line break and the next
+//     line's comment leader, hyphens, underscores, emphasis asterisks,
+//     backticks, or nothing) are always a marker, whatever surrounds them.
+//     That is everything the old grep caught and more: the upper-case form is
+//     the convention's own spelling, and prose that means the convention says
+//     "oracle marker" instead.
+//   - Any other casing is a marker in the marker's shape: with emphasis and
+//     backticks set aside, opened by `[` or `(`, or followed by `:`, `]`, `)`
+//     or an em dash. In running prose ("this needs an oracle") the words are
+//     English, not an assumption. A question that is only an ellipsis is a
+//     mention of the syntax, not a question.
+//   - A struck-through marker (`~~…~~` on its line) is resolved — the
+//     convention the workspace mini-specs use to keep a question beside its
+//     answer — in any casing.
+//
+// The files that define the convention (Makefile, AGENTS.md) are not read.
 package main
 
 import (
@@ -42,10 +48,17 @@ import (
 )
 
 // marker matches the two words in any spelling a person might type. The
-// separator class is whitespace (a line break included), hyphen and
-// underscore, plus the comment leaders a wrapped marker picks up on its second
-// line.
-var marker = regexp.MustCompile(`(?i)\bneeds[\s\-_/#*>]*oracle\b`)
+// separator class is whitespace (a line break included), hyphen, underscore,
+// emphasis and backticks, plus the comment leaders a wrapped marker picks up
+// on its second line.
+var marker = regexp.MustCompile("(?i)\\bneeds?[\\s\\-_/#*>`]*oracle\\b")
+
+// separators is what marker allows between the two words.
+var separators = regexp.MustCompile("[\\s\\-_/#*>`]+")
+
+// decoration is the emphasis and code markup around a marker that does not
+// change what it is.
+const decoration = " \t*_`"
 
 // exempt are the files that state the convention itself.
 var exempt = map[string]bool{"Makefile": true, "AGENTS.md": true}
@@ -64,7 +77,10 @@ func find(name string, data []byte) []hit {
 	}
 	var out []hit
 	for _, loc := range marker.FindAllIndex(data, -1) {
-		if !shaped(data, loc) || mention(data[loc[1]:]) || struck(data, loc[0]) {
+		if struck(data, loc[0]) {
+			continue
+		}
+		if !upper(data[loc[0]:loc[1]]) && (!shaped(data, loc) || mention(data[loc[1]:])) {
 			continue
 		}
 		line := 1 + bytes.Count(data[:loc[0]], []byte("\n"))
@@ -78,21 +94,32 @@ func find(name string, data []byte) []hit {
 	return out
 }
 
-// shaped reports whether the two words at loc are in the marker's shape:
-// opened by `[`, or followed by `:` or `]`.
+// upper reports whether the two words are the convention's own upper-case
+// spelling, which is a marker wherever it stands.
+func upper(words []byte) bool {
+	w := separators.ReplaceAllString(string(words), "")
+	return w == "NEEDS"+"ORACLE" || w == "NEED"+"ORACLE" // split, or this line is a marker
+}
+
+// shaped reports whether the two words at loc are in the marker's shape, with
+// emphasis and backticks set aside: opened by `[` or `(`, or followed by `:`,
+// `]`, `)` or an em dash.
 func shaped(data []byte, loc []int) bool {
-	before := bytes.TrimRight(data[:loc[0]], " \t")
-	if len(before) > 0 && before[len(before)-1] == '[' {
+	before := bytes.TrimRight(data[:loc[0]], decoration)
+	if len(before) > 0 && (before[len(before)-1] == '[' || before[len(before)-1] == '(') {
 		return true
 	}
-	after := bytes.TrimLeft(data[loc[1]:], " \t")
-	return len(after) > 0 && (after[0] == ':' || after[0] == ']')
+	after := bytes.TrimLeft(data[loc[1]:], decoration)
+	if bytes.HasPrefix(after, []byte("—")) {
+		return true
+	}
+	return len(after) > 0 && (after[0] == ':' || after[0] == ']' || after[0] == ')')
 }
 
 // mention reports whether the text after the two words is a question that is
 // only an ellipsis: the syntax being described, not a question being asked.
 func mention(rest []byte) bool {
-	r := bytes.TrimLeft(rest, " \t")
+	r := bytes.TrimLeft(rest, decoration)
 	if len(r) == 0 || r[0] != ':' {
 		return false
 	}

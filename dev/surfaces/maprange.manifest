@@ -48,8 +48,7 @@ internal/hatest/recorder.go:knownSchemaVersions = exempt: collects the schema ve
 internal/cmd/policy_typed.go:scriptCreatePlan = exempt: a single-key map, length-guarded (len(top) == 1) before the walk, which reads its one key
 internal/surfaceaudit/boolcell.go:handRolledBoolWords = exempt: collects the identifiers assigned more than one bool word and sort.Strings-es the slice before returning it, so the site keys a manifest is written against never move
 internal/jsonwalk/jsonwalk.go:sortedKeys = exempt: this IS a canonicalizer — it collects keys and sort.Strings them so every YAML/JSON walk visits children in one order
-internal/surfaceaudit/layers.go:moduleImports = exempt: collects import edges into a slice; every violation built from them is deduplicated and sort.Strings-ed by ImportLayerViolations before a test reports it
-internal/surfaceaudit/layers.go:packageDirs = exempt: the directory set is copied into a slice that is sort.Strings-ed before it is returned
+internal/surfaceaudit/layers.go:moduleImports = exempt: walks the files-by-directory map to collect import edges into a slice; every violation built from them is deduplicated and sort.Strings-ed by ImportLayerViolations before a test reports it
 internal/surfaceaudit/layers.go:unplacedPackages = exempt: appends stale-entry messages that ImportLayerViolations sort.Strings-es before a test reports them
 internal/surfaceaudit/surface.go:Check ×3 = exempt: three walks of the manifest's entries and of the stale keys grouped by base; each builds a lookup map or appends to Stale or Recounted, and both are sorted before the report renders (a base's group is used only when it holds one key)
 internal/testaudit/assertions.go:scanDir = exempt: ScanRepo sorts the combined tests by file and line before any caller reads them

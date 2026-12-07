@@ -76,7 +76,12 @@ check-markers:
 # before its branch exists, deliberately (D-375). Run it before opening a
 # feature branch from a spec, and before a release. Where there is no
 # workspace (CI, a standalone clone) it says so and passes.
-WORKSPACE ?= ..
+#
+# The workspace is the directory holding the main checkout, found through the
+# git directory every worktree shares — `..` from a worktree under _wt/ is _wt/
+# itself, which holds no spec, so the check passed there without reading one
+# (#283 review, P3).
+WORKSPACE ?= $(abspath $(dir $(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null))..)
 lint-workspace:
 	@go run ./dev/checkmarkers -specs "$(WORKSPACE)"
 
