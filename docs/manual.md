@@ -3591,6 +3591,7 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `state` | string | a state: an entity's, an entry's, a run's |
 | `statistic` | string | deprecated → `statistic_id` |
 | `statistic_id` | string | a long-term statistic's id |
+| `statistics` | object | `ent show`: the entity's long-term statistics, `{kind, unit}` (`kind` is `mean`, `sum` or `mean+sum`; `unit` is empty when it has none); `null` when it has none, absent when they could not be read (then `statistics_error`) |
 | `statistics_error` | string | why the entity's statistics could not be read |
 | `status` | string | a status word |
 | `step_id` | string | a flow step's id |
@@ -3602,6 +3603,7 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `sw_version` | string | a device's software version |
 | `template` | string | the template evaluated |
 | `term` | string | what `grep` searched for |
+| `tested_ha` | string | `version`: the Home Assistant versions this release was tested against, comma-separated; absent in a build that was not released |
 | `time` | string | when (ISO 8601) |
 | `timeseries_db_size` | number | size of the time-series cache, in bytes |
 | `timeseries_sample_count` | number | samples in the time-series cache |
