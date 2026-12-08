@@ -143,11 +143,20 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // anything else; the full table is the non-core `## Exit codes`), and the list
 // of commands that refuse --json, which grew because they now refuse it rather
 // than ignore it. The core sat at 10230 bytes after that.
+//
+// And 10240 to 10272 for `tpl ls` and `trace ls` (#294, D-399, D-400): their
+// verbs in the generated index alone crossed the bound by a byte, and the
+// "List …" routing row names `tpl ls` beside `script ls` and `helper ls`,
+// because "List template entities" is the question that row answers and an
+// agent that does not find `tpl ls` there runs `ent ls --integration template`,
+// which cannot say which entities `tpl` owns. Everything else about both
+// commands lives in the automation and template family sections. The core sat
+// at 10264 bytes.
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
 	t.Logf("CoreText() is %d bytes", n)
-	if n < 4096 || n > 10240 {
-		t.Errorf("CoreText() is %d bytes, want 4096..10240 (~2.5k tokens)", n)
+	if n < 4096 || n > 10272 {
+		t.Errorf("CoreText() is %d bytes, want 4096..10272 (~2.5k tokens)", n)
 	}
 }
 

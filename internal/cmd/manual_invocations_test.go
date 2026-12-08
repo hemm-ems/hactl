@@ -368,7 +368,7 @@ func TestDocCheckersMatchWholeWords(t *testing.T) {
 		"auto apply x -f a.yaml":         "",
 		"ent ls --no-such-flag":          "takes no flag --no-such-flag",
 		"ent ls -q":                      "takes no flag -q",
-		"tpl ls":                         "`ls` is not a subcommand",
+		"tpl rm":                         "`rm` is not a subcommand",
 		"doctor --shapes":                "`doctor` is not a command",
 		"rollback":                       "deprecated",
 		"ent hist x --stats":             "is deprecated: use --long-term",

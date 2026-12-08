@@ -450,6 +450,7 @@ func contractPosArgs(f *contractFixture) map[string][]string {
 		"script ls":           nil,
 		"script show":         {"wakeup"},
 		"trace show":          {"script.wakeup/run2"},
+		"trace ls":            {"morning"},
 		"dash ls":             nil,
 		"dash show":           nil,
 		"dash resources":      nil,
@@ -469,6 +470,7 @@ func contractPosArgs(f *contractFixture) map[string][]string {
 		// fixture's missing companion, which startContractCompanion supplies.
 		"helper ls":                  nil,
 		"helper show":                {"guest_mode"},
+		"tpl ls":                     nil,
 		"config files":               nil,
 		"config trash ls":            nil,
 		"ref scan":                   {"light.kitchen"},

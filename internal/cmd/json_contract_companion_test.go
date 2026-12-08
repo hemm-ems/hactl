@@ -134,6 +134,13 @@ func startContractCompanion(t *testing.T) *contractCompanion {
 		contractJSON(w, map[string]any{"path": "template.yaml", "id": "tpl1", "content": "- sensor:\n    - name: T\n"})
 	})
 
+	// GET /v1/config/templates — tpl ls (D-399): the template file's entries.
+	mux.HandleFunc("/v1/config/templates", func(w http.ResponseWriter, _ *http.Request) {
+		contractJSON(w, map[string]any{"templates": []map[string]any{
+			{"unique_id": "tpl1", "name": "T", "domain": "sensor", "state": "{{ 1 }}"},
+		}})
+	})
+
 	// GET /v1/config/files — config files.
 	mux.HandleFunc("/v1/config/files", func(w http.ResponseWriter, _ *http.Request) {
 		contractJSON(w, map[string]any{

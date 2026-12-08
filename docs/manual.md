@@ -17,7 +17,7 @@ Match the user's question here first and run exactly the listed sequence — com
 | "Which entities belong to <concept>?" | `ent ls --pattern '*<term>*'` (ids), `device ls --name <term>`, or the name search under "Filtering & discovery" | `--pattern` matches ids, never display names |
 | "Disable / turn on / trigger X" | verify (`auto show` / `ent show`), then `svc call` dry-run | `--confirm` only after the user confirms the plan |
 | "Build / change a dashboard" | `ent ls --pattern <topic>`, then `dash create` dry-run | Same confirmation rule |
-| "List labels / areas / helpers / scripts" | exactly: `label ls` · `area ls` · `helper ls` · `script ls` | One call, answer. `helper` is not an entity domain — never `ent ls --domain helper` |
+| "List labels / areas / helpers / scripts / templates" | exactly: `label ls` · `area ls` · `helper ls` · `script ls` · `tpl ls` | One call, answer. `helper` is not an entity domain — never `ent ls --domain helper` |
 | "Am I allowed to …?" | `policy check <kind>:<id> <verb>` | exit 0 allowed, 1 denied; `policy show` lists the rules |
 
 Full command set (family → subcommands; generated from the command tree):
@@ -44,8 +44,8 @@ Full command set (family → subcommands; generated from the command tree):
 - `script apply|cat|create|delete|diff|ls|run|show`
 - `stats clear|ls|merge`
 - `svc call`
-- `tpl cat|create|delete|eval`
-- `trace show`
+- `tpl cat|create|delete|eval|ls`
+- `trace ls|show`
 <!-- /command-index -->
 
 No other commands exist — never invent one. Flags unclear: `<command> --help`; a family's how-to: `rtfm --family <name>`; full manual: `rtfm`.
@@ -222,7 +222,22 @@ hactl auto cat climate_schedule           # the automation's remote YAML, verbat
 hactl trace show trc:a7                   # condensed trace (trigger → condition → action, pass/fail)
 hactl trace show climate_schedule         # the automation's most recent run, by any of its identifiers
 hactl trace show trc:a7 --full            # raw trace JSON
+hactl trace ls climate_schedule           # every stored run of it, newest first: id, started, result, trigger, last_step, error
+hactl trace ls script.kino_start          # the same for a script
 ```
+
+`trace ls <automation|script>` lists the runs Home Assistant still stores for one
+automation or script — 5 each by default (`stored_traces` in its config) — newest
+first. `id` is the `trc:` id `trace show` takes (the same ids `auto show` prints);
+`result` is the word `auto show` prints (`finished`, `error`, `failed_conditions`, a
+state such as `running` while one is in flight); `trigger` is Home Assistant's own
+description of what triggered an automation run and is empty for a script, which HA
+gives none; `error` is the run's error message. `--json` adds `run_id` and `item_id`
+(the config id or script key HA files the run under). The reference takes every
+identifier either family prints; `automation.<x>` or `script.<x>` picks the family,
+and a bare name that is an automation's and a script's at once is refused as
+ambiguous, listing both entity_ids. An automation or script with no stored run is an
+answer, `no stored runs of <entity_id>` (`[]` under `--json`), not an error.
 
 The run-count column is named for the window it counted: `runs_24h` by default,
 `runs_1h` under `--since 1h`. Under `--json` read `runs` (a number) and `window`
@@ -267,7 +282,7 @@ A window longer than the recorder keeps (`purge_keep_days`, 10 days by default) 
 what the recorder still holds.
 
 **Automation identifiers:** every command that takes an automation — `auto
-show|cat|diff|apply|delete|rollback`, `trace show` — accepts any of its
+show|cat|diff|apply|delete|rollback`, `trace show|ls` — accepts any of its
 interchangeable names: the config `id:`, the name (the `name` column; after a rename
 in the UI that is the new name), the config `alias:` (also after such a rename), the
 entity_id, or the entity_id's object id (the `id` column of `auto ls`). Copy an identifier out of
@@ -337,7 +352,7 @@ hactl script run kino_start --confirm  # execute via script.turn_on
 ```
 
 **Script identifiers:** every command that takes a script — `script
-show|cat|run|diff|apply|delete` — accepts any of its interchangeable names: the config key
+show|cat|run|diff|apply|delete`, `trace ls` — accepts any of its interchangeable names: the config key
 (the script's top-level key in scripts.yaml), `script.<key>`, the entity_id — also one
 renamed in the UI, which then is no longer `script.<key>` — its object id (the `id` column
 of `script ls`), or its name (the `name` column, or the config `alias:`). hactl maps an
@@ -876,6 +891,8 @@ Requires hactl-companion. Input may be UI-style script YAML (`alias`, `sequence`
 ### Templates — create & delete
 
 ```bash
+hactl tpl ls                                         # table: entity_id, state, source, id, name
+hactl tpl ls --pattern 'sensor.pv_*'                 # glob/substring on entity_id or id
 hactl tpl create -f sensor_tpl.yaml                  # dry-run
 hactl tpl create -f sensor_tpl.yaml --confirm        # create via companion + reload
 hactl tpl create -f binary_tpl.yaml --domain binary_sensor --confirm  # non-default domain
@@ -885,6 +902,26 @@ hactl tpl cat sensor.room_temp                       # the same, by the entity_i
 hactl tpl delete my_template_uid                     # dry-run
 hactl tpl delete my_template_uid --confirm           # delete via companion + reload
 ```
+
+`tpl ls` lists every template entity Home Assistant registered, and says in `source`
+which command owns it and in `id` what that command takes:
+
+| `source` | where it lives | `id` | act on it with |
+|---|---|---|---|
+| `file` | template YAML the companion reads and edits (the `template:` file, a package, an inline list) | its `unique_id` there | `hactl tpl cat <id>`, `hactl tpl delete <id>` |
+| `ui` | a template helper made in the UI (Settings → Helpers), a config entry | the config entry id | `hactl config show <id>`, `hactl config delete <id>` |
+| `yaml` | no YAML the companion reads holds it — the ghost of an entry removed from the YAML, or a wiring the companion cannot reach | the entity registry's `unique_id` | nothing in hactl edits it; `hactl grep <id>` searches the config for it |
+
+A template YAML entry that Home Assistant registered no entity for (no
+`unique_id`, or rejected by its domain's schema) is listed too, with an empty
+`entity_id`; one without a `unique_id` has an empty `id` and `tpl cat` cannot
+address it. A template entity without a `unique_id` somewhere the companion does not read has
+no registry row and is not listed. `--json` adds `config_entry_id` (`""` unless
+`source` is `ui`). `tpl ls` needs the companion, as the other `tpl` commands do;
+without it, `hactl ent ls --integration template` lists the entities, without
+`source`. An instance with no template YAML at all lists its UI helpers; a
+`template:` wiring the companion cannot resolve fails the listing with its answer. There
+is no file path column: the companion's template list names no file.
 
 **Template identifiers:** every command that takes a template entity — `tpl
 cat|delete` — accepts any of its interchangeable names: the `unique_id` as template.yaml
@@ -3250,7 +3287,7 @@ is no config left for them to delete — and name `ent delete`.
 
 - **Token cap & estimate:** output is truncated at `--tokensmax` tokens (default 500, `0` = off) with a hint naming filters that shrink it; prefer filters to raising the cap. `--full` removes it too, unless you pass `--tokensmax` yourself. `--tokens` prints a `[~N tok]` estimate (stderr under `--json`). **Documents are never capped** (a cut leaves them unparseable or incomplete): `--json`, `dash show --raw|--yaml|--view`, `<family> cat`, `config file|block`, `policy show`, `completion`, `--help`.
 - **Tables:** one header line, one row per item; `…+N more` for overflow, capped by `--top`.
-- **Stable IDs:** `trc:a7` (`auto`/`script show`), `log:f2` (`log` incl. `--unique`, `cc logs`) — kept in `cache/ids.json` until `cache clear`; `ent anomalies` mints none.
+- **Stable IDs:** `trc:a7` (`auto`/`script show`, `trace ls`), `log:f2` (`log` incl. `--unique`, `cc logs`) — kept in `cache/ids.json` until `cache clear`; `ent anomalies` mints none.
 - **Timestamps:** short form in your zone (`09:42` today, `04-16 09:42` otherwise); `--full` does **not** make them ISO. **`--json` always gives full ISO8601 with your offset**, table listings included. Boolean columns are JSON booleans (`"admin": true`); counts are numbers (`"runs": 0`); each key and type: JSON keys.
 - **No decoration:** no emojis, no color.
 - **JSON mode:** `--json` extracts fields; filter first on large datasets. **Commands that refuse `--json`:** `auto|script|helper|tpl cat`, `auto|script diff`, `config file|block`, `rtfm`, `cache refresh|clear`, `setup`, `mcp`, `policy activate`, `agent add`, `help`, `completion` (and a command group, or `--help`; the refusal says where the fields are); every other command honours it. Previews return `{"dry_run":true,"action","details","hint"}`, a confirmed write `{"dry_run":false,"ok":true,"action","details"}`; any object answer may add `"warnings"` — read `dry_run`, not your flags.
@@ -3452,7 +3489,7 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `entries` | array | log entries |
 | `entry` | object | a config entry (Home Assistant's, see containers) |
 | `entry_id` | string | a config entry's id |
-| `error` | string | the error object's class (see Exit codes) |
+| `error` | string | the error object's class (see Exit codes); in a trace row (`trace ls`, `auto show`), the run's error message |
 | `error_count` | number | errors counted; `null` when they could not be counted |
 | `errors` | number | deprecated → `error_count`: errors in the error log (`-1`: not counted) |
 | `errors` | string | deprecated → `error_count`: errored runs |
@@ -3475,7 +3512,7 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `hits` | array | `grep` matches |
 | `hostnames` | array | hostnames the tunnel monitor watches |
 | `icon` | string | an icon (`mdi:…`) |
-| `id` | string | an item's id in its family (automation, script, helper, log entry, …) |
+| `id` | string | an item's id in its family (automation, script, helper, log entry, …); in `tpl ls`, the id the command its `source` names takes: the `unique_id` in the template file, the config entry id, or the registry's `unique_id` |
 | `identifiers` | array | a device's identifiers, as Home Assistant holds them |
 | `idle_check` | string | `device delete`: what the idle check found |
 | `ignored` | bool | the repair issue is ignored |
