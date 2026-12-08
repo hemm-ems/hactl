@@ -851,7 +851,7 @@ hactl auto rollback climate_schedule --confirm         # undo specific automatio
 
 **Safety:** `apply` and `rollback` without `--confirm` are always a dry-run and write nothing (no backup files either). The candidate's trigger/condition/action blocks are validated against HA's real config schema (WS `validate_config`) in both dry-run and confirm mode — an invalid config aborts before anything is written. On `--confirm`, a backup of the current config is saved to `backups/` before the write. The result names it (`backup: <path>`; `details.backup` under `--json`), and that is the only place it is reported: nothing about the backup goes to stderr at the default log level.
 
-**What the diff means, and what a write changes.** Both sides of the diff are the YAML text: the stored entry as `auto cat` prints it, and the file you pass. A confirmed apply writes **that file's bytes** into `automations.yaml` and leaves every other entry byte-identical — so key order and formatting are part of the diff, because they are part of what lands. Start from `hactl auto cat <id> > new.yaml` and edit; a hand-written file in a different style diffs as changed, and honestly so. `changed_lines` counts the `+`/`-` lines. If the entry cannot be spliced, the response says `reformatted: true` and the run warns that other entries' formatting may have moved.
+**What the diff means, and what a write changes.** A confirmed apply replaces the entry in `automations.yaml` with your file's content in the companion's layout — two-space mappings, lists not indented under their key — and leaves every other entry byte-identical. Your keys, their order, scalar quoting and comments land; your file's indentation and line folding do not. So the diff compares the stored entry (as `auto cat` prints it) with your file, both in that one layout: a reordered key, a changed quote or a new comment shows as a change, a list indented differently does not (D-402). `changed_lines` counts the `+`/`-` lines. If the entry cannot be spliced, the response says `reformatted: true` and the run warns that other entries' formatting may have moved.
 
 **Identity: the file's `id:` must be the target's config id.** A write replaces the target's entry with the file, so a file carrying another `id:` would not edit the automation you named — it would replace it with a different one, under a different config id. `apply` therefore refuses a file whose top-level `id:` differs from the target's config id, is missing, or is not a string (an unquoted number — quote it), and refuses it in the dry run already: exit 1, the error on stderr, empty stdout, nothing validated or written, no diff printed. `hactl auto cat <id> > new.yaml` starts you with the right id. The error names both ids and the deliberate paths:
 
@@ -2553,7 +2553,7 @@ hactl rtfm --reference policy             # a family's reference section, which 
 hactl rtfm --skill policy-setup           # a procedure for an agent, shipped in the binary (today: policy-setup)
 ```
 
-The cache is derived local state that hactl rebuilds as it is used, so clearing or refreshing it destroys nothing Home Assistant holds: `cache clear` and `cache refresh` are reads — no `--confirm`, no policy write verb, allowed on a read-only MCP server (D-360). A refresh reads Home Assistant under the read rules, so what a profile hides is not cached. Several hactl processes may use one cache at once (a writer waits up to 5 s for another's lock), and `cache clear` repairs a cache database that is damaged — not a database any more — by removing its files; the audit log in `cache/` is never touched (D-366).
+The cache is derived local state that hactl rebuilds as it is used, so clearing or refreshing it destroys nothing Home Assistant holds: `cache clear` and `cache refresh` are reads — no `--confirm`, no policy write verb, allowed on a read-only MCP server (D-360). A refresh reads Home Assistant under the read rules, so what a profile hides is not cached. Several hactl processes may use one cache at once (a writer waits up to 5 s for another's lock), and `cache clear` repairs a cache database that is damaged — not a database any more — by removing its files; the audit log in `cache/` is never touched (D-366). Home Assistant keeps a bounded number of runs per automation, so a run listed a moment ago can be gone when the refresh reads it: such runs are counted in the answer — `traces refreshed (2 runs had rotated out of Home Assistant before they could be read, skipped)` — and are not a warning; any other failure to read a run is (D-403).
 
 ### WireGuard (companion lifeline)
 
@@ -3591,6 +3591,7 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `state` | string | a state: an entity's, an entry's, a run's |
 | `statistic` | string | deprecated → `statistic_id` |
 | `statistic_id` | string | a long-term statistic's id |
+| `statistics` | object | `ent show`: the entity's long-term statistics, `{kind, unit}` (`kind` is `mean`, `sum` or `mean+sum`; `unit` is empty when it has none); `null` when it has none, absent when they could not be read (then `statistics_error`) |
 | `statistics_error` | string | why the entity's statistics could not be read |
 | `status` | string | a status word |
 | `step_id` | string | a flow step's id |
@@ -3602,6 +3603,7 @@ Containers whose keys are not hactl's — Home Assistant's own document passed t
 | `sw_version` | string | a device's software version |
 | `template` | string | the template evaluated |
 | `term` | string | what `grep` searched for |
+| `tested_ha` | string | `version`: the Home Assistant versions this release was tested against, comma-separated; absent in a build that was not released |
 | `time` | string | when (ISO 8601) |
 | `timeseries_db_size` | number | size of the time-series cache, in bytes |
 | `timeseries_sample_count` | number | samples in the time-series cache |
