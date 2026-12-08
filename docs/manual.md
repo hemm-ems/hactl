@@ -908,22 +908,20 @@ which command owns it and in `id` what that command takes:
 
 | `source` | where it lives | `id` | act on it with |
 |---|---|---|---|
-| `file` | the template file the companion edits (the one `template:` in configuration.yaml names) | its `unique_id` there | `hactl tpl cat <id>`, `hactl tpl delete <id>` |
+| `file` | template YAML the companion reads and edits (the `template:` file, a package, an inline list) | its `unique_id` there | `hactl tpl cat <id>`, `hactl tpl delete <id>` |
 | `ui` | a template helper made in the UI (Settings → Helpers), a config entry | the config entry id | `hactl config show <id>`, `hactl config delete <id>` |
-| `yaml` | template YAML the companion's file does not hold — a package, another included file, or the ghost of a deleted entry | the entity registry's `unique_id` | nothing in hactl edits it; `hactl grep <id>` searches the config for it |
+| `yaml` | no YAML the companion reads holds it — the ghost of an entry removed from the YAML, or a wiring the companion cannot reach | the entity registry's `unique_id` | nothing in hactl edits it; `hactl grep <id>` searches the config for it |
 
-An entry of the template file that Home Assistant registered no entity for (no
+A template YAML entry that Home Assistant registered no entity for (no
 `unique_id`, or rejected by its domain's schema) is listed too, with an empty
 `entity_id`; one without a `unique_id` has an empty `id` and `tpl cat` cannot
-address it. A template entity defined outside that file without a `unique_id` has no
-registry row and is not listed. `--json` adds `config_entry_id` (`""` unless
+address it. A template entity without a `unique_id` somewhere the companion does not read has
+no registry row and is not listed. `--json` adds `config_entry_id` (`""` unless
 `source` is `ui`). `tpl ls` needs the companion, as the other `tpl` commands do;
 without it, `hactl ent ls --integration template` lists the entities, without
-`source`. On an instance with no `template.yaml` (`template:` written inline or
-through a directory include) the companion has no template file to read, and `tpl ls`
-fails with its answer, as `tpl cat` does — `ent ls --integration template` is the
-listing there too. There is no file path column: the companion's template list names no
-file.
+`source`. An instance with no template YAML at all lists its UI helpers; a
+`template:` wiring the companion cannot resolve fails the listing with its answer. There
+is no file path column: the companion's template list names no file.
 
 **Template identifiers:** every command that takes a template entity — `tpl
 cat|delete` — accepts any of its interchangeable names: the `unique_id` as template.yaml

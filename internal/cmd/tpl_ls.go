@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"sort"
 
@@ -19,11 +20,11 @@ import (
 var tplLsCmd = &cobra.Command{
 	Use:   "ls",
 	Args:  takesNone(),
-	Short: "List template entities and where each lives (template file, UI helper, other YAML)",
+	Short: "List template entities and which command owns each (template YAML, UI helper, or none)",
 	Long: "List every template entity Home Assistant registered, and in `source` which command owns it: " +
-		"file (the template file the companion edits; tpl cat|delete take its id), ui (a template helper, " +
-		"a config entry; config show|delete take its id) or yaml (template YAML the companion's file does " +
-		"not hold, such as a package; no hactl command edits it). Needs the companion.",
+		"file (template YAML the companion reads and edits; tpl cat|delete take its id), ui (a template " +
+		"helper, a config entry; config show|delete take its id) or yaml (no YAML the companion reads " +
+		"holds it, such as a ghost; no hactl command edits it). Needs the companion.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return runTplLs(cmd, cmd.OutOrStdout())
 	},
@@ -42,8 +43,8 @@ const (
 	tplSourceYAML = "yaml"
 )
 
-// tplLsRow is one template entity, or one entry of the template file HA
-// registered no entity for.
+// tplLsRow is one template entity, or one template YAML entry HA registered
+// no entity for.
 type tplLsRow struct {
 	entityID      string
 	state         string
@@ -65,9 +66,17 @@ func runTplLs(cmd *cobra.Command, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	list, err := cc.ListTemplates(ctx)
-	if err != nil {
-		return fmt.Errorf("listing the template file: %w", err)
+	var fileEntries []companion.TemplateDefinition
+	switch list, lerr := cc.ListTemplates(ctx); {
+	case lerr == nil:
+		fileEntries = list.Templates
+	case isNoTemplateFile(lerr):
+		// 404 is the companion's answer that no file holding template entries
+		// exists (an instance whose template entities are all UI helpers): an
+		// empty list, not an unknown one. Any other failure leaves file and
+		// yaml indistinguishable, so it is the answer (H-7).
+	default:
+		return fmt.Errorf("listing the template YAML: %w", lerr)
 	}
 
 	client := sessionOf(ctx).restFor(cfg)
@@ -85,7 +94,7 @@ func runTplLs(cmd *cobra.Command, w io.Writer) error {
 		return err
 	}
 
-	rows, err := buildTplLsRows(list.Templates, reg, states)
+	rows, err := buildTplLsRows(fileEntries, reg, states)
 	if err != nil {
 		return err
 	}
@@ -117,6 +126,14 @@ func runTplLs(cmd *cobra.Command, w io.Writer) error {
 	})
 }
 
+// isNoTemplateFile reports the companion's 404 on GET /v1/config/templates:
+// no file Home Assistant reads template entries from exists (companion
+// wiring.load_domain, D-399).
+func isNoTemplateFile(err error) bool {
+	status, ok := haapi.HTTPStatus(err)
+	return ok && status == http.StatusNotFound
+}
+
 // filterTplLsRows keeps the rows --pattern matches on an identifier the row
 // prints, entity_id or id (D-1), whatever the case (D-2).
 func filterTplLsRows(rows []tplLsRow, pattern string) []tplLsRow {
@@ -129,8 +146,8 @@ func filterTplLsRows(rows []tplLsRow, pattern string) []tplLsRow {
 }
 
 // buildTplLsRows joins the registry's template entities to the companion's
-// template file (D-399): a registry row whose unique_id stands for an entry of
-// the file (resolve.TemplateFileKey, the forms `tpl cat` resolves) is `file`,
+// template list (D-399): a registry row whose unique_id stands for an entry of
+// the list (resolve.TemplateFileKey, the forms `tpl cat` resolves) is `file`,
 // one owned by a config entry is `ui`, any other is `yaml`. A file entry no
 // registry row stands for is listed too, without an entity_id. The rows are
 // ordered by entity_id, the file entries without one after them.

@@ -11,15 +11,17 @@ import (
 )
 
 // TestE2ETplLsSaysWhereEachLives (#294, D-399) — `tpl ls` against a real Home
-// Assistant and companion: a template entity of each source, each asked of
-// Home Assistant and of the volume rather than of hactl.
+// Assistant and companion: a template entity of each source, each held to what
+// the owning command does with the id the row prints.
 //
-//   - file: the seeded entry of template.yaml, which `tpl cat` takes by the
-//     id the row prints;
+//   - file: the seeded entry of template.yaml, and a template sensor defined in
+//     a package — the companion reads template YAML wherever Home Assistant
+//     does (C-15, companion v2026.12.1), so `tpl cat` takes both;
 //   - ui: a template helper made through HA's own config flow, whose row
-//     carries its config entry id;
-//   - yaml: a template sensor defined in a package, which the companion's
-//     template file does not hold and `tpl cat` refuses.
+//     carries its config entry id and which `config show` takes;
+//   - yaml: the package entity once its package is unwired — Home Assistant
+//     keeps the registry row (a ghost), no file holds it, and `tpl cat`
+//     refuses it.
 func TestE2ETplLsSaysWhereEachLives(t *testing.T) {
 	ctx := t.Context()
 	raw, err := testClient.ReadConfigFileRaw(ctx, "configuration.yaml")
@@ -31,7 +33,7 @@ func TestE2ETplLsSaysWhereEachLives(t *testing.T) {
 		t.Skip("the rig config already has a homeassistant: block; this fixture adds one")
 	}
 
-	// yaml: a package. HA reads it on the template reload below.
+	// A package holding a template sensor. HA reads it on the template reload.
 	cr201Seed(t, map[string]string{
 		"tpl294_pkgs/p.yaml": "template:\n  - sensor:\n      - name: TPL294 Pkg\n        unique_id: tpl294_pkg\n        state: \"5\"\n",
 	}, "tpl294_pkgs")
@@ -39,11 +41,19 @@ func TestE2ETplLsSaysWhereEachLives(t *testing.T) {
 	if err = putConfigFile(ctx, "configuration.yaml", wired); err != nil {
 		t.Fatalf("fixture: wiring the package: %v", err)
 	}
-	t.Cleanup(func() {
+	unwired := false
+	unwire := func() {
+		if unwired {
+			return
+		}
+		unwired = true
 		if rerr := putConfigFile(context.Background(), "configuration.yaml", original); rerr != nil {
 			t.Errorf("restoring configuration.yaml: %v", rerr)
 		}
 		huntHTTP(t, http.MethodPost, "/api/services/template/reload", map[string]any{})
+	}
+	t.Cleanup(func() {
+		unwire()
 		dropRegistryRowIfAny("sensor.tpl294_pkg")
 	})
 	if status, body := huntHTTP(t, http.MethodPost, "/api/services/template/reload", map[string]any{}); status != http.StatusOK {
@@ -51,15 +61,66 @@ func TestE2ETplLsSaysWhereEachLives(t *testing.T) {
 	}
 	waitForHAState(t, "sensor.tpl294_pkg")
 
-	// ui: a template helper.
 	entryID := createUITemplateHelper(t, "TPL294 UI")
 	t.Cleanup(func() { w1HARest(t, http.MethodDelete, "/api/config/config_entries/entry/"+entryID, nil) })
 	waitForHAState(t, "sensor.tpl294_ui")
-
-	// file: the rig's seeded template.yaml entry.
 	waitForHAState(t, "sensor.seeded_test_sensor")
 
-	out, err := runHactlE2E(t, "tpl", "ls", "--json", "--top", "0")
+	rows := tplLsRows(t)
+	for _, w := range []struct{ entityID, source, id, entry string }{
+		{"sensor.seeded_test_sensor", "file", "seeded_test_sensor", ""},
+		{"sensor.tpl294_pkg", "file", "tpl294_pkg", ""},
+		{"sensor.tpl294_ui", "ui", entryID, entryID},
+	} {
+		assertTplLsRow(t, rows, w.entityID, w.source, w.id, w.entry)
+	}
+
+	// Each row's id goes into the command its source names.
+	for id, want := range map[string]string{"seeded_test_sensor": "Seeded Test Sensor", "tpl294_pkg": "TPL294 Pkg"} {
+		if out, cerr := runHactlE2E(t, "tpl", "cat", id); cerr != nil || !strings.Contains(out, want) {
+			t.Errorf("tpl cat %s (a file row's id): %v\n%s", id, cerr, out)
+		}
+	}
+	if out, serr := runHactlE2E(t, "config", "show", entryID); serr != nil {
+		t.Errorf("config show %s (a ui row's id): %v\n%s", entryID, serr, out)
+	}
+
+	// The text table, filtered by the identifiers it prints.
+	text, err := runHactlE2E(t, "tpl", "ls", "--pattern", "TPL294")
+	if err != nil {
+		t.Fatalf("tpl ls --pattern TPL294: %v\n%s", err, text)
+	}
+	for _, want := range []string{"sensor.tpl294_ui", "sensor.tpl294_pkg"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("tpl ls --pattern TPL294 lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "seeded_test_sensor") {
+		t.Errorf("tpl ls --pattern TPL294 shows a row it does not match:\n%s", text)
+	}
+
+	// Unwire the package: no file holds the entity any more.
+	unwire()
+	if !registryHas(t, "sensor.tpl294_pkg") {
+		// ORACLE: had HA dropped the row, nothing would name a template here
+		// and the listing would rightly omit it.
+		t.Logf("ORACLE: HA dropped sensor.tpl294_pkg's registry row when its package was unwired")
+		if r := tplLsRows(t)["sensor.tpl294_pkg"]; r != nil {
+			t.Errorf("tpl ls lists sensor.tpl294_pkg, which HA no longer registers: %v", r)
+		}
+		return
+	}
+	t.Logf("ORACLE: HA keeps sensor.tpl294_pkg's registry row after its package is unwired")
+	assertTplLsRow(t, tplLsRows(t), "sensor.tpl294_pkg", "yaml", "tpl294_pkg", "")
+	if out, cerr := runHactlE2E(t, "tpl", "cat", "tpl294_pkg"); cerr == nil {
+		t.Errorf("tpl cat on a yaml row's id succeeded — then a file holds it and the row should say file:\n%s", out)
+	}
+}
+
+// tplLsRows is `tpl ls --json` keyed by entity_id (rows without one dropped).
+func tplLsRows(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	out, err := runHactlE2E(t, "tpl", "ls", "--json")
 	if err != nil {
 		t.Fatalf("tpl ls --json: %v\n%s", err, out)
 	}
@@ -73,49 +134,18 @@ func TestE2ETplLsSaysWhereEachLives(t *testing.T) {
 			byEntity[e] = r
 		}
 	}
-	for _, w := range []struct{ entityID, source, id, entry string }{
-		{"sensor.seeded_test_sensor", "file", "seeded_test_sensor", ""},
-		{"sensor.tpl294_ui", "ui", entryID, entryID},
-		{"sensor.tpl294_pkg", "yaml", "tpl294_pkg", ""},
-	} {
-		r := byEntity[w.entityID]
-		if r == nil {
-			t.Errorf("tpl ls has no row for %s:\n%s", w.entityID, out)
-			continue
-		}
-		if r["source"] != w.source || r["id"] != w.id || r["config_entry_id"] != w.entry {
-			t.Errorf("%s: source=%v id=%v config_entry_id=%v, want %s %s %q",
-				w.entityID, r["source"], r["id"], r["config_entry_id"], w.source, w.id, w.entry)
-		}
-	}
+	return byEntity
+}
 
-	// Each row's id goes into the command its source names.
-	if catOut, catErr := runHactlE2E(t, "tpl", "cat", "seeded_test_sensor"); catErr != nil || !strings.Contains(catOut, "Seeded Test Sensor") {
-		t.Errorf("tpl cat <id of a file row>: %v\n%s", catErr, catOut)
+func assertTplLsRow(t *testing.T, rows map[string]map[string]any, entityID, source, id, entry string) {
+	t.Helper()
+	r := rows[entityID]
+	if r == nil {
+		t.Errorf("tpl ls has no row for %s: %v", entityID, rows)
+		return
 	}
-	if showOut, showErr := runHactlE2E(t, "config", "show", entryID); showErr != nil {
-		t.Errorf("config show <id of a ui row>: %v\n%s", showErr, showOut)
-	}
-	if catOut, catErr := runHactlE2E(t, "tpl", "cat", "sensor.tpl294_pkg"); catErr == nil {
-		t.Errorf("tpl cat on a yaml row succeeded — then tpl owns it and the row should say file:\n%s", catOut)
-	}
-	// The package's definition is in the volume, where the row says it is not
-	// the template file the companion edits.
-	if got := cr201Py(t, `import sys; print(open("/config/tpl294_pkgs/p.yaml").read())`, ""); !strings.Contains(got, "unique_id: tpl294_pkg") {
-		t.Errorf("fixture: the package file holds %q", got)
-	}
-
-	// The text table, filtered by the id it prints.
-	text, err := runHactlE2E(t, "tpl", "ls", "--pattern", "TPL294")
-	if err != nil {
-		t.Fatalf("tpl ls --pattern TPL294: %v\n%s", err, text)
-	}
-	for _, want := range []string{"sensor.tpl294_ui", "sensor.tpl294_pkg", "ui", "yaml"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("tpl ls --pattern TPL294 lacks %q:\n%s", want, text)
-		}
-	}
-	if strings.Contains(text, "seeded_test_sensor") {
-		t.Errorf("tpl ls --pattern TPL294 shows a row it does not match:\n%s", text)
+	if r["source"] != source || r["id"] != id || r["config_entry_id"] != entry {
+		t.Errorf("%s: source=%v id=%v config_entry_id=%v, want %s %s %q",
+			entityID, r["source"], r["id"], r["config_entry_id"], source, id, entry)
 	}
 }
