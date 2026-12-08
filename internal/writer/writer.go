@@ -1,6 +1,7 @@
 package writer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	yamlv3 "go.yaml.in/yaml/v3"
 	"gopkg.in/yaml.v3"
 
 	"github.com/hemm-ems/hactl/internal/companion"
@@ -34,11 +36,15 @@ import (
 //     BOTH sides of the comparison went through the same normalization: the
 //     change was invisible to the tool performing it (finding #93).
 //
-// The companion takes the entry as YAML TEXT and splices it into the file, so
-// what a caller previewed is what lands, byte for byte. Both halves of this
-// type therefore work on text: the diff compares the file the caller edited
-// against the companion's rendering of the stored entry, which is the same
-// document the write replaces.
+// The companion takes the entry as YAML TEXT, parses it round-trip and splices
+// that one entry's lines into the file, re-emitted in its own layout: the
+// caller's keys, their order, quoting and comments land; the caller's
+// indentation does not, and every other entry keeps its bytes (companion
+// C-14). Both halves of this type therefore work on text, never on a map: the
+// diff compares the file the caller edited against the companion's rendering
+// of the stored entry, both re-rendered in that one layout (layoutNormalized,
+// D-402), so it shows what changes in the entry and not how the two files
+// indent it (#296).
 type Writer struct {
 	client    *haapi.Client
 	wsClient  *haapi.WSClient
@@ -182,7 +188,7 @@ func (w *Writer) DiffContent(ctx context.Context, automationID string, data []by
 		return nil, err
 	}
 
-	lines := diffLines(remoteText, localText)
+	lines := diffLines(layoutNormalized(remoteText), layoutNormalized(localText))
 
 	return &DiffResult{
 		AutomationID: automationID,
@@ -339,6 +345,35 @@ func (w *Writer) remoteEntry(ctx context.Context, automationID string) (string, 
 			automationID, degeneracy.Marker, degeneracy.ErrDegenerate)
 	}
 	return resp.Content, nil
+}
+
+// layoutNormalized re-renders YAML text in one layout — two-space mappings,
+// unindented lists, the companion's own style — so the diff compares what an
+// entry says, not how its file indents it (#296, D-402). The text goes through
+// a yaml.Node, never a map: key order, scalar quoting, flow collections and
+// comments survive, so a reordered key or a changed quote still shows (finding
+// #93 was a diff whose both sides went through a key-sorting map). What it
+// drops is layout only: list indentation, comment spacing, line folding.
+//
+// This matches what lands: the companion splices only the leaves that change
+// (C-14), so a candidate's own indentation never reaches the file. Text that
+// does not parse is returned as it is — the caller has already refused it.
+func layoutNormalized(text string) string {
+	var node yamlv3.Node
+	if err := yamlv3.Unmarshal([]byte(text), &node); err != nil || node.Kind == 0 {
+		return text
+	}
+	var b bytes.Buffer
+	enc := yamlv3.NewEncoder(&b)
+	enc.SetIndent(2)
+	enc.CompactSeqIndent()
+	if err := enc.Encode(&node); err != nil {
+		return text
+	}
+	if err := enc.Close(); err != nil {
+		return text
+	}
+	return b.String()
 }
 
 // ReadCandidate reads a candidate automation file once.

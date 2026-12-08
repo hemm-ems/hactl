@@ -1091,3 +1091,67 @@ func TestIsOtherKindBackupNeverReadsAnEmptyDecodeAsTheAutomations(t *testing.T) 
 		t.Errorf("auto rollback script_x selected the empty backup %q", got)
 	}
 }
+
+// TestWriter_DiffComparesContentNotLayout is #296: the live house's
+// automations.yaml stores lists unindented (`- trigger:`), the caller's file
+// indented them (`  - trigger:`), and a one-line edit of `description:` came
+// back as `changed_lines: 12` — every list line differed by its indentation.
+// The companion splices only the leaves that change, so one line landed. The
+// diff compares what the entry says, in one layout; key order, quoting and
+// comments still count.
+func TestWriter_DiffComparesContentNotLayout(t *testing.T) {
+	const remote = `id: pg_t8_auto_a
+alias: pg_t8 auto a
+description: livetest playground
+mode: single
+triggers:
+- trigger: event
+  event_type: pg_t8_fire_a
+actions:
+- action: input_boolean.toggle
+  target:
+    entity_id: input_boolean.pg_t8_switch
+`
+	const local = `id: pg_t8_auto_a
+alias: pg_t8 auto a
+description: livetest playground (v2)
+mode: single
+triggers:
+  - trigger: event
+    event_type: pg_t8_fire_a
+actions:
+  - action: input_boolean.toggle
+    target:
+      entity_id: input_boolean.pg_t8_switch
+`
+	srv := makeWriterServer(t, "pg_t8_auto_a", remote)
+	defer srv.Close()
+	wr := writerFor(srv, t.TempDir())
+
+	diff, err := wr.DiffContent(context.Background(), "pg_t8_auto_a", []byte(local))
+	if err != nil {
+		t.Fatalf("DiffContent: %v", err)
+	}
+	if got := diff.ChangedLines(); got != 2 {
+		t.Errorf("a one-line edit in another list indentation reports changed_lines = %d, want 2:\n%s",
+			got, strings.Join(diff.Lines, "\n"))
+	}
+
+	// What still counts: a reordered key, a changed quoting style, a comment.
+	for name, edit := range map[string]func(string) string{
+		"key order": func(s string) string {
+			return strings.Replace(s, "alias: pg_t8 auto a\ndescription: livetest playground\n",
+				"description: livetest playground\nalias: pg_t8 auto a\n", 1)
+		},
+		"quoting": func(s string) string { return strings.Replace(s, "mode: single", "mode: 'single'", 1) },
+		"comment": func(s string) string { return strings.Replace(s, "mode: single", "mode: single # why", 1) },
+	} {
+		d, err := wr.DiffContent(context.Background(), "pg_t8_auto_a", []byte(edit(remote)))
+		if err != nil {
+			t.Fatalf("%s: DiffContent: %v", name, err)
+		}
+		if !d.HasChanges {
+			t.Errorf("%s: a change of %s is shown as no change", name, name)
+		}
+	}
+}
