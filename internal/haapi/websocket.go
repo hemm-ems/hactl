@@ -178,11 +178,9 @@ func (ws *WSClient) TraceGet(ctx context.Context, domain, itemID, runID string) 
 		return nil, fmt.Errorf("reading trace/get response: %w", err)
 	}
 	if !resp.Success {
-		errMsg := errUnknown
-		if resp.Error != nil {
-			errMsg = resp.Error.Message
-		}
-		return nil, fmt.Errorf("trace/get failed: %s", errMsg)
+		// An *APIError (same text as before), so a caller can tell a run that
+		// rotated out of HA's store (`not_found`) from a failure (#297).
+		return nil, newAPIError("trace/get", resp.Error)
 	}
 
 	return ws.conn.filter(msg, resp.Result)
