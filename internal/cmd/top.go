@@ -32,7 +32,7 @@ func topCommands() []*cobra.Command {
 		dashGrepCmd, dashLsCmd, dashResourcesCmd, deviceLsCmd, deviceShowCmd,
 		energyShowCmd, entAnomaliesCmd, entHistCmd, entLsCmd, entRelatedCmd,
 		entWhoCmd, floorLsCmd, grepCmd, helperLsCmd, issuesCmd, labelLsCmd,
-		logCmd, refScanCmd, refValidateCmd, scriptLsCmd, statsLsCmd,
+		logCmd, refScanCmd, refValidateCmd, scriptLsCmd, statsLsCmd, tplLsCmd, traceLsCmd,
 	}
 }
 

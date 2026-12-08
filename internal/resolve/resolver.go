@@ -441,6 +441,23 @@ func templateCandidates(fileUIDs []string, rows []haapi.EntityRegistryEntry) []R
 	return out
 }
 
+// TemplateFileKey is the unique_id in the template file a template registry
+// row's unique_id stands for (templateUIDForms, D-107), the first form the file
+// holds: what `tpl cat` resolves the row's entity to. ok is false when the file
+// holds none of them — the entity is defined somewhere the companion's template
+// file is not (D-399).
+func TemplateFileKey(registryUID string, fileUIDs []string) (string, bool) {
+	if registryUID == "" {
+		return "", false
+	}
+	for _, f := range templateUIDForms(registryUID) {
+		if slices.Contains(fileUIDs, f) {
+			return f, true
+		}
+	}
+	return "", false
+}
+
 // templateUIDForms returns the unique_ids a template registry row's unique_id
 // can stand for in a template file: itself, and each suffix after a '-' — a
 // block with a unique_id of its own registers its entities as
