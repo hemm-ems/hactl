@@ -27,12 +27,36 @@ func TestGoldenAutoLs(t *testing.T) {
 func TestGoldenEntLs(t *testing.T) {
 	// Use a narrow pattern to get deterministic output
 	out := runHactl(t, "ent", "ls", "--pattern", "sun.*")
-	assertGolden(t, "ent_ls_sun", out)
+	assertGolden(t, sunGolden(t, "ent_ls_sun"), out)
 }
 
 func TestGoldenIssues(t *testing.T) {
+	ignoreAlertIssues(t)
 	out := runHactl(t, "issues")
 	assertGolden(t, "issues", out)
+}
+
+// ignoreAlertIssues dismisses the issues homeassistant_alerts raised. That
+// integration, part of default_config, turns the notices Home Assistant
+// publishes online into repairs, so whether a fresh instance has any depends
+// on the day: an alert about orjson made 2026.11 fail this golden on
+// 2026-12-14 with nothing changed here. `issues` hides what HA marks ignored.
+// Every other domain's issue still reaches the golden.
+func ignoreAlertIssues(t *testing.T) {
+	t.Helper()
+	const alerts = "homeassistant_alerts"
+	ws := dialRawWS(t, ha.URL(), ha.Token())
+	for _, row := range runHactlJSON[[]map[string]any](t, "issues") {
+		if row["domain"] != alerts {
+			continue
+		}
+		ws.mustSucceed(t, map[string]any{
+			"type":     "repairs/ignore_issue",
+			"domain":   alerts,
+			"issue_id": row["issue_id"],
+			"ignore":   true,
+		})
+	}
 }
 
 func TestGoldenCacheStatus(t *testing.T) {
@@ -61,5 +85,16 @@ func TestGoldenScriptLsPatternKino(t *testing.T) {
 
 func TestGoldenEntLsDomainSun(t *testing.T) {
 	out := runHactl(t, "ent", "ls", "--domain", "sun")
-	assertGolden(t, "ent_ls_domain_sun", out)
+	assertGolden(t, sunGolden(t, "ent_ls_domain_sun"), out)
+}
+
+// sunGolden names the snapshot for the running Home Assistant. From 2027.1
+// sun.sun has a unique id and so a registry row, which gives it a platform;
+// before that the cell is blank.
+func sunGolden(t *testing.T, name string) string {
+	t.Helper()
+	if haAtLeast(t, ha, 2027, 1) {
+		return name + "_2027_1"
+	}
+	return name
 }

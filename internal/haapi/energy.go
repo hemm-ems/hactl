@@ -24,8 +24,8 @@ type EnergyPreferences struct {
 
 // EnergySource is one source on the energy dashboard.
 //
-// All five types HA defines — "grid", "solar", "battery", "gas", "water" —
-// carry their statistics on stat_energy_from/stat_energy_to. flow_from and
+// Every type HA defines — "grid", "solar", "battery", "gas", "water", since
+// 2026.11 "home" and since 2027.1 "heat" — carry their statistics on stat_energy_from/stat_energy_to. flow_from and
 // flow_to are the LEGACY grid form: HA's own store rewrites it into the flat
 // fields while loading (data.py, _EnergyPreferencesStore, minor_version 3), so
 // a current instance never answers with it and the arms exist only for an
