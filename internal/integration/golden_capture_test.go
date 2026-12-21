@@ -31,9 +31,12 @@ func TestGoldenEntLs(t *testing.T) {
 }
 
 func TestGoldenIssues(t *testing.T) {
-	ignoreAlertIssues(t)
+	name := "issues"
+	if ignoreAlertIssues(t) {
+		name = "issues_ignored" // the same empty list, plus the --all hint
+	}
 	out := runHactl(t, "issues")
-	assertGolden(t, "issues", out)
+	assertGolden(t, name, out)
 }
 
 // ignoreAlertIssues dismisses the issues homeassistant_alerts raised. That
@@ -41,15 +44,18 @@ func TestGoldenIssues(t *testing.T) {
 // publishes online into repairs, so whether a fresh instance has any depends
 // on the day: an alert about orjson made 2026.11 fail this golden on
 // 2026-12-14 with nothing changed here. `issues` hides what HA marks ignored.
-// Every other domain's issue still reaches the golden.
-func ignoreAlertIssues(t *testing.T) {
+// Every other domain's issue still reaches the golden. It reports whether there
+// is an ignored alert, because `issues` then says that it hides something.
+func ignoreAlertIssues(t *testing.T) bool {
 	t.Helper()
 	const alerts = "homeassistant_alerts"
 	ws := dialRawWS(t, ha.URL(), ha.Token())
-	for _, row := range runHactlJSON[[]map[string]any](t, "issues") {
+	found := false
+	for _, row := range runHactlJSON[[]map[string]any](t, "issues", "--all") {
 		if row["domain"] != alerts {
 			continue
 		}
+		found = true
 		ws.mustSucceed(t, map[string]any{
 			"type":     "repairs/ignore_issue",
 			"domain":   alerts,
@@ -57,6 +63,7 @@ func ignoreAlertIssues(t *testing.T) {
 			"ignore":   true,
 		})
 	}
+	return found
 }
 
 func TestGoldenCacheStatus(t *testing.T) {
