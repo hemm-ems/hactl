@@ -129,6 +129,8 @@ func TestEnergyDirectionIsAPropertyOfTheSourceType(t *testing.T) {
 		{"water", "consumption", ""},
 		// HA 2026.11: "the whole-home consumption meter", stat_energy_to only.
 		{"home", "", "consumption"},
+		// HA 2027.1: "the source of heat consumption".
+		{"heat", "consumption", ""},
 	} {
 		t.Run(tc.sourceType, func(t *testing.T) {
 			// An empty cell above means "HA's schema gives this type no such
@@ -165,7 +167,7 @@ func orUnknown(direction string) string {
 func TestEnergyUnknownSourceTypeIsNotGuessedAt(t *testing.T) {
 	prefs := map[string]any{
 		"energy_sources": []any{
-			map[string]any{"type": "heat", "stat_energy_from": "sensor.district_heating"},
+			map[string]any{"type": "hydrogen", "stat_energy_from": "sensor.hydrogen_tank"},
 		},
 		"device_consumption": []any{},
 	}
@@ -187,7 +189,7 @@ func TestEnergyUnknownSourceTypeIsNotGuessedAt(t *testing.T) {
 		t.Errorf("direction = %v for an unknown source type, want %q — a guess here is the "+
 			"defect this fix removes, one type later", row["direction"], energyDirectionUnknown)
 	}
-	if row["statistic"] != "sensor.district_heating" {
+	if row["statistic"] != "sensor.hydrogen_tank" {
 		t.Errorf("statistic = %v; an unclassifiable source is still worth showing", row["statistic"])
 	}
 }

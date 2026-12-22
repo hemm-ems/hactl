@@ -805,8 +805,8 @@ func TestRigFixtureCarriesEnergyPreferences(t *testing.T) {
 // energySourceTypes are the source types the rig configures: the closed set
 // HA defined up to 2026.10 (data.py's `type SourceType = GridSourceType |
 // SolarSourceType | BatterySourceType | GasSourceType | WaterSourceType`).
-// HA 2026.11 added HomeSourceType (`home`); the rig leaves it out while the
-// CI still tests an HA that refuses it, and TestOracleEnergySourceTypes keeps
+// HA 2026.11 added HomeSourceType (`home`) and 2027.1 HeatSourceType (`heat`);
+// the rig leaves both out while the CI still tests an HA that refuses them, and TestOracleEnergySourceTypes keeps
 // hactl's table complete.
 var energySourceTypes = []string{"grid", "solar", "battery", "gas", "water"}
 
