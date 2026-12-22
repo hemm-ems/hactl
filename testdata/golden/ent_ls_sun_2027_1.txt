@@ -1,0 +1,2 @@
+entity_id state         area labels platform device last_changed
+sun.sun   <SUN_STATE>             sun             <TIME>
