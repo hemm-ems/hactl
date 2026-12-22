@@ -55,7 +55,7 @@ internal/surfaceaudit/surface.go:Check ×3 = exempt: three walks of the manifest
 internal/testaudit/assertions.go:scanDir = exempt: ScanRepo sorts the combined tests by file and line before any caller reads them
 
 # --- walks whose order is structurally unobservable ---------------------------
-internal/cmd/cache.go:refreshTracesFromHA ×2 = exempt: rows land in SQLite and every read back out orders by start_time in the query, so the walk's order never reaches an answer
+internal/cmd/cache.go:fetchTraceRecords = exempt: rows land in SQLite and every read back out orders by start_time in the query, so the walk's order never reaches an answer
 internal/cmd/helper.go:helperCreateID = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
 internal/cmd/script.go:normalizeScriptCreateYAML = exempt: guarded by len(top) != 1 just above, so the walk visits exactly one key — there is no order to observe
 internal/cmd/script.go:normalizeScriptYAML = exempt: entered only when len(top) == 1, so the walk visits exactly one key — there is no order to observe

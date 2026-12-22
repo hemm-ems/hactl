@@ -217,6 +217,7 @@
 --pattern (hactl script ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
 --pattern (hactl stats clear) = proven: TestStatsClearSelectionRefusesWhatItCannotSelect
 --pattern (hactl stats ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
+--pattern (hactl tpl ls) = proven: TestGlobIsAnchoredAtEveryIdentifierFormTheListingPrints
 
 --raw (hactl config file) = proven: TestRunConfigFile_ResolveAndRaw
 --raw (hactl dash show) = proven: TestDashShowRefusesConflictingOutputFormats
@@ -281,6 +282,8 @@
 --top (hactl ref validate) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl script ls) = proven: TestEveryCommandDeclaringTopReadsIt
 --top (hactl stats ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl tpl ls) = proven: TestEveryCommandDeclaringTopReadsIt
+--top (hactl trace ls) = proven: TestEveryCommandDeclaringTopReadsIt
 
 --tunnel (hactl companion wireguard) = exempt: declared once, on the `companion wireguard` group, and inherited by four subcommands that each address a tunnel. The group itself only prints help, so there is no second declaration and no second meaning to reconcile.
 
