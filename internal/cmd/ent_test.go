@@ -1448,8 +1448,71 @@ func TestParseStateTimeline_UnavailableBreaksARun(t *testing.T) {
 	if len(changes) != 2 {
 		t.Fatalf("got %d rows, want 2 runs of 'on' either side of the outage: %+v", len(changes), changes)
 	}
-	if changes[0].Duration != 20*time.Minute || changes[1].Duration != 10*time.Minute {
-		t.Errorf("durations = %v, %v; want 20m (10:00→10:20) and 10m (10:20→now)",
+	// The run before the outage ends where the outage begins. Lasting until the
+	// next run (20m) would claim the state was held through the outage — the
+	// very thing splitting the run exists to prevent.
+	if changes[0].Duration != 10*time.Minute || changes[1].Duration != 10*time.Minute {
+		t.Errorf("durations = %v, %v; want 10m (10:00→10:10, where the outage begins) and 10m (10:20→now)",
 			changes[0].Duration, changes[1].Duration)
+	}
+}
+
+// An outage that is still going on ends the last run too: the entity has not
+// held its last state "until now", it has been unavailable since the outage
+// began.
+func TestParseStateTimeline_OngoingOutageEndsTheLastRun(t *testing.T) {
+	data := []byte(`[[
+		{"entity_id":"binary_sensor.window","state":"off","last_changed":"2026-01-01T10:00:00+00:00"},
+		{"entity_id":"binary_sensor.window","state":"unavailable","last_changed":"2026-01-01T10:10:00+00:00"}
+	]]`)
+
+	now := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	changes, err := parseStateTimeline(data, now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(changes) != 1 {
+		t.Fatalf("got %d rows, want 1 run of 'off': %+v", len(changes), changes)
+	}
+	if changes[0].Duration != 10*time.Minute {
+		t.Errorf("duration = %v; want 10m (10:00→10:10, where the outage begins), not until now", changes[0].Duration)
+	}
+}
+
+// Field case (hactl 2026.12.6 against HA 2026.12.3): a Zigbee plug unplugged
+// for 58.5 h. The recorder held off → unavailable → off/on/off; the timeline
+// printed `off 76h46m` from the window start, covering the whole outage, so
+// the plug read as reachable and switched off throughout. States and times as
+// the recorder returned them (the first row is the window start).
+func TestParseStateTimeline_OutageIsNotCountedAsTheStateBeforeIt(t *testing.T) {
+	data := []byte(`[[
+		{"entity_id":"switch.plug","state":"off","last_changed":"2026-12-19T01:00:00+00:00"},
+		{"entity_id":"switch.plug","state":"unavailable","last_changed":"2026-12-19T20:02:55.123456+00:00"},
+		{"entity_id":"switch.plug","state":"off","last_changed":"2026-12-22T06:35:31.746317+00:00"},
+		{"entity_id":"switch.plug","state":"on","last_changed":"2026-12-22T06:35:36+00:00"},
+		{"entity_id":"switch.plug","state":"off","last_changed":"2026-12-22T06:35:37+00:00"}
+	]]`)
+
+	now := time.Date(2026, 12, 22, 9, 45, 37, 0, time.UTC)
+	changes, err := parseStateTimeline(data, now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := []struct {
+		state string
+		dur   time.Duration
+	}{
+		{"off", 19*time.Hour + 2*time.Minute + 55*time.Second + 123456*time.Microsecond}, // until the plug dropped off
+		{"off", 4*time.Second + 253683*time.Microsecond},
+		{"on", time.Second},
+		{"off", 3*time.Hour + 10*time.Minute},
+	}
+	if len(changes) != len(want) {
+		t.Fatalf("got %d rows, want %d: %+v", len(changes), len(want), changes)
+	}
+	for i, w := range want {
+		if changes[i].State != w.state || changes[i].Duration != w.dur {
+			t.Errorf("run %d = %s for %v, want %s for %v", i, changes[i].State, changes[i].Duration, w.state, w.dur)
+		}
 	}
 }

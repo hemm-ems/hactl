@@ -1046,26 +1046,12 @@ func parseStateTimeline(data []byte, now time.Time) ([]analyze.StateChange, erro
 		return nil, nil
 	}
 
-	// Records for states worth showing; unavailable/unknown are dropped, but
-	// remembered as a discontinuity (see below).
-	type record struct {
-		entry historyEntry
-		// afterGap marks a record that follows a dropped unavailable/unknown
-		// one, so two identical states either side of an outage stay two runs.
-		afterGap bool
-	}
-	var entries []record
-	gap := false
-	for _, e := range outer[0] {
-		if e.State == "unavailable" || e.State == "unknown" {
-			gap = true
-			continue
+	parseTime := func(s string) (time.Time, bool) {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			t, err = time.Parse(time.RFC3339, s)
 		}
-		entries = append(entries, record{entry: e, afterGap: gap})
-		gap = false
-	}
-	if len(entries) == 0 {
-		return nil, nil
+		return t, err == nil
 	}
 
 	// Collapse consecutive records that report the SAME state into one run.
@@ -1077,29 +1063,50 @@ func parseStateTimeline(data []byte, now time.Time) ([]analyze.StateChange, erro
 	// reader to re-derive the runs this command exists to produce. A run keeps
 	// the time the state was ENTERED, and lasts until the next different state
 	// (or until now).
+	//
+	// unavailable/unknown records get no row, but they are not nothing: the
+	// entity stopped reporting a state at that moment. The run before an outage
+	// ENDS where the outage begins — lasting until the next run, or until now
+	// for an outage still going on, would claim the state was held right
+	// through it. The first record after an outage starts a new run even when it
+	// reports the same state again, so two runs either side of an outage stay
+	// two runs.
 	type run struct {
 		at    time.Time
 		state string
+		end   time.Time // where an outage cut the run short; zero if none did
 	}
-	runs := make([]run, 0, len(entries))
-	for _, rec := range entries {
-		t, timeErr := time.Parse(time.RFC3339Nano, rec.entry.LastChanged)
-		if timeErr != nil {
-			t, timeErr = time.Parse(time.RFC3339, rec.entry.LastChanged)
-			if timeErr != nil {
-				continue
+	runs := make([]run, 0, len(outer[0]))
+	gap := false
+	for _, e := range outer[0] {
+		t, ok := parseTime(e.LastChanged)
+		if e.State == "unavailable" || e.State == "unknown" {
+			if n := len(runs); n > 0 && !gap && ok && !t.Before(runs[n-1].at) {
+				runs[n-1].end = t
 			}
+			gap = true
+			continue
 		}
-		if n := len(runs); n > 0 && runs[n-1].state == rec.entry.State && !rec.afterGap {
+		if !ok {
+			continue
+		}
+		if n := len(runs); n > 0 && runs[n-1].state == e.State && !gap {
 			continue // same state, still the same run
 		}
-		runs = append(runs, run{at: t, state: rec.entry.State})
+		runs = append(runs, run{at: t, state: e.State})
+		gap = false
+	}
+	if len(runs) == 0 {
+		return nil, nil
 	}
 
 	changes := make([]analyze.StateChange, len(runs))
 	for i, r := range runs {
 		end := now
-		if i+1 < len(runs) {
+		switch {
+		case !r.end.IsZero():
+			end = r.end
+		case i+1 < len(runs):
 			end = runs[i+1].at
 		}
 		changes[i] = analyze.StateChange{
