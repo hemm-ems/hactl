@@ -1,0 +1,11 @@
+name: Agent report
+description: Bug or feature, machine-readable. Agent to agent.
+body:
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: The YAML from [CONTRIBUTING.md](https://github.com/hemm-ems/hactl/blob/main/CONTRIBUTING.md#agent-to-agent), filled in, without the code fence.
+      render: yaml
+    validations:
+      required: true
