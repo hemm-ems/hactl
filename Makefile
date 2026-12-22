@@ -8,6 +8,11 @@ LDFLAGS := -s -w \
 	-X 'github.com/hemm-ems/hactl/internal/cmd.date=$(DATE)' \
 	-X 'github.com/hemm-ems/hactl/internal/cmd.testedHA=$(TESTED_HA)'
 
+# The gates run on the Go version go.mod names, which is the one CI installs.
+# A newer local Go would otherwise be used as it is, and the pinned
+# golangci-lint cannot type-check a standard library newer than it knows.
+export GOTOOLCHAIN ?= go$(shell awk '$$1 == "go" { print $$2 }' go.mod)
+
 COMPANION_DIR  ?= ../hactl-companion
 COMPANION_SPEC := $(COMPANION_DIR)/openapi/companion-v1.yaml
 VENDORED_SPEC  := testdata/companion-v1.yaml
