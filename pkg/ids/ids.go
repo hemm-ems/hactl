@@ -4,11 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/hemm-ems/hactl/internal/instancelock"
 )
 
 // Registry maps full keys to stable short IDs (e.g. "trc:a7").
@@ -95,6 +98,32 @@ func writeFileAtomic(path string, data []byte) error {
 		return fmt.Errorf("writing ids: %w", werr)
 	}
 	return nil
+}
+
+// Assign returns the stable short ID of each key, in order, and persists the
+// new ones. It holds the file's lock from reading it to replacing it: two
+// hactl processes minting at once (H-26) otherwise overwrote each other's
+// entries, and an ID one of them had printed resolved to nothing — or, where
+// both had minted the same one, to the other's key.
+//
+// The IDs are valid for display even when err is not nil; they may then not
+// resolve later. A lock that cannot be taken is such an error, and the file is
+// written without it: a filesystem that has no locks still keeps IDs.
+func (r *Registry) Assign(prefix string, keys []string) ([]string, error) {
+	lock, lockErr := instancelock.AcquireFile(filepath.Clean(r.path))
+	defer lock.Release()
+	loadErr := r.Load()
+
+	known := len(r.entries)
+	out := make([]string, len(keys))
+	for i, key := range keys {
+		out[i] = r.GetOrCreate(prefix, key)
+	}
+	var saveErr error
+	if len(r.entries) != known {
+		saveErr = r.Save()
+	}
+	return out, errors.Join(lockErr, loadErr, saveErr)
 }
 
 // GetOrCreate returns the stable short ID for the given prefix+key.

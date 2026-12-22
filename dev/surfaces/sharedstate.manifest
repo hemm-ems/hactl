@@ -1,4 +1,4 @@
-#ceiling 3
+#ceiling 2
 # H-26 — hactl is never the only caller. Every function that can destroy a file
 # says whether the file could have been somebody else's.
 #
@@ -20,15 +20,20 @@ internal/backupfile/backupfile.go:Write = proven: TestWriteNeverOverwritesAnExis
 internal/manual/state.go:saveState ×2 = exempt: session bookkeeping, tmp+rename, last-write-wins by design; a lost record costs one duplicate manual delivery and is self-correcting
 internal/cmd/witness.go:saveWitness ×2 = exempt: preview bookkeeping, tmp+rename; a lost record costs one extra refusal naming the dry-run to run, which is the fail-safe direction
 
+# --- the short-id registry --------------------------------------------------
+# Read, extended and replaced under the file's own lock (D-405).
+pkg/ids/ids.go:writeFileAtomic = proven: TestAssignConcurrentlyLosesNoID
+
 # --- the policy audit log (D-71) --------------------------------------------
 # Append-only, opened without O_TRUNC: two hactl processes appending to it at
 # once interleave whole lines and lose none. The one rename is the documented
-# rotation: at 10 MiB the log replaces its single previous generation.
+# rotation: at 10 MiB the log replaces its single previous generation, once,
+# however many processes meet the full log together (D-405).
 internal/policy/enforce/audit.go:(*Audit).Append = exempt: opens the audit log O_APPEND|O_CREATE without O_TRUNC — lines are only ever added, by any caller
-internal/policy/enforce/audit.go:(*Audit).rotate = exempt: the D-71 rotation — at 10 MiB the log is renamed to policy-audit.log.1, replacing the previous generation by design (one generation is kept)
+internal/policy/enforce/audit.go:(*Audit).rotate = proven: TestConcurrentRotationKeepsTheFullGeneration
 
 # --- not a destroyer in practice -------------------------------------------
-internal/instancelock/lock.go:Acquire = exempt: opens the lock file without O_TRUNC and never writes to it; the file carries no content to destroy
+internal/instancelock/lock.go:acquire = exempt: opens the lock file without O_TRUNC and never writes to it; the file carries no content to destroy
 internal/cmd/setup.go:writeInstanceEnv = exempt: `hactl setup` exists to write this instance's .env; replacing it is the command the caller ran, not a side effect of one
 
 # --- the test rig owns its own directory ------------------------------------
@@ -45,19 +50,6 @@ internal/cache/store.go:(*Store).AppendLogs = debt: concurrent appends can inter
 # (D-366b), so no reader meets half a file any more; a racing append or a
 # second refresh can still lose rows, which a refetch rebuilds.
 internal/cache/store.go:writeFileAtomic = debt: tmp+rename replaces logs.jsonl whole (D-366b), but a racing AppendLogs or second refresh still loses rows; recoverable by refetch and unproven
-
-# Found by this surface on its first run, and it is NOT a cache. The id
-# registry maps the short ids hactl hands out to the keys they stand for, and
-# Save serialises the whole map under an in-process mutex only — so two hactl
-# processes that both mint an id lose one another's entries, and a short id a
-# caller was given stops resolving. It is the same lost update as #100 in a
-# fourth place. Left as debt deliberately: WP11's scope is the three findings
-# it reproduced, and a fix here needs its own oracle (what does a caller see
-# when an id it was handed no longer resolves?) rather than a lock added in a
-# hurry to a file nobody has watched fail. Save now writes through
-# writeFileAtomic (D-366b): a reader never parses half a registry, but the
-# lost update stands.
-pkg/ids/ids.go:writeFileAtomic = debt: cross-process lost update on the short-id registry (tmp+rename only stops a torn file, D-366b); needs its own reproduction before a fix, see H-26 and finding #100
 
 # --- the owner's policy writes (D-148, D-163, D-164) --------------------------
 # policy activate replaces policy.yaml only after keeping it as policy.yaml.prev

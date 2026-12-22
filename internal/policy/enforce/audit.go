@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/hemm-ems/hactl/internal/instancelock"
 	"github.com/hemm-ems/hactl/internal/policy"
 )
 
@@ -97,19 +98,36 @@ func (a *Audit) Append(lines []AuditLine) error {
 }
 
 // rotate renames a log that has reached AuditRotateBytes to `.1`, replacing
-// the previous generation.
+// the previous generation. The size is asked again under a lock: of two
+// processes that both saw a full log, the second would otherwise rename the
+// first one's new log over the generation just kept, or find nothing to rename
+// and refuse its write.
 func (a *Audit) rotate() error {
-	fi, err := os.Stat(a.path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil
-	case err != nil:
-		return fmt.Errorf("audit log %s: %w", a.path, err)
-	case fi.Size() < AuditRotateBytes:
-		return nil
+	if full, err := a.full(); err != nil || !full {
+		return err
+	}
+	lock, err := instancelock.AcquireFile(a.path)
+	if err != nil {
+		return fmt.Errorf("rotating audit log %s: %w", a.path, err)
+	}
+	defer lock.Release()
+	if full, err := a.full(); err != nil || !full {
+		return err
 	}
 	if err := os.Rename(a.path, a.path+".1"); err != nil {
 		return fmt.Errorf("rotating audit log %s: %w", a.path, err)
 	}
 	return nil
+}
+
+// full reports whether the log has reached AuditRotateBytes.
+func (a *Audit) full() (bool, error) {
+	fi, err := os.Stat(a.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("audit log %s: %w", a.path, err)
+	}
+	return fi.Size() >= AuditRotateBytes, nil
 }

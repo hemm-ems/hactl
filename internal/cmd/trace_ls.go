@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -15,7 +13,6 @@ import (
 	"github.com/hemm-ems/hactl/internal/format"
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/resolve"
-	"github.com/hemm-ems/hactl/pkg/ids"
 )
 
 // `trace ls <automation|script>` (#294, D-400): the stored runs of one
@@ -137,10 +134,7 @@ func runTraceLs(cmd *cobra.Command, w io.Writer, ref string) error {
 	// list is oldest-first today, and that is an assumption about the wire.
 	sort.SliceStable(runs, func(i, j int) bool { return runs[i].Timestamp.Start > runs[j].Timestamp.Start })
 
-	reg := ids.NewRegistry(filepath.Join(cfg.Dir, "cache", "ids.json"))
-	if loadErr := reg.Load(); loadErr != nil {
-		slog.Warn("could not load ids registry", "error", loadErr)
-	}
+	shortIDs := assignTraceIDs(cfg, runs)
 	tbl := &format.Table{
 		Headers: []string{"id", "started", "result", "trigger", "last_step", "error"},
 		Rows:    make([][]string, len(runs)),
@@ -148,17 +142,13 @@ func runTraceLs(cmd *cobra.Command, w io.Writer, ref string) error {
 	// The cell carries the instant; the column decides its shape (#71).
 	tbl.SetTimeColumn("started")
 	for i, tr := range runs {
-		shortID := reg.GetOrCreate("trc", tr.Domain+"."+tr.ItemID+"/"+tr.RunID)
 		trigger := ""
 		if obj.domain == "automation" {
 			trigger = tr.Trigger
 		}
-		tbl.Rows[i] = []string{shortID, tr.Timestamp.Start, traceResult(tr), trigger, tr.LastStep, tr.Error}
+		tbl.Rows[i] = []string{shortIDs[i], tr.Timestamp.Start, traceResult(tr), trigger, tr.LastStep, tr.Error}
 		tbl.SetMachine(i, "run_id", tr.RunID)
 		tbl.SetMachine(i, "item_id", tr.ItemID)
-	}
-	if saveErr := reg.Save(); saveErr != nil {
-		slog.Warn("could not save ids registry", "error", saveErr)
 	}
 	return tbl.Render(w, format.RenderOpts{
 		Top:      topRows(),
@@ -167,4 +157,14 @@ func runTraceLs(cmd *cobra.Command, w io.Writer, ref string) error {
 		Compact:  true,
 		MoreHint: "try --top N",
 	})
+}
+
+// assignTraceIDs is assignIDs for trace runs, keyed the way resolveTraceID
+// reads them back.
+func assignTraceIDs(cfg *config.Config, runs []haapi.TraceSummary) []string {
+	keys := make([]string, len(runs))
+	for i, tr := range runs {
+		keys[i] = tr.Domain + "." + tr.ItemID + "/" + tr.RunID
+	}
+	return assignIDs(cfg, "trc", keys)
 }

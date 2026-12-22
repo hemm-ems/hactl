@@ -71,10 +71,37 @@ func Acquire(ctx context.Context, cacheDir string, wait time.Duration) (*Lock, e
 	if cacheDir == "" {
 		return &Lock{}, nil
 	}
-	if err := os.MkdirAll(cacheDir, 0o750); err != nil {
-		return nil, fmt.Errorf("creating %s: %w", cacheDir, err)
-	}
 	path := filepath.Join(cacheDir, LockFileName)
+	return acquire(path, wait, ctx.Err, func() error {
+		return fmt.Errorf(
+			"another hactl is writing to this instance and did not finish within %s: the write lock %s is held. "+
+				"Confirmed writes to one instance are serialized so that the backup a write takes is the state that "+
+				"write replaces; retry when the other command has finished, or raise --timeout to wait longer",
+			wait, path)
+	})
+}
+
+// fileWait bounds AcquireFile. What it guards takes milliseconds, so running
+// into it means the holder is stuck, not busy.
+const fileWait = 5 * time.Second
+
+// AcquireFile takes the exclusive lock guarding one of hactl's own bookkeeping
+// files, for a read-modify-write of milliseconds. It is a file of its own,
+// `<path>.lock`: the write lock is held for a whole confirmed write, whose own
+// process also mints ids and appends to the audit log.
+func AcquireFile(path string) (*Lock, error) {
+	lockPath := path + ".lock"
+	return acquire(lockPath, fileWait, func() error { return nil }, func() error {
+		return fmt.Errorf("another hactl has held %s for %s", lockPath, fileWait)
+	})
+}
+
+// acquire polls for the exclusive lock on path until cancelled reports an
+// error; busy is the error of a caller that waited in vain.
+func acquire(path string, wait time.Duration, cancelled, busy func() error) (*Lock, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, fmt.Errorf("creating %s: %w", filepath.Dir(path), err)
+	}
 	f, err := os.OpenFile(filepath.Clean(path), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", path, err)
@@ -90,22 +117,15 @@ func Acquire(ctx context.Context, cacheDir string, wait time.Duration) (*Lock, e
 		if ok {
 			return &Lock{f: f, path: path}, nil
 		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		if ctxErr := cancelled(); ctxErr != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("waiting for the write lock on %s: %w", path, ctxErr)
+			return nil, fmt.Errorf("waiting for the lock on %s: %w", path, ctxErr)
 		}
 		if time.Now().After(deadline) {
 			_ = f.Close()
-			return nil, fmt.Errorf(
-				"another hactl is writing to this instance and did not finish within %s: the write lock %s is held. "+
-					"Confirmed writes to one instance are serialized so that the backup a write takes is the state that "+
-					"write replaces; retry when the other command has finished, or raise --timeout to wait longer",
-				wait, path)
+			return nil, busy()
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(pollInterval):
-		}
+		time.Sleep(pollInterval)
 	}
 }
 

@@ -24,7 +24,6 @@ import (
 	"github.com/hemm-ems/hactl/internal/policy"
 	"github.com/hemm-ems/hactl/internal/resolve"
 	"github.com/hemm-ems/hactl/internal/writer"
-	"github.com/hemm-ems/hactl/pkg/ids"
 )
 
 var flagScriptPattern string
@@ -380,14 +379,9 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 		return nil
 	}
 
-	idsPath := filepath.Join(cfg.Dir, "cache", "ids.json")
-	reg := ids.NewRegistry(idsPath)
-	if loadErr := reg.Load(); loadErr != nil {
-		slog.Warn("could not load ids registry", "error", loadErr)
-	}
-
 	limit := min(5, len(scriptTraces))
 	recent := scriptTraces[:limit]
+	shortIDs := assignTraceIDs(cfg, recent)
 
 	_, _ = fmt.Fprintf(w, "traces (last %d):\n", limit)
 
@@ -396,19 +390,12 @@ func runScriptShow(ctx context.Context, w io.Writer, scriptRef string) error {
 		Rows:    make([][]string, len(recent)),
 	}
 	for i, tr := range recent {
-		traceKey := tr.Domain + "." + tr.ItemID + "/" + tr.RunID
-		shortID := reg.GetOrCreate("trc", traceKey)
-
 		tbl.Rows[i] = []string{
-			shortID,
+			shortIDs[i],
 			formatShortTime(tr.Timestamp.Start),
 			traceResult(tr),
 			tr.LastStep,
 		}
-	}
-
-	if saveErr := reg.Save(); saveErr != nil {
-		slog.Warn("could not save ids registry", "error", saveErr)
 	}
 
 	return tbl.Render(w, format.RenderOpts{Full: true})
@@ -459,27 +446,17 @@ func renderScriptShowJSON(ctx context.Context, w io.Writer, cfg *config.Config, 
 		result.TracesError = wsErr.Error()
 	case len(traces[traceKey]) > 0:
 		scriptTraces := traces[traceKey]
-		idsPath := filepath.Join(cfg.Dir, "cache", "ids.json")
-		reg := ids.NewRegistry(idsPath)
-		if loadErr := reg.Load(); loadErr != nil {
-			slog.Warn("could not load ids registry", "error", loadErr)
-		}
-
 		limit := min(5, len(scriptTraces))
 		recent := scriptTraces[:limit]
+		shortIDs := assignTraceIDs(cfg, recent)
 		result.Traces = make([]scriptShowTrace, limit)
 		for i, tr := range recent {
-			traceKey := tr.Domain + "." + tr.ItemID + "/" + tr.RunID
 			result.Traces[i] = scriptShowTrace{
-				ID:       reg.GetOrCreate("trc", traceKey),
+				ID:       shortIDs[i],
 				Time:     formatMachineTime(tr.Timestamp.Start),
 				Result:   traceResult(tr),
 				LastStep: tr.LastStep,
 			}
-		}
-
-		if saveErr := reg.Save(); saveErr != nil {
-			slog.Warn("could not save ids registry", "error", saveErr)
 		}
 	}
 

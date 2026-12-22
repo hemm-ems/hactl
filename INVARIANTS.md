@@ -2147,6 +2147,12 @@ the lock, the second writer's backup holds the first writer's result, so
 `auto rollback` can still reach the version that was replaced. Without it, both
 backups held the pre-race state and the intermediate version was unrecoverable.
 
+Two bookkeeping files need the same exclusion for milliseconds and take it on a
+lock file of their own (D-405): `ids.json` from reading it to replacing it, or
+an id one process printed resolves to nothing, or to another process's key; and
+the policy audit log while it rotates, or the second of two processes renames
+the first one's new log over the generation just kept.
+
 **Witnessed.** A `--confirm` write is authorized by a dry-run *of the same
 command, the same target, and the same session*, recorded in the instance cache
 and expiring with it. The guard used to ask a different question — whether the family how-to had
@@ -2206,7 +2212,9 @@ later.
   cannot report; `TestAcquireHonoursContextCancellation`;
   `TestUnresolvableCacheDirFailsOpenVisibly`; `TestDirForURLIsOneLockPerInstance`
   for the key, and `TestWriteLockIsKeyedByTheHAURL` in `internal/cmd` for two
-  directories that must share it), `internal/backupfile/backupfile_test.go`
+  directories that must share it), `TestAssignConcurrentlyLosesNoID`
+  (`pkg/ids/assign_test.go`), `TestConcurrentRotationKeepsTheFullGeneration`
+  (`internal/policy/enforce/audit_rotate_test.go`), `internal/backupfile/backupfile_test.go`
   (`TestWriteNeverOverwritesAnExistingBackup`, which freezes the clock so the
   collision happens by construction — two live writes landed 2.1 s apart
   however hard they were launched together, so a test that waits for one second
