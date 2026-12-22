@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -153,10 +154,18 @@ func runCacheRefresh(ctx context.Context, w io.Writer, category string) error {
 	refreshLogs := category == "" || category == "logs"
 
 	if refreshTraces {
-		if err := refreshTracesFromHA(ctx, cfg, store); err != nil {
+		rotated, err := refreshTracesFromHA(ctx, cfg, store)
+		if err != nil {
 			return fmt.Errorf("refreshing traces: %w", err)
 		}
-		_, _ = fmt.Fprintln(w, "traces refreshed")
+		switch rotated {
+		case 0:
+			_, _ = fmt.Fprintln(w, "traces refreshed")
+		case 1:
+			_, _ = fmt.Fprintln(w, "traces refreshed (1 run had rotated out of Home Assistant before it could be read, skipped)")
+		default:
+			_, _ = fmt.Fprintf(w, "traces refreshed (%d runs had rotated out of Home Assistant before they could be read, skipped)\n", rotated)
+		}
 	}
 
 	if refreshLogs {
@@ -169,26 +178,51 @@ func runCacheRefresh(ctx context.Context, w io.Writer, category string) error {
 	return nil
 }
 
-func refreshTracesFromHA(ctx context.Context, cfg *config.Config, store *cache.Store) error {
+func refreshTracesFromHA(ctx context.Context, cfg *config.Config, store *cache.Store) (int, error) {
 	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
 	if err := ws.Connect(ctx); err != nil {
-		return fmt.Errorf("websocket connect: %w", err)
+		return 0, fmt.Errorf("websocket connect: %w", err)
 	}
 	defer func() { _ = ws.Close() }()
-
-	var records []cache.TraceRecord
 
 	// Fetch automation traces
 	autoTraces, err := ws.TraceList(ctx, "automation")
 	if err != nil {
-		return fmt.Errorf("fetching automation trace list: %w", err)
+		return 0, fmt.Errorf("fetching automation trace list: %w", err)
+	}
+	records, rotated := fetchTraceRecords(ctx, ws, autoTraces, "could not fetch trace detail")
+
+	// Fetch script traces
+	scriptTraces, scriptErr := ws.TraceList(ctx, "script")
+	if scriptErr != nil {
+		slog.Warn("could not fetch script traces", "error", scriptErr)
+	} else {
+		scriptRecords, scriptRotated := fetchTraceRecords(ctx, ws, scriptTraces, "could not fetch script trace detail")
+		records = append(records, scriptRecords...)
+		rotated += scriptRotated
 	}
 
-	for entityID, traces := range autoTraces {
+	return rotated, store.RefreshTraces(ctx, records)
+}
+
+// fetchTraceRecords reads each listed run's detail. A run HA no longer has —
+// it keeps a bounded number per automation, so one listed a moment ago can
+// rotate out before trace/get asks (`not_found`) — is counted, not logged: it
+// is expected, and a WARN line with `error=` reads to an agent as a failure
+// (#297). Any other failure warns with warnMsg.
+func fetchTraceRecords(ctx context.Context, ws *haapi.WSClient, byEntity haapi.TraceListResult, warnMsg string) ([]cache.TraceRecord, int) {
+	var records []cache.TraceRecord
+	rotated := 0
+	for entityID, traces := range byEntity {
 		for _, tr := range traces {
 			rawJSON, getErr := ws.TraceGet(ctx, tr.Domain, tr.ItemID, tr.RunID)
 			if getErr != nil {
-				slog.Warn("could not fetch trace detail", "entity", entityID, "run_id", tr.RunID, "error", getErr)
+				var apiErr *haapi.APIError
+				if errors.As(getErr, &apiErr) && apiErr.Code == "not_found" {
+					rotated++
+					continue
+				}
+				slog.Warn(warnMsg, "entity", entityID, "run_id", tr.RunID, "error", getErr)
 				continue
 			}
 			records = append(records, cache.TraceRecord{
@@ -204,35 +238,7 @@ func refreshTracesFromHA(ctx context.Context, cfg *config.Config, store *cache.S
 			})
 		}
 	}
-
-	// Fetch script traces
-	scriptTraces, scriptErr := ws.TraceList(ctx, "script")
-	if scriptErr != nil {
-		slog.Warn("could not fetch script traces", "error", scriptErr)
-	} else {
-		for entityID, traces := range scriptTraces {
-			for _, tr := range traces {
-				rawJSON, getErr := ws.TraceGet(ctx, tr.Domain, tr.ItemID, tr.RunID)
-				if getErr != nil {
-					slog.Warn("could not fetch script trace detail", "entity", entityID, "run_id", tr.RunID, "error", getErr)
-					continue
-				}
-				records = append(records, cache.TraceRecord{
-					RunID:     tr.RunID,
-					Domain:    tr.Domain,
-					ItemID:    tr.ItemID,
-					StartTime: tr.Timestamp.Start,
-					Execution: tr.Execution,
-					ErrorMsg:  tr.Error,
-					LastStep:  tr.LastStep,
-					Trigger:   tr.Trigger,
-					RawJSON:   string(rawJSON),
-				})
-			}
-		}
-	}
-
-	return store.RefreshTraces(ctx, records)
+	return records, rotated
 }
 
 func refreshLogsFromHA(ctx context.Context, cfg *config.Config, store *cache.Store) error {
