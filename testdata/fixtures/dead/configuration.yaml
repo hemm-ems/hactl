@@ -6,6 +6,9 @@
 # no history answer may be read as "dead". Dead C renders no value, so it
 # moves between unavailable and unknown and is never valid: the case only the
 # recorder can call dead.
+#
+# Outage Door is the same switch on an entity with a text state, so `ent hist`
+# renders it as a state timeline: the case of a run an outage cuts short.
 
 homeassistant:
   name: Dead Fixture
@@ -41,6 +44,9 @@ input_boolean:
   dead_up_c:
     name: Dead Up C
     initial: false
+  outage_door_up:
+    name: Outage Door Up
+    initial: true
 
 input_button:
   dead_never_pressed:
@@ -64,3 +70,8 @@ template:
         unique_id: dead_c
         state: "{{ none }}"
         availability: "{{ is_state('input_boolean.dead_up_c', 'on') }}"
+  - binary_sensor:
+      - name: Outage Door
+        unique_id: outage_door
+        state: "{{ false }}"
+        availability: "{{ is_state('input_boolean.outage_door_up', 'on') }}"

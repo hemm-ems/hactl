@@ -619,7 +619,7 @@ id, because HA refuses a cross-domain rename (`switch.x` for an
 ("Invalid entity ID", "New entity ID should be same domain"), so the preview
 gives them first.
 
-`ent hist` auto-resamples to ~50 points. For binary/non-numeric entities the timeline shows time/state/duration, one row per **state run** — consecutive records reporting the same state are one row lasting until the state actually changes, and an `unavailable` gap splits the run rather than being spanned. Anomaly detection runs client-side on cached history.
+`ent hist` auto-resamples to ~50 points. For binary/non-numeric entities the timeline shows time/state/duration, one row per **state run** — consecutive records reporting the same state are one row lasting until the state actually changes, and an `unavailable` gap splits the run rather than being spanned: the run before it ends where the gap begins (an `unknown` record counts as a gap too, and so does an outage still going on), so a duration never includes time the entity was unavailable. The gap itself gets no row — a row whose time plus duration falls short of the next row's time marks one. Anomaly detection runs client-side on cached history.
 
 `ent hist` reads the recorder's **raw state history**, which Home Assistant
 purges after `purge_keep_days` (default 10 days). When the history does not
