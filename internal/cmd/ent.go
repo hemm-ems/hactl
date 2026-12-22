@@ -1070,7 +1070,8 @@ func parseStateTimeline(data []byte, now time.Time) ([]analyze.StateChange, erro
 	// for an outage still going on, would claim the state was held right
 	// through it. The first record after an outage starts a new run even when it
 	// reports the same state again, so two runs either side of an outage stay
-	// two runs.
+	// two runs. HA records the outage as a row of its own, stamped with the
+	// moment it began (TestOracleEntHistOutageEndsTheRun).
 	type run struct {
 		at    time.Time
 		state string
