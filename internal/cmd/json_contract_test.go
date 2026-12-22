@@ -372,6 +372,11 @@ func buildContractFixture(t *testing.T) *contractFixture {
 			{"statistic_id": "sensor.old_meter", "source": "recorder", "name": nil, "display_unit_of_measurement": "kWh", "has_mean": false, "has_sum": true},
 			{"statistic_id": "sensor.grid_in", "source": "recorder", "name": nil, "display_unit_of_measurement": "kWh", "has_mean": false, "has_sum": true},
 		},
+		// ent show asks for the entity's long-term statistics metadata; with
+		// none in the fixture it printed only `statistics_error`, so the
+		// glossary gate never saw the `statistics` object real houses print
+		// (#295). One mean statistic for the light the sweep shows.
+		"recorder/get_statistics_metadata": meanMetadata("light.kitchen"),
 		"recorder/validate_statistics": map[string]any{
 			"sensor.old_meter": []map[string]any{{"type": "no_state", "data": map[string]any{"statistic_id": "sensor.old_meter"}}},
 		},
@@ -689,6 +694,13 @@ func TestRootHelp_NeverTokenTruncated(t *testing.T) {
 // TestVersionJSON_Shape checks `hactl version --json` beyond the generic
 // contract: it must carry the same information the text form does.
 func TestVersionJSON_Shape(t *testing.T) {
+	// A release build carries the HA versions it was tested against; a
+	// test build does not, so without this the glossary gate below never
+	// saw `tested_ha` (#295).
+	old := testedHA
+	testedHA = "2026.12.1, 2026.11.3"
+	t.Cleanup(func() { testedHA = old })
+
 	var buf bytes.Buffer
 	if err := RunWithOutput([]string{"hactl", "version", "--json"}, &buf); err != nil {
 		t.Fatalf("version --json failed: %v", err)
@@ -703,6 +715,14 @@ func TestVersionJSON_Shape(t *testing.T) {
 	if got.Project != projectURL || got.Issues != issuesURL {
 		t.Errorf("version --json: project/issues URLs missing or wrong: %+v", got)
 	}
+	if got.TestedHA != testedHA {
+		t.Errorf("version --json: tested_ha = %q, want %q", got.TestedHA, testedHA)
+	}
+	var doc any
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatalf("version --json did not parse: %v", err)
+	}
+	assertKeysInGlossary(t, []string{"version"}, doc)
 }
 
 // TestScriptShowJSON_Shape checks `hactl script show --json` beyond the
