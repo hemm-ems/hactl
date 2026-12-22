@@ -1021,7 +1021,9 @@ func TestE2EPolicySweepReadsDenyAllCLI(t *testing.T) {
 		{"stats", "ls", "--orphaned"},
 		{"tpl", "cat", e2eSweepTpl},
 		{"tpl", "eval", "{{ states('" + e2eSweepHelperEnt + "') }}"},
+		{"tpl", "ls"},
 		{"trace", "show", "automation.pg_sweep_secret_auto"},
+		{"trace", "ls", "automation.pg_sweep_secret_auto"},
 		{"version"},
 	}
 

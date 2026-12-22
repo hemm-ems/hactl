@@ -47,13 +47,13 @@ func TestOracleEnergyGetPrefsUnconfigured(t *testing.T) {
 // energyDirectionByType classifies. Kept here as a literal rather than
 // imported, because the two lists agreeing is the thing being asserted and a
 // gate that reads its expectation from the code it checks proves nothing.
-var energyDirectionTable = []string{"battery", "gas", "grid", "home", "solar", "water"}
+var energyDirectionTable = []string{"battery", "gas", "grid", "heat", "home", "solar", "water"}
 
 // energyTypesNewerThanSomeTestedHA are table entries an older Home Assistant
 // the CI still tests against does not define yet, with the release that added
 // them. The table may run ahead of an HA by exactly these; anything else it
 // holds that HA does not define is a stale entry.
-var energyTypesNewerThanSomeTestedHA = map[string]string{"home": "2026.11"}
+var energyTypesNewerThanSomeTestedHA = map[string]string{"home": "2026.11", "heat": "2027.1"}
 
 // TestOracleEnergySourceTypes asks Home Assistant which energy source types
 // exist, and fails when hactl's direction table does not cover exactly those.

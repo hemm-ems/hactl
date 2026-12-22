@@ -167,6 +167,7 @@ type energyDirections struct{ From, To string }
 //	GasSourceType                     "the source of gas consumption"
 //	WaterSourceType                   "the source of water consumption"
 //	HomeSourceType.stat_energy_to     "the whole-home consumption meter" (HA 2026.11)
+//	HeatSourceType                    "the source of heat consumption" (HA 2027.1)
 //
 // Battery is the one type the three-word vocabulary could not describe
 // honestly, so it names what HA names (D-16): energy leaving the battery is a
@@ -187,6 +188,8 @@ var energyDirectionByType = map[string]energyDirections{
 	// "does not touch any other calculation"; its one statistic is
 	// stat_energy_to, the energy delivered to the home.
 	"home": {To: "consumption"},
+	// HA 2027.1.
+	"heat": {From: "consumption"},
 }
 
 // energyDirectionUnknown is what a source type this build has never heard of
