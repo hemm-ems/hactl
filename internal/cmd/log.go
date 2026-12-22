@@ -160,10 +160,11 @@ func renderDedupedLogs(w io.Writer, cfg *config.Config, entries []analyze.LogEnt
 	//
 	// The key is the first occurrence's, in the same "timestamp|component|
 	// message" format runLogShow parses, so an id from either view resolves.
-	reg := ids.NewRegistry(filepath.Join(cfg.Dir, "cache", "ids.json"))
-	if loadErr := reg.Load(); loadErr != nil {
-		slog.Warn("could not load ids registry", "error", loadErr)
+	keys := make([]string, len(deduped))
+	for i, d := range deduped {
+		keys[i] = d.FirstSeen + "|" + d.Component + "|" + d.Message
 	}
+	shortIDs := assignIDs(cfg, "log", keys)
 
 	tbl := &format.Table{
 		Headers: []string{"id", "count", "level", "component", "first_seen", "last_seen", "message"},
@@ -172,7 +173,7 @@ func renderDedupedLogs(w io.Writer, cfg *config.Config, entries []analyze.LogEnt
 	tbl.SetWidth("message", logMessageWidth)
 	for i, d := range deduped {
 		tbl.Rows[i] = []string{
-			reg.GetOrCreate("log", d.FirstSeen+"|"+d.Component+"|"+d.Message),
+			shortIDs[i],
 			strconv.Itoa(d.Count),
 			d.Level,
 			shortComponent(d.Component),
@@ -187,10 +188,6 @@ func renderDedupedLogs(w io.Writer, cfg *config.Config, entries []analyze.LogEnt
 		tbl.SetMachine(i, "component", d.Component)
 	}
 
-	if saveErr := reg.Save(); saveErr != nil {
-		slog.Warn("could not save ids registry", "error", saveErr)
-	}
-
 	return tbl.Render(w, format.RenderOpts{
 		Top:     topRows(),
 		Full:    flagFull,
@@ -199,12 +196,22 @@ func renderDedupedLogs(w io.Writer, cfg *config.Config, entries []analyze.LogEnt
 	})
 }
 
-func renderLogEntries(w io.Writer, cfg *config.Config, entries []analyze.LogEntry) error {
-	idsPath := filepath.Join(cfg.Dir, "cache", "ids.json")
-	reg := ids.NewRegistry(idsPath)
-	if loadErr := reg.Load(); loadErr != nil {
-		slog.Warn("could not load ids registry", "error", loadErr)
+// assignIDs mints and persists the short IDs a listing prints. A registry that
+// cannot be read or written costs the drill-down, not the listing.
+func assignIDs(cfg *config.Config, prefix string, keys []string) []string {
+	out, err := ids.NewRegistry(filepath.Join(cfg.Dir, "cache", "ids.json")).Assign(prefix, keys)
+	if err != nil {
+		slog.Warn("could not update ids registry", "error", err)
 	}
+	return out
+}
+
+func renderLogEntries(w io.Writer, cfg *config.Config, entries []analyze.LogEntry) error {
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.Timestamp + "|" + e.Component + "|" + e.Message
+	}
+	shortIDs := assignIDs(cfg, "log", keys)
 
 	tbl := &format.Table{
 		Headers: []string{"id", "time", "level", "component", "message"},
@@ -212,11 +219,8 @@ func renderLogEntries(w io.Writer, cfg *config.Config, entries []analyze.LogEntr
 	}
 	tbl.SetWidth("message", logMessageWidth)
 	for i, e := range entries {
-		logKey := e.Timestamp + "|" + e.Component + "|" + e.Message
-		shortID := reg.GetOrCreate("log", logKey)
-
 		tbl.Rows[i] = []string{
-			shortID,
+			shortIDs[i],
 			analyze.FormatShortTimestamp(e.Timestamp),
 			e.Level,
 			shortComponent(e.Component),
@@ -224,10 +228,6 @@ func renderLogEntries(w io.Writer, cfg *config.Config, entries []analyze.LogEntr
 		}
 		tbl.SetMachine(i, "time", analyze.FormatMachineTimestamp(e.Timestamp))
 		tbl.SetMachine(i, "component", e.Component)
-	}
-
-	if saveErr := reg.Save(); saveErr != nil {
-		slog.Warn("could not save ids registry", "error", saveErr)
 	}
 
 	return tbl.Render(w, format.RenderOpts{

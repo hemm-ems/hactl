@@ -25,7 +25,6 @@ import (
 	"github.com/hemm-ems/hactl/internal/haapi"
 	"github.com/hemm-ems/hactl/internal/resolve"
 	"github.com/hemm-ems/hactl/internal/writer"
-	"github.com/hemm-ems/hactl/pkg/ids"
 )
 
 var flagAutoFailing bool
@@ -465,16 +464,10 @@ func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
 		return nil
 	}
 
-	// Setup IDs registry
-	idsPath := filepath.Join(cfg.Dir, "cache", "ids.json")
-	reg := ids.NewRegistry(idsPath)
-	if loadErr := reg.Load(); loadErr != nil {
-		slog.Warn("could not load ids registry", "error", loadErr)
-	}
-
 	// Show last 5 traces
 	limit := min(5, len(autoTraces))
 	recent := autoTraces[:limit]
+	shortIDs := assignTraceIDs(cfg, recent)
 
 	tbl := &format.Table{
 		Headers: []string{"id", "time", "result", "last_step"},
@@ -484,17 +477,14 @@ func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
 	tbl.SetTimeColumn("time")
 	res.Traces = make([]autoShowTrace, len(recent))
 	for i, tr := range recent {
-		traceKey := tr.Domain + "." + tr.ItemID + "/" + tr.RunID
-		shortID := reg.GetOrCreate("trc", traceKey)
-
 		tbl.Rows[i] = []string{
-			shortID,
+			shortIDs[i],
 			tr.Timestamp.Start,
 			traceResult(tr),
 			tr.LastStep,
 		}
 		res.Traces[i] = autoShowTrace{
-			ID:       shortID,
+			ID:       shortIDs[i],
 			RunID:    tr.RunID,
 			ItemID:   tr.ItemID,
 			Started:  tr.Timestamp.Start,
@@ -502,10 +492,6 @@ func runAutoShow(ctx context.Context, w io.Writer, autoID string) error {
 			LastStep: tr.LastStep,
 			Error:    tr.Error,
 		}
-	}
-
-	if saveErr := reg.Save(); saveErr != nil {
-		slog.Warn("could not save ids registry", "error", saveErr)
 	}
 
 	if flagJSON {
