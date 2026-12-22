@@ -52,9 +52,11 @@ jobs:
 
       - name: Merge approved dependabot PRs
         run: |
+          # A check run reports its result in .conclusion, a commit status in
+          # .state. A run still going has an empty conclusion and does not match.
           prs=$(gh pr list --author "app/dependabot" --state open \
             --json number,mergeable,statusCheckRollup \
-            --jq '.[] | select(.mergeable == "MERGEABLE" and ((.statusCheckRollup | length) > 0) and (.statusCheckRollup | all(.state == "SUCCESS"))) | .number')
+            --jq '.[] | select(.mergeable == "MERGEABLE" and ((.statusCheckRollup | length) > 0) and (.statusCheckRollup | all((.conclusion // .state) | IN("SUCCESS", "SKIPPED", "NEUTRAL")))) | .number')
           if [ -z "$prs" ]; then
             echo "No mergeable dependabot PRs found"
             exit 0
