@@ -123,7 +123,7 @@ var (
 	TemplateKind = Kind{
 		Noun:     "template",
 		Compared: "unique_ids in the template files, registry unique_ids and entity_ids",
-		ListHint: "hactl config file template.yaml",
+		ListHint: "hactl tpl ls",
 	}
 )
 

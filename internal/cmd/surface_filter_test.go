@@ -125,6 +125,18 @@ var probes = map[string]filterProbe{
 		}
 		return out
 	},
+	"hactl tpl ls/pattern": func(n string) []string {
+		rows := filterTplLsRows([]tplLsRow{
+			{entityID: "sensor.wozi_temp", source: tplSourceFile, id: "wozi_temp"},
+			{entityID: "sensor.kitchen", source: tplSourceUI, id: "WOZI01JENTRY"},
+			{entityID: "sensor.hall", source: tplSourceYAML, id: "hall"},
+		}, n)
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.entityID)
+		}
+		return out
+	},
 	"hactl helper ls/pattern": func(n string) []string {
 		return helperRowIDs(filterHelperRowsByPattern(parityHelperRows(), n))
 	},
