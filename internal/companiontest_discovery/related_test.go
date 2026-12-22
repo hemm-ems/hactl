@@ -4,6 +4,7 @@ package companiontest_discovery
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,10 +57,14 @@ func TestRelatedEntityThroughDiscoveredIngress(t *testing.T) {
 		"config-entry-reference",
 		"config_entry="+companiontestutil.RelatedGeneratedConfigEntryID,
 	)
+	// Companions up to v2026.12.3 name only the file; later ones name the
+	// smallest node holding both entities (hactl-companion D-31). This tier runs
+	// against both, so both exact answers are right.
 	assertRelatedEntry(t, source.Related,
 		companiontestutil.RelatedYAMLPeerEntityID,
 		"yaml-reference",
 		"configuration.yaml",
+		"configuration.yaml:hactl_related_graph.exact_pair",
 	)
 
 	reverse, err := authed.RelatedEntity(ctx, companiontestutil.RelatedGeneratedEntityID, false)
@@ -73,12 +78,12 @@ func TestRelatedEntityThroughDiscoveredIngress(t *testing.T) {
 	)
 }
 
-func assertRelatedEntry(t *testing.T, entries []companion.RelatedEntityEntry, entityID, relationship, detail string) {
+func assertRelatedEntry(t *testing.T, entries []companion.RelatedEntityEntry, entityID, relationship string, details ...string) {
 	t.Helper()
 	for _, entry := range entries {
-		if entry.EntityID == entityID && entry.Relationship == relationship && entry.Detail == detail {
+		if entry.EntityID == entityID && entry.Relationship == relationship && slices.Contains(details, entry.Detail) {
 			return
 		}
 	}
-	t.Fatalf("missing related entry entity=%q relationship=%q detail=%q in %+v", entityID, relationship, detail, entries)
+	t.Fatalf("missing related entry entity=%q relationship=%q detail in %q in %+v", entityID, relationship, details, entries)
 }
