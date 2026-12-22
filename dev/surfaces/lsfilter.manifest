@@ -36,6 +36,7 @@ hactl ent ls = proven: TestFilterFlagsAgreeOnCase
 hactl stats ls = proven: TestFilterFlagsAgreeOnCase
 hactl helper ls = proven: TestFilterFlagsAgreeOnCase
 hactl script ls = proven: TestFilterFlagsAgreeOnCase
+hactl tpl ls = proven: TestFilterFlagsAgreeOnCase
 
 # --- exempt: nothing to narrow -------------------------------------------------
 hactl area ls = exempt: areas are a hand-curated registry of typically a dozen rows, and the listing IS the discovery step — a caller narrows by reading it, and area names feed --area filters elsewhere
@@ -45,3 +46,4 @@ hactl floor ls = exempt: floors are the smallest registry of all (ground/upper/a
 hactl label ls = exempt: labels are a hand-curated registry like areas; the listing feeds --label filters elsewhere and fits any budget
 hactl agent ls = exempt: lists the agent directories under one root — a handful, each a whole instance; there is nothing to narrow by an identifier, and its rows are local directories, not Home Assistant ids
 hactl config trash ls = exempt: the trash holds the batches config rm made by hand, a handful, newest first; restore takes the trash id the listing prints, and the rows are config-directory paths, not Home Assistant ids a --pattern matches
+hactl trace ls = exempt: lists the runs of the one automation or script its positional names; Home Assistant stores five per object by default, and a run has no identifier a caller narrows by
