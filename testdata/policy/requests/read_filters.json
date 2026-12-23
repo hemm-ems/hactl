@@ -3137,6 +3137,112 @@
    }
   },
   {
+   "id": "config-split-listing-open",
+   "why": "D-408: the listing is passed through whole where the file is readable",
+   "row": "companion GET /v1/config/split",
+   "policy": "open",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/split?path=configuration.yaml"
+   },
+   "answer": {
+    "path": "configuration.yaml",
+    "lines": 3,
+    "blocks": [
+     {
+      "key": "sensor",
+      "line": 1,
+      "lines": 3,
+      "target": "sensor.yaml",
+      "recommended": false,
+      "reason": "short enough to stay"
+     }
+    ],
+    "duplicates": []
+   },
+   "expect": {
+    "answer": {
+     "path": "configuration.yaml",
+     "lines": 3,
+     "blocks": [
+      {
+       "key": "sensor",
+       "line": 1,
+       "lines": 3,
+       "target": "sensor.yaml",
+       "recommended": false,
+       "reason": "short enough to stay"
+      }
+     ],
+     "duplicates": []
+    },
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "config-split-listing-denied",
+   "why": "D-408: a file the profile may not read has no listing",
+   "row": "companion GET /v1/config/split",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/split?path=secrets.yaml"
+   },
+   "expect": {
+    "refused": "deny \"file:secrets.yaml\" [read]"
+   }
+  },
+  {
+   "id": "config-backups-open",
+   "why": "D-408: the listing is passed through whole where the file is readable",
+   "row": "companion GET /v1/config/backups",
+   "policy": "open",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/backups?path=configuration.yaml"
+   },
+   "answer": {
+    "path": "configuration.yaml",
+    "backups": [
+     {
+      "name": "configuration.yaml.bak.20261223T101500Z",
+      "bytes": 12
+     }
+    ]
+   },
+   "expect": {
+    "answer": {
+     "path": "configuration.yaml",
+     "backups": [
+      {
+       "name": "configuration.yaml.bak.20261223T101500Z",
+       "bytes": 12
+      }
+     ]
+    },
+    "hidden": 0,
+    "masked": 0
+   }
+  },
+  {
+   "id": "config-backups-denied",
+   "why": "D-408: a file the profile may not read has no listing",
+   "row": "companion GET /v1/config/backups",
+   "policy": "reader",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/backups?path=secrets.yaml"
+   },
+   "expect": {
+    "refused": "deny \"file:secrets.yaml\" [read]"
+   }
+  },
+  {
    "id": "wireguard",
    "why": "wireguard status is read system:wireguard",
    "row": "companion GET /v1/wireguard/status",

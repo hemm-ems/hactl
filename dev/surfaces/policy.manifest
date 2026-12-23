@@ -775,7 +775,7 @@ companion POST /v1/config/helper = proven: TestEveryWriteRequestHasAMapping
 # a preview (?preview=true) is mapped as the delete it previews (D-343).
 companion DELETE /v1/config/helper = proven: TestEveryWriteRequestHasAMapping
 
-# (PUT /v1/config/helper, PUT /v1/config/file, PUT /v1/config/template,
+# (PUT /v1/config/helper, PUT /v1/config/template,
 # POST /v1/ha/reload/{domain}, GET /v1/config/scripts|automations: no rows —
 # their client methods have no product caller and are deleted in phase 2,
 # D-81. GET /v1/config/templates came back with `policy lint`'s template
@@ -825,7 +825,7 @@ companion GET /v1/config/trash = proven: TestEveryReadRowIsEnforced
 # recorded under the policy hash. A confirmed request (dry_run=0|false|no|off)
 # is mapped only through a checked dry run of the same ?path in this
 # invocation, else refused (`fail-closed: config rm without a checked dry
-# run`, D-267). PUT /v1/config/file stays dead (D-264).
+# run`, D-267).
 companion DELETE /v1/config/file = proven: TestEveryWriteRequestHasAMapping
 
 # map: the body's dry_run absent or true is a dry run: it writes nothing;
@@ -842,6 +842,30 @@ companion POST /v1/config/trash/restore = proven: TestEveryWriteRequestHasAMappi
 # its whole target, so no dry-run plan is needed (D-321). A path the grammar
 # cannot address, no path or key, or dry_run given twice is unmappable.
 companion DELETE /v1/config/block = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit file:{path} + read file:{path} (whole) + create file:{to} + read
+# on every automation, script, template and helper (kind-wide: the answer
+# carries the block's text), dry run and split alike (D-408). No path, key or
+# to, an unknown field, or a confirmed body without base_sha256 is unmappable.
+companion POST /v1/config/split = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit file:{path}, or create with base_sha256=none, + read file:{path}
+# (whole) + read, create and delete on every automation, script,
+# template and helper, and edit on their /config but a helper's (kind-wide: a whole file can change any of them, D-408).
+# A confirmed write without base_sha256 is unmappable.
+companion PUT /v1/config/file = proven: TestEveryWriteRequestHasAMapping
+
+# map: as PUT /v1/config/file, for the body's path; no backup named is
+# unmappable (D-408).
+companion POST /v1/config/backups/restore = proven: TestEveryWriteRequestHasAMapping
+
+# map: read file:{path} (whole), refused when denied: the answer names the
+# file's top-level keys (D-408).
+companion GET /v1/config/split = proven: TestEveryReadRowIsEnforced
+
+# map: read file:{path} (whole), refused when denied: the answer names the
+# file's backups (D-408).
+companion GET /v1/config/backups = proven: TestEveryReadRowIsEnforced
 
 # map: a dry run (dry_run absent or true) writes nothing: read file:*
 # kind-wide (its answer names original paths, D-281); its answer is the plan —
@@ -1166,6 +1190,18 @@ cmd hactl config trash restore = proven: TestConfigTrashRestoreRefusedByItsPlan
 # before any request; under hactl/ the built-in deny refuses it with nothing
 # sent (D-321, D-268).
 cmd hactl config block-rm = proven: TestConfigBlockRmRefusedByItsPlan
+
+# map: edit file:{file} + read file:{file} + create file:{new file} + read on
+# every automation, script, template and helper (D-408).
+cmd hactl config split = proven: TestConfigFileWritesRefusedByTheirPlan
+
+# map: edit (create for a new file) file:{file} + read file:{file} + read,
+# create and delete on every automation, script, template and helper, and
+# edit on their /config but a helper's (D-408).
+cmd hactl config write = proven: TestConfigFileWritesRefusedByTheirPlan
+
+# map: as config write (D-408).
+cmd hactl config restore = proven: TestConfigFileWritesRefusedByTheirPlan
 
 # map: delete file:{trash}, file:{trash}.manifest.json and file:{path} per
 # batch and file:{record} per record of the companion's dry run, + read

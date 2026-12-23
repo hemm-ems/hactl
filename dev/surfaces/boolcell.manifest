@@ -36,3 +36,4 @@ internal/companion/client.go:WriteScriptDef:dryRun = exempt: a URL query paramet
 internal/companion/client.go:RemoveConfigPath:dryRun = exempt: a URL query parameter, where "true"/"false" is the wire encoding HTTP requires — no reader and no --json downstream of it
 internal/companion/client.go:RemoveConfigBlock:dryRun = exempt: a URL query parameter, where "true"/"false" is the wire encoding HTTP requires — no reader and no --json downstream of it
 internal/cmd/agent.go:runAgentLs:req = proven: TestAgentLsListsEachAgentsOwnPolicy
+internal/companion/client.go:WriteConfigFile:dryRun = exempt: a URL query parameter, where "true"/"false" is the wire encoding HTTP requires — no reader and no --json downstream of it

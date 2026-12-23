@@ -354,6 +354,18 @@ func readConfigTrash(*call) (mapping, error) {
 	return mapping{checks: []Check{kindWide(policy.Read, policy.KindFile, "")}}, nil
 }
 
+// readFileNames is a whole read of file:<path>: GET /v1/config/split names the
+// file's top-level keys, GET /v1/config/backups its backups (D-408).
+func readFileNames(c *call) (mapping, error) {
+	path, err := c.requiredQuery("path")
+	if err != nil {
+		return mapping{}, err
+	}
+	ch, err := check(policy.Read, policy.KindFile, path, "")
+	ch.Whole = true
+	return mapping{checks: []Check{ch}}, err
+}
+
 // readConfigBlock reads file:<path>/block/<id> as the request names it, and the
 // canonical id the answer carries (an alias or `[n]` addresses the same block).
 func readConfigBlock(c *call) (mapping, error) {

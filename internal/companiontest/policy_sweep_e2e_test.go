@@ -635,6 +635,9 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		c("config", "rm", e2eSweepOrphan),
 		c("config", "trash", "restore", s.trashID),
 		c("config", "block-rm", "configuration.yaml", "shell_command.pg_sweep"),
+		c("config", "split", "configuration.yaml", "shell_command", "--to", "pg_sweep_split.yaml"),
+		c("config", "write", "configuration.yaml", "-f", "/dev/null"),
+		c("config", "restore", "configuration.yaml", "--backup", "pg_sweep.bak"),
 		// The seeded trash batch is in its plan (D-323).
 		c("config", "trash", "empty", "--older", "0"),
 		c("config", "options", s.entry),

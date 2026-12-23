@@ -102,6 +102,9 @@
 --confirm (hactl companion wireguard down) = proven: TestJSONConfirmContract
 --confirm (hactl companion wireguard up) = proven: TestJSONConfirmContract
 --confirm (hactl config block-rm) = proven: TestConfigBlockRmConfirmReadsBack
+--confirm (hactl config restore) = proven: TestConfigRestorePreviewAndConfirm
+--confirm (hactl config split) = proven: TestConfigSplitPreviewAndConfirm
+--confirm (hactl config write) = proven: TestConfigWritePreviewAndConfirm
 --confirm (hactl config delete) = proven: TestJSONConfirmContract
 --confirm (hactl config flow-start) = proven: TestRunConfigFlowStart
 --confirm (hactl config flow-step) = proven: TestRunConfigFlowStep_JSON
@@ -293,3 +296,5 @@
 --confirm (hactl issues fix) = proven: TestJSONConfirmContract
 --confirm (hactl issues ignore) = proven: TestJSONConfirmContract
 --data (hactl issues fix) = proven: TestIssuesFixSubmitsData
+
+--file (hactl config write) = proven: TestConfigWritePreviewAndConfirm

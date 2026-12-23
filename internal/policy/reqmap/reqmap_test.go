@@ -500,6 +500,46 @@ var writeVectors = []vector{
 		refused: "fail-closed: unmappable request",
 	},
 	{
+		name: "a config split maps both files, dry run and split alike (D-408)",
+		req:  comp("POST", "/v1/config/split", `{"path":"configuration.yaml","key":"sensor","to":"sensor.yaml","base_sha256":"ab","dry_run":false}`),
+		disp: reqmap.Write, row: "companion POST /v1/config/split",
+		checks: []string{"read automation:*", "read file:configuration.yaml", "read helper:*", "read script:*", "read template:*", "edit file:configuration.yaml", "create file:sensor.yaml"},
+	},
+	{
+		name: "a config split with an unknown field is unmappable",
+		req:  comp("POST", "/v1/config/split", `{"path":"configuration.yaml","key":"sensor","to":"sensor.yaml","also":"x.yaml"}`),
+		disp: reqmap.Unmappable, row: "companion POST /v1/config/split",
+		refused: "fail-closed: unmappable request",
+	},
+	{
+		name: "a whole-file write can change any typed entry (D-408)",
+		req:  comp("PUT", "/v1/config/file?path=configuration.yaml&dry_run=false&base_sha256=ab", "x: 1\n"),
+		disp: reqmap.Write, row: "companion PUT /v1/config/file",
+		checks: []string{
+			"read automation:*", "read file:configuration.yaml", "read helper:*", "read script:*", "read template:*",
+			"edit automation:*/config", "edit file:configuration.yaml", "edit script:*/config", "edit template:*/config",
+			"create automation:*", "create helper:*", "create script:*", "create template:*",
+			"delete automation:*", "delete helper:*", "delete script:*", "delete template:*",
+		},
+	},
+	{
+		name: "a whole-file write without the previewed sha is unmappable (D-407)",
+		req:  comp("PUT", "/v1/config/file?path=configuration.yaml&dry_run=false", "x: 1\n"),
+		disp: reqmap.Unmappable, row: "companion PUT /v1/config/file",
+		refused: "fail-closed: unmappable request",
+	},
+	{
+		name: "a backup restore is a whole-file write (D-408)",
+		req:  comp("POST", "/v1/config/backups/restore", `{"path":"configuration.yaml","backup":"b"}`),
+		disp: reqmap.Write, row: "companion POST /v1/config/backups/restore",
+		checks: []string{
+			"read automation:*", "read file:configuration.yaml", "read helper:*", "read script:*", "read template:*",
+			"edit automation:*/config", "edit file:configuration.yaml", "edit script:*/config", "edit template:*/config",
+			"create automation:*", "create helper:*", "create script:*", "create template:*",
+			"delete automation:*", "delete helper:*", "delete script:*", "delete template:*",
+		},
+	},
+	{
 		name: "a config trash empty dry run reads every file kind-wide (D-324, D-281)",
 		req:  comp("POST", "/v1/config/trash/empty", `{"older_than_seconds":2592000}`),
 		disp: reqmap.Write, row: "companion POST /v1/config/trash/empty",
@@ -859,6 +899,8 @@ var readVectors = []vector{
 	{name: "a resolve the companion reads as true", req: comp("GET", "/v1/config/file?path=packages/x.yaml&resolve=true&resolve=false", ""), disp: reqmap.Read, row: "companion GET /v1/config/file", checks: []string{"read file:*", "read file:packages/x.yaml"}, filter: reqmap.FilterConfigFile},
 	{name: "one block", req: comp("GET", "/v1/config/block?path=automations.yaml&id=a1", ""), disp: reqmap.Read, row: "companion GET /v1/config/block", checks: []string{"read file:automations.yaml/block/a1"}, filter: reqmap.FilterConfigBlock},
 	{name: "a tree walk (D-267)", req: comp("GET", "/v1/config/tree?path=appdaemon", ""), disp: reqmap.Read, row: "companion GET /v1/config/tree", checks: []string{"read file:*", "read file:appdaemon"}},
+	{name: "a file's blocks (D-408)", req: comp("GET", "/v1/config/split?path=configuration.yaml", ""), disp: reqmap.Read, row: "companion GET /v1/config/split", checks: []string{"read file:configuration.yaml"}},
+	{name: "a file's backups (D-408)", req: comp("GET", "/v1/config/backups?path=configuration.yaml", ""), disp: reqmap.Read, row: "companion GET /v1/config/backups", checks: []string{"read file:configuration.yaml"}},
 	{name: "the trash listing (D-281)", req: comp("GET", "/v1/config/trash", ""), disp: reqmap.Read, row: "companion GET /v1/config/trash", checks: []string{"read file:*"}},
 	{name: "related", req: comp("GET", "/v1/related/entity?entity_id=light.kitchen", ""), disp: reqmap.Read, row: "companion GET /v1/related/entity", checks: []string{"read entity:light.kitchen"}, filter: reqmap.FilterRelated},
 	{name: "ref scan", req: comp("GET", "/v1/ref/scan?target=light.kitchen", ""), disp: reqmap.Read, row: "companion GET /v1/ref/scan", filter: reqmap.FilterRefHits},
@@ -938,7 +980,7 @@ func TestUnmappedRequests(t *testing.T) {
 		{name: "a supervisor GET nobody mapped is a websocket message, so refused", req: ws("supervisor/api", map[string]any{"endpoint": "/host/info", "method": "get"}), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
 		{name: "a REST POST nobody mapped", req: rest("POST", "/api/events/my_event", "{}"), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request rest POST /api/events/my_event"},
 		{name: "a REST DELETE nobody mapped", req: rest("DELETE", "/api/states/light.x", ""), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
-		{name: "a companion PUT the deleted client method sent", req: comp("PUT", "/v1/config/file?path=a.yaml", "x: 1"), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request companion PUT /v1/config/file"},
+		{name: "a companion PUT the deleted client method sent", req: comp("PUT", "/v1/config/helper?path=a.yaml", "x: 1"), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request companion PUT /v1/config/helper"},
 		{name: "a companion reload hactl never calls", req: comp("POST", "/v1/ha/reload/automation", ""), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
 		{name: "a companion helper PUT hactl never calls", req: comp("PUT", "/v1/config/helper?id=x", "{}"), disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
 		{name: "an unknown transport", req: request.Request{Transport: "smoke-signal"}, disp: reqmap.Unmapped, refused: "fail-closed: unmapped request"},
@@ -1017,7 +1059,8 @@ func TestMatchTemplate(t *testing.T) {
 		{request.REST, "DELETE", "/api/states/{e}", "", false},
 		{request.WS, "GET", "/addons/{s}/info", "ws supervisor/api GET /addons/{slug}/info", true},
 		{request.Companion, "PUT", "/v1/config/script", "companion PUT /v1/config/script", true},
-		{request.Companion, "PUT", "/v1/config/file", "", false},
+		{request.Companion, "PUT", "/v1/config/file", "companion PUT /v1/config/file", true},
+		{request.Companion, "PUT", "/v1/config/helper", "", false},
 	} {
 		got, ok := reqmap.MatchTemplate(c.tr, c.method, c.tmpl)
 		if got != c.want || ok != c.ok {

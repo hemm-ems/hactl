@@ -152,11 +152,14 @@ func TestFamiliesListMatchesMap(t *testing.T) {
 // which cannot say which entities `tpl` owns. Everything else about both
 // commands lives in the automation and template family sections. The core sat
 // at 10264 bytes.
+//
+// And 10272 to 10304 for `config restore|split|write` (D-407): their verbs in
+// the generated index alone. The core sat at 10289 bytes.
 func TestCoreTextSize(t *testing.T) {
 	n := len(CoreText())
 	t.Logf("CoreText() is %d bytes", n)
-	if n < 4096 || n > 10272 {
-		t.Errorf("CoreText() is %d bytes, want 4096..10272 (~2.5k tokens)", n)
+	if n < 4096 || n > 10304 {
+		t.Errorf("CoreText() is %d bytes, want 4096..10304 (~2.5k tokens)", n)
 	}
 }
 

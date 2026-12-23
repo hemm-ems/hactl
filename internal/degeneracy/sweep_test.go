@@ -358,6 +358,18 @@ var identityFieldEvidence = map[string]string{
 		"config-relative file the plan read, which the route refuses (400/404) when absent or not a YAML file",
 	"ConfigBlockRmResponse.key": "source-read (blockrm.py plan, v2026.11.5): the key is render_path of the one " +
 		"node the address resolved to; no node is a 404, an empty key a 400",
+	"ConfigSplitListing.path": "source-read (companion v2026.12.4 split.py listing: the path of the file it read; a missing one is a 404)",
+	"ConfigSplitBlock.key": "source-read (companion v2026.12.4 split.py listing: the key as the file spells it; an empty key would be `\"\":`, which no Home Assistant config holds)",
+	"ConfigSplitResponse.status": "source-read (companion v2026.12.4 config.py post_config_split: every 200 is dry_run or split)",
+	"ConfigSplitResponse.path": "source-read (companion v2026.12.4 split.py plan: the path of the file it read)",
+	"ConfigSplitResponse.key": "source-read (companion v2026.12.4 config.py post_config_split: an empty key is a 400)",
+	"ConfigSplitResponse.target": "source-read (companion v2026.12.4 split.py plan: always the new file's name, given or derived)",
+	"ConfigWriteResponse.status": "source-read (companion v2026.12.4 config.py put_config_file: every 200 is dry_run or applied)",
+	"ConfigBackupsResponse.path": "source-read (companion v2026.12.4 config.py get_config_backups: the path asked for, resolved)",
+	"ConfigBackup.name": "source-read (companion v2026.12.4 backups.py list_backups: a file name out of the directory)",
+	"ConfigRestoreResponse.status": "source-read (companion v2026.12.4 config.py post_config_backups_restore: every 200 is dry_run or restored)",
+	"ConfigRestoreResponse.path": "source-read (companion v2026.12.4 config.py post_config_backups_restore: the path asked for, resolved)",
+	"ConfigRestoreResponse.backup": "source-read (companion v2026.12.4 config.py post_config_backups_restore: a name that is not in the listing is a 404)",
 	"HelperDeleteResponse.status": "source-read (companion src/companion/routes/helpers.py delete_helper, hactl " +
 		"#230): every 200 is a preview or a deleted answer, both naming status; a refusal is a 4xx/5xx with an " +
 		"error body, and an older companion answers the status of ConfigDeleteResponse the same way",

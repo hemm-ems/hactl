@@ -12,9 +12,8 @@ import (
 )
 
 // putConfigFile writes a whole config file through the companion's
-// PUT /v1/config/file. hactl has no client method for that route — it had no
-// product caller and was deleted with the permission policy's phase 2 (D-81)
-// — but this tier still lays out its fixtures with it.
+// PUT /v1/config/file, without the preview and the sha `config write` needs: this
+// tier lays out its fixtures with it.
 func putConfigFile(ctx context.Context, path, content string) error {
 	q := url.Values{"path": {path}, "dry_run": {"false"}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, compURL+"/v1/config/file?"+q.Encode(), strings.NewReader(content))

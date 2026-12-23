@@ -181,6 +181,16 @@ hactl config trash restore = proven: TestE2EConfigTrashRoundTripFileAndDir
 # the backup there.
 hactl config block-rm = proven: TestE2EConfigBlockRmShellCommandChild
 #
+# config split: the Docker test takes a grown configuration.yaml apart block by
+# block, reads both files off the bind mount, restarts Home Assistant and
+# compares the entities, unique_ids and states it then has with those before.
+hactl config split = proven: TestE2EConfigSplitTakesAGrownConfigApart
+#
+# config write, config restore: the Docker test writes a new and an existing
+# file and restores the latter, and reads each off the bind mount.
+hactl config write = proven: TestE2EConfigWriteAndRestore
+hactl config restore = proven: TestE2EConfigWriteAndRestore
+#
 # config trash empty: the Docker test fills the trash with config rm,
 # previews (the batch still on disk), confirms, and reads the container's
 # trash directory — the batch directory and its manifest gone — and the
