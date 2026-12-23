@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: hactl-companion API
-  version: 2026.12.3
+  version: 2026.12.4
   description: "YAML file access API for Home Assistant. Provides structured CRUD
     for templates, scripts, and automations, plus raw config file read/write with
     !include resolution.\n\nThe API is additive-only: a released route, query parameter
