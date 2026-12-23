@@ -11,6 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/hemm-ems/hactl/internal/manual"
 )
 
 // A witness is hactl's record that a caller has SEEN what a write would do —
@@ -63,6 +65,10 @@ const witnessTTL = 30 * time.Minute
 type witnessData struct {
 	Version  int                  `json:"version"`
 	Previews map[string]time.Time `json:"previews"`
+	// Bases is the sha256 of the config file a preview was made from, under
+	// the preview's own key (D-407): the --confirm run sends it, and the
+	// companion refuses a file that changed in between.
+	Bases map[string]string `json:"bases,omitempty"`
 }
 
 // witnessKey names one previewable write by one caller: the session, the
@@ -176,6 +182,29 @@ func recordWitness(cacheDir, session, cmdPath string, args []string, now time.Ti
 	saveWitness(cacheDir, data)
 }
 
+// recordPreviewBase keeps the sha256 a successful preview answered, for the
+// same command's --confirm run; previewBase reads it back, "" when no preview
+// within witnessTTL left one.
+func recordPreviewBase(cmd *cobra.Command, args []string, sha string) {
+	cacheDir := stateCacheDir(flagDir)
+	if cacheDir == "" || sha == "" {
+		return
+	}
+	now := time.Now()
+	key := witnessKey(manual.SessionKey(), cmd.CommandPath(), witnessArgs(cmd, args))
+	data := loadWitness(cacheDir, now)
+	data.Previews[key], data.Bases[key] = now, sha
+	saveWitness(cacheDir, data)
+}
+
+func previewBase(cmd *cobra.Command, args []string) string {
+	cacheDir := stateCacheDir(flagDir)
+	if cacheDir == "" {
+		return ""
+	}
+	return loadWitness(cacheDir, time.Now()).Bases[witnessKey(manual.SessionKey(), cmd.CommandPath(), witnessArgs(cmd, args))]
+}
+
 // policyWitnessKey is witnessKey narrowed to the policy a preview passed
 // under — the active profile and the policy file's content hash (D-215).
 // It is a second record beside the confirm guard's, read only for the
@@ -220,7 +249,7 @@ func hasWitness(cacheDir, session, cmdPath string, args []string, now time.Time)
 // because the consequence is a refusal that names the dry-run to run, not a
 // write nobody planned.
 func loadWitness(cacheDir string, now time.Time) *witnessData {
-	data := &witnessData{Version: 1, Previews: map[string]time.Time{}}
+	data := &witnessData{Version: 1, Previews: map[string]time.Time{}, Bases: map[string]string{}}
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(cacheDir, witnessFileName)))
 	if err != nil {
 		return data
@@ -232,6 +261,9 @@ func loadWitness(cacheDir string, now time.Time) *witnessData {
 	for key, at := range loaded.Previews {
 		if now.Sub(at) <= witnessTTL {
 			data.Previews[key] = at
+			if base, ok := loaded.Bases[key]; ok {
+				data.Bases[key] = base
+			}
 		}
 	}
 	return data

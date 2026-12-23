@@ -30,7 +30,7 @@ Full command set (family → subcommands; generated from the command tree):
 - `cache clear|refresh|status`
 - `cc logs|ls|show`
 - `companion logs|status` · `companion wireguard config|down|status|up`
-- `config block|block-rm|delete|entries|file|files|flow-inspect|flow-start|flow-step|rm|show` · `config trash empty|ls|restore`
+- `config block|block-rm|delete|entries|file|files|flow-inspect|flow-start|flow-step|restore|rm|show|split|write` · `config trash empty|ls|restore`
 - `dash create|delete|grep|ls|replace|resources|save|show`
 - `device delete|ls|set-area|set-label|show`
 - `energy show`
@@ -1449,7 +1449,7 @@ hactl config block template.yaml '[3]'            # the fourth block of a list-r
 ```
 
 `files`/`file`/`block` read the config directory **through the companion**;
-with `rm`, `trash` and `block-rm` (below) they are the only `config` subcommands that need it. `file` without `--raw` returns
+with `rm`, `trash`, `block-rm`, `split`, `write` and `restore` (below) they are the only `config` subcommands that need it. `file` without `--raw` returns
 the merged document (an `automation: !include automations.yaml` line comes back
 as the inlined list); `--raw` returns the file's own bytes. `block` matches
 `id:` or `alias:` on the direct items of a top-level list (automations.yaml),
@@ -1980,6 +1980,78 @@ arguments, so it is checked before anything is sent. A deny on a block in the
 file (`file:<file>/block/<id>`) holds the edit too. The built-in deny on
 `file:hactl/**` refuses a file in `hactl/` locally, without asking the
 companion (D-268).
+
+```bash
+hactl config split configuration.yaml                          # list its blocks: where each could go, or why it stays
+hactl config split configuration.yaml sensor                   # dry-run: the new file and the line that stays
+hactl config split configuration.yaml sensor --confirm         # move it
+hactl config split configuration.yaml sensor --to yaml/sensor.yaml --confirm   # into a file you name
+```
+
+`config split <file> <key>` takes an overgrown `configuration.yaml` apart: it
+moves one top-level block into a file of its own and leaves
+`<key>: !include <new file>` in its place, **through the companion**. Never
+copy a block by hand; the text moves as it is, comments included, less its
+indentation. Home Assistant loads exactly the same config afterwards: the
+companion compares both and refuses the move otherwise.
+
+- Without `<key>` it lists the blocks and writes nothing. `split` says whether a
+  move is recommended, `to` names the new file, `reason` says why a block stays.
+- A key the file holds twice is a warning: Home Assistant loads only the last one
+  and says nothing. Merge the two before splitting the file.
+- Without `--to`, the new file is `<key>.yaml` beside the old one, and
+  `automations.yaml`, `scripts.yaml` or `scenes.yaml` for the blocks Home
+  Assistant's own editors write.
+- **Refused**, with nothing written: a new file that exists already, or that the
+  config includes already; `homeassistant:`; a block that is an `!include`, a
+  single value or in flow style; a block with an `!include` or an ambiguous
+  `!secret` that would move to another directory; a file with a duplicated key.
+- Runs of blank lines the block leaves behind become one.
+
+For the whole job, load the `config-cleanup` skill
+(`.github/skills/config-cleanup/SKILL.md`).
+
+```bash
+hactl config write packages/garden.yaml -f garden.yaml             # dry-run: the diff
+hactl config write packages/garden.yaml -f garden.yaml --confirm   # write it
+hactl config restore configuration.yaml                            # list its backups, newest first
+hactl config restore configuration.yaml --backup configuration.yaml.bak.20261223T101500Z            # dry-run: the diff
+hactl config restore configuration.yaml --backup configuration.yaml.bak.20261223T101500Z --confirm  # write it back
+```
+
+`config write <file> -f <local.yaml>` writes a whole YAML file, new or existing.
+Prefer the narrower command where there is one: `auto`, `script`, `tpl` and
+`helper` for their objects, `config block-rm` to remove a node, `config split` to
+move a block. `config restore <file>` lists the backups the companion made before
+earlier writes; with `--backup <name>` it writes that one back. The file as it was
+before the restore is backed up too.
+
+`split`, `write` and `restore` share these rules:
+
+- They are dry-run by default. If the file changed after the dry run, the
+  `--confirm` run is refused (409) with nothing written: run the dry run again.
+- The old file is backed up in `.hactl_backups/` beside it. For a file Home
+  Assistant loads, `check_config` runs before and after, and a new error or
+  warning line undoes everything the command wrote (400).
+- The `--confirm` run is sent once, never retried, and read back. `read_back` is
+  `ok`, `differs` or `failed`; anything but `ok` is a warning and exit 1.
+- Home Assistant is not restarted or reloaded.
+- `secrets.yaml`, `.storage/`, `hactl/`, `.hactl_backups` and files that are not
+  YAML are refused.
+- `--json` gives the plan and the result as `details`. A split has `path`, `key`,
+  `target`, `lines` `[first, last]`, `include`, `lines_before`, `lines_after`,
+  `loaded` and, in the plan, `content` (the new file's text). `write` and
+  `restore` have `path`, `new_file`, `from_backup` (restore) and, in the plan,
+  `diff_text`. A result adds `validated`, `backup` and `read_back`.
+- They need hactl-companion v2026.12.4 or later; with an older one the run
+  fails and says so.
+
+Under a policy profile `config split` needs `edit` and `read` on the file,
+`create` on the new file, and `read` on every automation, script, template entity
+and helper, because the plan shows the block's text. `config write` and `config
+restore` can change any of those, so they need every
+verb that applies on every one of them: a deny on a single automation refuses the command
+(D-408).
 
 `entries --json` carries values, not the table's renderings: `disabled_by` is
 `""` when the entry is enabled (the same shape `config show --json` gives) and
@@ -2928,6 +3000,8 @@ stderr: `policy_denied: 1 of 2 resources denied (profile agent)` — a count, ne
 | `config trash restore <id>` | `create file:<path>` + `create file:<p>` for every path in the companion's dry run's `restored` and every directory in its `recreated` (D-282); the `--confirm` run sends the dry run first and the restore only for the same id. A path the grammar cannot address is refused. Any write under `hactl/` is refused by the built-in deny (D-268) |
 | `config trash empty --older <dur>` | `delete file:<trash>` + `delete file:<trash>.manifest.json` for every batch the companion's dry run lists, + `delete file:<path>` for a batch whose original path it names, + `delete file:<record>` for every restore record (D-324); the dry run is `read file:*` on every file, as `config trash ls` (D-281). The `--confirm` run sends the dry run first, and the deletion only under the same policy with a threshold at least the dry run's plus the seconds since it, so it deletes nothing the plan did not list. A path the grammar cannot address is refused |
 | `config block-rm <file> <yaml_path>` | `edit file:<file>` + `read file:<file>`, the answer carries the file's bytes (D-321); known from the arguments and checked before anything is sent, so a deny on a block in the file (`file:<file>/block/<id>`) and the built-in deny on `file:hactl/**` (D-268) refuse it locally |
+| `config split <file> <key>` | `edit file:<file>` + `read file:<file>` + `create file:<new file>` + `read` on every automation, script, template and helper (D-408). Listing the blocks is `read file:<file>` |
+| `config write <file>`, `config restore <file> --backup <name>` | `edit file:<file>` (`create` when it does not exist) + `read file:<file>` + `read`, `create`, `delete` on every automation, script, template and helper, and `edit` on every one but a helper, which no rule edits: a whole file can change any of them (D-408). Listing the backups is `read file:<file>` |
 | `config flow-start --options <x>` | `edit config_entry:{x}/options` |
 | `config flow-step --options`, `config flow-inspect --options` | `edit config_entry:{x}/options`, the entry the flow belongs to — on every entry's options when hactl cannot tell which (a flow started by an earlier command) |
 | `config flow-start`, `config flow-step`, `config flow-inspect` | `create` on every config entry id (and `edit` too for `flow-step` and `flow-inspect`: the flow may be reconfiguring an existing entry). `flow-inspect` is checked like a step because asking Home Assistant for a flow runs its current step — it can finish the flow (observed on 2026.12, D-365) |

@@ -5393,6 +5393,468 @@
    "facts_ref": "house"
   },
   {
+   "id": "companion-config-split-dry-run",
+   "why": "D-408: edit and whole read of the file, create of the new one, and a read of whatever typed text the plan shows",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/split",
+    "body": "{\"path\": \"configuration.yaml\", \"key\": \"sensor\", \"to\": \"sensor.yaml\", \"dry_run\": true}"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/split",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "create",
+      "resource": "file:sensor.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "helper:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-split-confirmed",
+   "why": "D-408: the request names both files, so the split maps as its dry run",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/split",
+    "body": "{\"path\": \"configuration.yaml\", \"key\": \"sensor\", \"to\": \"yaml/sensor.yaml\", \"base_sha256\": \"ab12\", \"dry_run\": false}"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/split",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "create",
+      "resource": "file:yaml/sensor.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "helper:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-split-no-target",
+   "why": "D-408: without `to` the companion picks the file, which the request does not name: unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/split",
+    "body": "{\"path\": \"configuration.yaml\", \"key\": \"sensor\"}"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/split",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-split-confirmed-no-base",
+   "why": "D-408: a confirmed split without the sha its dry run answered is unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/split",
+    "body": "{\"path\": \"configuration.yaml\", \"key\": \"sensor\", \"to\": \"sensor.yaml\", \"dry_run\": false}"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/split",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-write-dry-run",
+   "why": "D-408: a whole file can change, add or drop any typed entry, so every verb on every one is checked",
+   "request": {
+    "transport": "companion",
+    "method": "PUT",
+    "path": "/v1/config/file?path=configuration.yaml&dry_run=true",
+    "body": "x: 1\n"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion PUT /v1/config/file",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "automation:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "script:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "template:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "helper:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "helper:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "helper:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-write-new-file",
+   "why": "D-408: base_sha256=none is a file that must not exist: create, not edit",
+   "request": {
+    "transport": "companion",
+    "method": "PUT",
+    "path": "/v1/config/file?path=packages/new.yaml&dry_run=false&base_sha256=none",
+    "body": "x: 1\n"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion PUT /v1/config/file",
+    "checks": [
+     {
+      "verb": "create",
+      "resource": "file:packages/new.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:packages/new.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "automation:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "script:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "template:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "helper:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "helper:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "helper:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-write-confirmed-no-base",
+   "why": "D-407: a write that does not say which text was previewed is unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "PUT",
+    "path": "/v1/config/file?path=configuration.yaml&dry_run=false",
+    "body": "x: 1\n"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion PUT /v1/config/file",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-restore-confirmed",
+   "why": "D-408: a restore is a whole-file write",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/backups/restore",
+    "body": "{\"path\": \"configuration.yaml\", \"backup\": \"configuration.yaml.bak.20261223T101500Z\", \"base_sha256\": \"ab12\", \"dry_run\": false}"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "companion POST /v1/config/backups/restore",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     },
+     {
+      "verb": "read",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "automation:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "automation:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "script:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "script:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "edit",
+      "resource": "template:*/config",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "template:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "read",
+      "resource": "helper:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "create",
+      "resource": "helper:*",
+      "kind_wide": true
+     },
+     {
+      "verb": "delete",
+      "resource": "helper:*",
+      "kind_wide": true
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-config-restore-no-backup",
+   "why": "a restore that names no backup is unmappable",
+   "request": {
+    "transport": "companion",
+    "method": "POST",
+    "path": "/v1/config/backups/restore",
+    "body": "{\"path\": \"configuration.yaml\"}"
+   },
+   "expect": {
+    "disposition": "unmappable",
+    "row": "companion POST /v1/config/backups/restore",
+    "refused": true
+   },
+   "facts_ref": "house"
+  },
+  {
    "id": "companion-config-block-rm-dry-run-twice",
    "why": "D-321: dry_run given twice could be read either way: unmappable",
    "request": {
@@ -5728,18 +6190,42 @@
    "facts_ref": "house"
   },
   {
-   "id": "comp-dead-put-file",
-   "why": "D-81: WriteConfigFile is deleted, so PUT /v1/config/file has no row: refused",
+   "id": "companion-read-config-backups",
+   "why": "D-408: the answer names the file's backups, so read the file",
    "request": {
     "transport": "companion",
-    "method": "PUT",
-    "path": "/v1/config/file?path=secrets.yaml&dry_run=false",
-    "body": "x: 1\n"
+    "method": "GET",
+    "path": "/v1/config/backups?path=configuration.yaml"
    },
    "expect": {
-    "disposition": "unmapped",
-    "row": "",
-    "refused": true
+    "disposition": "read",
+    "row": "companion GET /v1/config/backups",
+    "checks": [
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "companion-read-config-split",
+   "why": "D-408: the answer names the file's top-level keys, so read the file",
+   "request": {
+    "transport": "companion",
+    "method": "GET",
+    "path": "/v1/config/split?path=configuration.yaml"
+   },
+   "expect": {
+    "disposition": "read",
+    "row": "companion GET /v1/config/split",
+    "checks": [
+     {
+      "verb": "read",
+      "resource": "file:configuration.yaml"
+     }
+    ]
    },
    "facts_ref": "house"
   },

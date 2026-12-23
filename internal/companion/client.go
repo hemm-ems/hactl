@@ -268,6 +268,101 @@ func (c *Client) RemoveConfigBlock(ctx context.Context, path, key string, dryRun
 	return &r, decodeResponse("/v1/config/block", data, &r)
 }
 
+// ConfigSplitListing calls GET /v1/config/split?path=<path>: a file's
+// top-level blocks and where each could go (companion D-33). Read only.
+func (c *Client) ConfigSplitListing(ctx context.Context, path string) (*ConfigSplitListing, error) {
+	data, err := c.doGet(ctx, "/v1/config/split", url.Values{"path": {path}})
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigSplitListing
+	return &r, decodeResponse("/v1/config/split", data, &r)
+}
+
+// SplitConfig calls POST /v1/config/split: it moves the top-level block key of
+// path into the new file to, byte for byte (companion C-25). base is the
+// sha256 the preview answered, "" for none: the companion refuses a file that
+// changed since. The confirmed split is sent exactly once (D-407).
+func (c *Client) SplitConfig(ctx context.Context, path, key, to, base string, dryRun bool) (*ConfigSplitResponse, error) {
+	body, err := configWriteBody(map[string]any{"path": path, "key": key, "to": to}, base, dryRun)
+	if err != nil {
+		return nil, err
+	}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doPostBody(ctx, "/v1/config/split", nil, body, mimeJSON)
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigSplitResponse
+	return &r, decodeResponse("/v1/config/split", data, &r)
+}
+
+// WriteConfigFile calls PUT /v1/config/file?path=<path>&dry_run=<dryRun>
+// [&base_sha256=<base>]: it writes one whole YAML file (companion D-34). base
+// is the sha256 the preview answered, or NoConfigFile when the file must not
+// exist. The confirmed write is sent exactly once (D-407): after a lost
+// answer the file is no longer the base, and a retry would say so.
+func (c *Client) WriteConfigFile(ctx context.Context, path, content, base string, dryRun bool) (*ConfigWriteResponse, error) {
+	q := url.Values{"path": {path}, "dry_run": {strconv.FormatBool(dryRun)}}
+	if base != "" {
+		q.Set("base_sha256", base)
+	}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doPut(ctx, "/v1/config/file", q, content, "text/plain; charset=utf-8")
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigWriteResponse
+	return &r, decodeResponse("/v1/config/file", data, &r)
+}
+
+// ListConfigBackups calls GET /v1/config/backups?path=<path>: the backups of
+// one config file, newest first.
+func (c *Client) ListConfigBackups(ctx context.Context, path string) (*ConfigBackupsResponse, error) {
+	data, err := c.doGet(ctx, "/v1/config/backups", url.Values{"path": {path}})
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigBackupsResponse
+	return &r, decodeResponse("/v1/config/backups", data, &r)
+}
+
+// RestoreConfigBackup calls POST /v1/config/backups/restore: it writes one
+// backup back over its file, which is backed up first. base as in
+// WriteConfigFile; the confirmed restore is sent exactly once (D-407).
+func (c *Client) RestoreConfigBackup(ctx context.Context, path, backup, base string, dryRun bool) (*ConfigRestoreResponse, error) {
+	body, err := configWriteBody(map[string]any{"path": path, "backup": backup}, base, dryRun)
+	if err != nil {
+		return nil, err
+	}
+	if !dryRun {
+		ctx = withSendOnce(ctx)
+	}
+	data, err := c.doPostBody(ctx, "/v1/config/backups/restore", nil, body, mimeJSON)
+	if err != nil {
+		return nil, err
+	}
+	var r ConfigRestoreResponse
+	return &r, decodeResponse("/v1/config/backups/restore", data, &r)
+}
+
+// configWriteBody is the JSON body of a split or a backup restore.
+func configWriteBody(fields map[string]any, base string, dryRun bool) (string, error) {
+	fields["dry_run"] = dryRun
+	if base != "" {
+		fields["base_sha256"] = base
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return "", fmt.Errorf("encoding config write body: %w", err)
+	}
+	return string(body), nil
+}
+
 // ReadConfigBlock calls GET /v1/config/block?path=<path>&id=<id>.
 func (c *Client) ReadConfigBlock(ctx context.Context, path, id string) (*ConfigBlockResponse, error) {
 	q := url.Values{"path": {path}, "id": {id}}

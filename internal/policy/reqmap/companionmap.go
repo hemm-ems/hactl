@@ -1,6 +1,7 @@
 package reqmap
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -703,4 +704,130 @@ func LocationsOutsidePlan(checked, written []PlanChange) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// typedFileKinds are the resources a config file can define besides itself.
+var typedFileKinds = []policy.Kind{policy.KindAutomation, policy.KindScript, policy.KindTemplate, policy.KindHelper}
+
+// ConfigSplitChecks is config split's plan (D-408): edit file:<path> and a
+// whole read of it, create file:<to>, and a kind-wide read of what the moved
+// text, which the answer carries, may define. No typed write is checked: the
+// companion proves that no loaded value changes (its C-25).
+func ConfigSplitChecks(path, to string) ([]Check, error) {
+	checks, err := ConfigBlockRmChecks(path)
+	if err != nil {
+		return nil, err
+	}
+	create, err := check(policy.Create, policy.KindFile, to, "")
+	if err != nil {
+		return nil, err
+	}
+	checks = append(checks, create)
+	for _, k := range typedFileKinds {
+		checks = append(checks, kindWide(policy.Read, k, ""))
+	}
+	return checks, nil
+}
+
+// ConfigWriteChecks is the plan of config write and config restore (D-408):
+// edit file:<path>, or create when the file must not exist, and a whole read
+// of it, since the preview is a diff. A whole-file write can change, add or
+// remove any automation, script, template entity or helper, directly or by
+// naming another file, so it needs every verb that applies on every one:
+// a deny on a single automation refuses it, and the typed commands remain.
+func ConfigWriteChecks(path string, isNew bool) ([]Check, error) {
+	checks, err := ConfigBlockRmChecks(path)
+	if err != nil {
+		return nil, err
+	}
+	if isNew {
+		checks[0].Verb = policy.Create
+	}
+	for _, k := range typedFileKinds {
+		for _, v := range []policy.Verb{policy.Read, policy.Create, policy.Delete} {
+			checks = append(checks, kindWide(v, k, ""))
+		}
+		if k != policy.KindHelper { // no policy rule edits a helper (applicability.go)
+			checks = append(checks, kindWide(policy.Edit, k, "config"))
+		}
+	}
+	return checks, nil
+}
+
+// noFileBase is the base_sha256 of a file that must not exist.
+const noFileBase = "none"
+
+// mapConfigWrite maps PUT /v1/config/file. The request names its whole
+// target, so the dry run and the write map alike, but a write without
+// base_sha256 is refused: nothing says which text was previewed.
+func mapConfigWrite(c *call) (mapping, error) {
+	path, err := c.requiredQuery("path")
+	if err != nil {
+		return mapping{}, err
+	}
+	for _, name := range []string{"dry_run", "base_sha256"} {
+		if vs := c.query[name]; len(vs) > 1 {
+			return mapping{}, fmt.Errorf("query parameter %q is given %d times", name, len(vs))
+		}
+	}
+	base := c.query.Get("base_sha256")
+	if falseParam(c.query.Get("dry_run")) && base == "" {
+		return mapping{}, errors.New("a whole-file write needs the base_sha256 its dry run answered")
+	}
+	checks, err := ConfigWriteChecks(path, base == noFileBase)
+	return mapping{checks: checks}, err
+}
+
+// configWriteBody is the JSON body of the split and the backup restore.
+type configWriteBody struct {
+	Path   string  `json:"path"`
+	Key    *string `json:"key"`
+	To     *string `json:"to"`
+	Backup *string `json:"backup"`
+	Base   string  `json:"base_sha256"`
+	DryRun *bool   `json:"dry_run"`
+}
+
+func decodeConfigWrite(c *call) (configWriteBody, error) {
+	var body configWriteBody
+	dec := json.NewDecoder(bytes.NewReader(c.req.Body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		return body, fmt.Errorf("body: %w", err)
+	}
+	if body.Path == "" {
+		return body, errors.New("body needs a path")
+	}
+	if body.DryRun != nil && !*body.DryRun && body.Base == "" {
+		return body, errors.New("a confirmed request needs the base_sha256 its dry run answered")
+	}
+	return body, nil
+}
+
+// mapConfigSplit maps POST /v1/config/split, dry run and split alike. The
+// request must name the new file: the companion's default is not in it.
+func mapConfigSplit(c *call) (mapping, error) {
+	body, err := decodeConfigWrite(c)
+	if err != nil {
+		return mapping{}, err
+	}
+	if body.Key == nil || body.To == nil || body.Backup != nil {
+		return mapping{}, errors.New("body needs path, key and to")
+	}
+	checks, err := ConfigSplitChecks(body.Path, *body.To)
+	return mapping{checks: checks}, err
+}
+
+// mapConfigRestore maps POST /v1/config/backups/restore as the whole-file
+// write it is.
+func mapConfigRestore(c *call) (mapping, error) {
+	body, err := decodeConfigWrite(c)
+	if err != nil {
+		return mapping{}, err
+	}
+	if body.Backup == nil || body.Key != nil || body.To != nil {
+		return mapping{}, errors.New("body needs path and backup")
+	}
+	checks, err := ConfigWriteChecks(body.Path, body.Base == noFileBase)
+	return mapping{checks: checks}, err
 }

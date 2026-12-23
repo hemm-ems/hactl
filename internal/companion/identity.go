@@ -361,6 +361,52 @@ func (r *ConfigBlockRmResponse) Identity() []degeneracy.Field {
 	}
 }
 
+// Identity reports which file the listing is of. Blocks and duplicates are
+// legitimately empty.
+func (r *ConfigSplitListing) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "path", Value: &r.Path}}
+}
+
+// Identity reports which block a row is; target and reason are each absent on
+// some rows.
+func (b *ConfigSplitBlock) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "key", Value: &b.Key}}
+}
+
+// Identity reports what the split did, to which block, and into which file.
+func (r *ConfigSplitResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "status", Value: &r.Status},
+		{Name: "path", Value: &r.Path},
+		{Name: "key", Value: &r.Key},
+		{Name: "target", Value: &r.Target},
+	}
+}
+
+// Identity reports whether it was a dry run; the answer names nothing else.
+func (r *ConfigWriteResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "status", Value: &r.Status}}
+}
+
+// Identity reports which file the backups are of; there may be none.
+func (r *ConfigBackupsResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "path", Value: &r.Path}}
+}
+
+// Identity reports which backup a row is.
+func (b *ConfigBackup) Identity() []degeneracy.Field {
+	return []degeneracy.Field{{Name: "name", Value: &b.Name}}
+}
+
+// Identity reports what the restore did, to which file, from which backup.
+func (r *ConfigRestoreResponse) Identity() []degeneracy.Field {
+	return []degeneracy.Field{
+		{Name: "status", Value: &r.Status},
+		{Name: "path", Value: &r.Path},
+		{Name: "backup", Value: &r.Backup},
+	}
+}
+
 // Identity reports which batch an empty deletes. Path is absent on a damaged
 // batch; the id and its directory are always sent.
 func (b *TrashEmptyBatch) Identity() []degeneracy.Field {

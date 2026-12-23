@@ -109,7 +109,7 @@ func configBlockRmError(file string, err error, confirmed bool) error {
 	if errors.As(err, &denied) {
 		return err
 	}
-	if old := companionLacksRoute(err, "DELETE", "/v1/config/block"); old != nil {
+	if old := companionLacksRoute(err, "DELETE", "/v1/config/block", "v2026.11.5"); old != nil {
 		return old
 	}
 	out := companionFailure("config block-rm "+file, err)
@@ -144,7 +144,7 @@ func isBareRouteMiss(err error) bool {
 // route at all (D-322): aiohttp's own 404 or 405, with aiohttp's own text,
 // which no route of the companion writes. A route's own 404 ("<key> is not in
 // <file>") carries its own text and is not this.
-func companionLacksRoute(err error, method, route string) error {
+func companionLacksRoute(err error, method, route, since string) error {
 	var se *haapi.HTTPStatusError
 	if !errors.As(err, &se) {
 		return nil
@@ -153,8 +153,8 @@ func companionLacksRoute(err error, method, route string) error {
 	if (se.Status == http.StatusNotFound && msg == "404: Not Found") ||
 		(se.Status == http.StatusMethodNotAllowed && msg == "405: Method Not Allowed") {
 		return &configRmFailedError{err: err, text: fmt.Sprintf(
-			"this companion does not serve %s %s: it needs hactl-companion v2026.11.5 or later; update the add-on",
-			method, route)}
+			"this companion does not serve %s %s: it needs hactl-companion %s or later; update the add-on",
+			method, route, since)}
 	}
 	return nil
 }

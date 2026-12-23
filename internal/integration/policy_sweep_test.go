@@ -658,6 +658,10 @@ func sweepWriteCases(t *testing.T, inst *hatest.Instance, tmp string, s sweepSee
 		// Its plan is known from the arguments (D-321): refused before the
 		// companion this tier lacks is even reached.
 		{args: []string{"config", "block-rm", "configuration.yaml", "shell_command.pg_sweep"}},
+		// So are these plans, with the new file named (D-408).
+		{args: []string{"config", "split", "configuration.yaml", "shell_command", "--to", "pg_sweep_split.yaml"}},
+		{args: []string{"config", "write", "configuration.yaml", "-f", f("config.yaml", "pg: sweep\n")}},
+		{args: []string{"config", "restore", "configuration.yaml", "--backup", "pg_sweep.bak"}},
 		{args: []string{"config", "trash", "empty", "--older", "0"}, outcome: needsCompanionFirst},
 		{args: []string{"config", "flow-start", "demo"}},
 		{args: []string{"config", "flow-step", "pg_sweep_no_such_flow", "--data", "{}"}},

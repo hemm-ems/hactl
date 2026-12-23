@@ -637,7 +637,7 @@ func TestDeadClientMethodsAreDeleted(t *testing.T) {
 		methods []string
 	}{
 		{reflect.TypeFor[*haapi.Client](), []string{"GetEvents", "StartConfigFlow", "ServiceExists"}},
-		{reflect.TypeFor[*companion.Client](), []string{"WriteConfigFile", "WriteTemplate",
+		{reflect.TypeFor[*companion.Client](), []string{"WriteTemplate",
 			"ListScriptDefs", "ListAutomationDefs", "UpdateHelper", "ReloadDomain"}},
 	} {
 		for _, m := range tc.methods {

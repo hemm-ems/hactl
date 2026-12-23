@@ -99,6 +99,8 @@ var verbVocabulary = map[string]verbSpec{
 	"apply":      writeVerb("edit").with(361, "update", "edit", "put", "write", "push", "set", "upload", "deploy"),
 	"rollback":   writeVerb("edit").with(361, "undo", "revert", "restore"),
 	"restore":    writeVerb("create").with(282, "undo", "undelete", "untrash", "recover"),
+	"write":      writeVerb("edit", "create", "delete").with(407, "put", "upload", "save", "edit", "apply", "push"),
+	"split":      writeVerb("edit", "create").with(407, "extract", "move-block", "decompose", "cleanup"),
 	"rm":         writeVerb("delete").with(267, "remove", "del", "unlink"),
 	"block-rm":   writeVerb("edit").with(321, "remove-block", "block-delete", "rm-block", "block-remove"),
 	"empty":      writeVerb("delete").with(361, "clear", "purge", "flush"),
@@ -134,6 +136,10 @@ func init() {
 	spec := verbVocabulary["clear"]
 	spec.except = map[string]verbSpec{"hactl cache clear": readVerb.with(360)}
 	verbVocabulary["clear"] = spec
+	// `config restore` writes a backup back over its file (D-407).
+	spec = verbVocabulary["restore"]
+	spec.except = map[string]verbSpec{"hactl config restore": writeVerb("edit", "create", "delete").with(407)}
+	verbVocabulary["restore"] = spec
 	cobra.OnInitialize(installVerbSynonyms)
 }
 

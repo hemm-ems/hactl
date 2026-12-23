@@ -99,9 +99,9 @@ type requestVectorFile struct {
 // come back as a manifest row; testdata/policy/requests/vectors.json holds a
 // vector for each asserting it is unmapped (comp-dead-*, rest-dead-*).
 // `companion GET /v1/config/templates` came back with `policy lint`'s
-// template enumeration (D-116) and is a mapped read row again.
+// template enumeration (D-116) and is a mapped read row again, and `companion
+// PUT /v1/config/file` with `config write` (D-407).
 var deadRoutes = []string{
-	"companion PUT /v1/config/file",
 	"companion PUT /v1/config/template",
 	"companion GET /v1/config/scripts",
 	"companion GET /v1/config/automations",

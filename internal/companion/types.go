@@ -132,6 +132,85 @@ type ConfigBlockRmResponse struct {
 	Backup      string   `json:"backup"`
 }
 
+// NoConfigFile is the base_sha256 of a file that must not exist.
+const NoConfigFile = "none"
+
+// ConfigSplitListing is the response from GET /v1/config/split: the file's
+// top-level blocks in file order, and the keys it holds more than once.
+type ConfigSplitListing struct {
+	Path       string             `json:"path"`
+	Lines      int                `json:"lines"`
+	Blocks     []ConfigSplitBlock `json:"blocks"`
+	Duplicates []string           `json:"duplicates"`
+}
+
+// ConfigSplitBlock is one top-level block. Target is nil for one that cannot
+// be split, and Reason then says why; a Reason beside a Target is advice.
+type ConfigSplitBlock struct {
+	Key         string  `json:"key"`
+	Line        int     `json:"line"`
+	Lines       int     `json:"lines"`
+	Target      *string `json:"target"`
+	Recommended bool    `json:"recommended"`
+	Reason      *string `json:"reason"`
+}
+
+// ConfigSplitResponse is the response from POST /v1/config/split, the dry run
+// (Status "dry_run") and the split (Status "split") alike. Moved is the new
+// file's whole text. Validated and Backup are set on the split only.
+type ConfigSplitResponse struct {
+	Status      string `json:"status"`
+	Path        string `json:"path"`
+	Key         string `json:"key"`
+	Target      string `json:"target"`
+	Include     string `json:"include"`
+	Lines       []int  `json:"lines"`
+	Moved       string `json:"moved"`
+	LinesBefore int    `json:"lines_before"`
+	LinesAfter  int    `json:"lines_after"`
+	Loaded      bool   `json:"loaded"`
+	BaseSHA256  string `json:"base_sha256"`
+	Validated   bool   `json:"validated"`
+	Backup      string `json:"backup"`
+}
+
+// ConfigWriteResponse is the response from PUT /v1/config/file. The dry run
+// (Status "dry_run") carries Diff and BaseSHA256; a companion that sends no
+// BaseSHA256 cannot tell a changed file. The write (Status "applied") carries
+// Validated, and Backup unless the file is new.
+type ConfigWriteResponse struct {
+	Status     string `json:"status"`
+	Diff       string `json:"diff"`
+	BaseSHA256 string `json:"base_sha256"`
+	Validated  bool   `json:"validated"`
+	Backup     string `json:"backup"`
+}
+
+// ConfigBackupsResponse is the response from GET /v1/config/backups.
+type ConfigBackupsResponse struct {
+	Path    string         `json:"path"`
+	Backups []ConfigBackup `json:"backups"`
+}
+
+// ConfigBackup is one backup of a config file; the newest comes first.
+type ConfigBackup struct {
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
+}
+
+// ConfigRestoreResponse is the response from POST /v1/config/backups/restore.
+// Backup is the one restored; Replaced is the backup made of the file as it
+// was before, nil when there was none.
+type ConfigRestoreResponse struct {
+	Status     string  `json:"status"`
+	Path       string  `json:"path"`
+	Backup     string  `json:"backup"`
+	Diff       string  `json:"diff"`
+	BaseSHA256 string  `json:"base_sha256"`
+	Replaced   *string `json:"replaced"`
+	Validated  bool    `json:"validated"`
+}
+
 // TrashEmptyResponse is the response from POST /v1/config/trash/empty, the
 // dry run (Status "dry_run") and the deletion (Status "emptied") alike
 // (companion D-12): every batch and record at least OlderThanSeconds old,

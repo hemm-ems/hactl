@@ -150,7 +150,7 @@ func trashEmptyError(err error, confirmed bool) error {
 	if errors.As(err, &denied) {
 		return err
 	}
-	if old := companionLacksRoute(err, "POST", "/v1/config/trash/empty"); old != nil {
+	if old := companionLacksRoute(err, "POST", "/v1/config/trash/empty", "v2026.11.5"); old != nil {
 		return old
 	}
 	out := companionFailure("config trash empty", err)

@@ -68,10 +68,12 @@ var sharedVerbWords = map[string]string{
 	"logs":     "`cc|companion logs`; at the root a guess for log",
 	"ls":       "`… ls`; on config a guess for entries",
 	"rename":   "`ent rename`; on ref and dash a guess for replace",
-	"restore":  "`config trash restore`; on auto a guess for rollback",
+	"restore":  "`config restore`, `config trash restore`; on auto a guess for rollback",
 	"rm":       "`config rm`; elsewhere a guess for delete",
 	"run":      "`script run`; on svc a guess for call",
 	"status":   "`cache|companion status`; at the root a guess for health",
+	"save":     "`dash save`; on config a guess for write",
+	"write":    "`config write`; elsewhere a guess for apply and save",
 	"validate": "`ref validate`; on policy a guess for lint",
 	"create":   "`… create`; on agent a guess for add",
 }
