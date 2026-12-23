@@ -638,6 +638,8 @@ func e2eSweepWriteCases(t *testing.T, s e2eSweepSeed, stored json.RawMessage) []
 		// The seeded trash batch is in its plan (D-323).
 		c("config", "trash", "empty", "--older", "0"),
 		c("config", "options", s.entry),
+		c("issues", "fix", "pg_sweep_no_such_issue"),
+		c("issues", "ignore", "pg_sweep_no_such_issue"),
 		c("config", "flow-start", "--options", s.entry),
 		c("config", "flow-start", "demo"),
 		c("config", "flow-step", "pg_sweep_no_such_flow", "--data", "{}"),

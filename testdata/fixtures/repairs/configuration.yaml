@@ -1,0 +1,27 @@
+# Repairs fixture (`issues fix`, `issues ignore`).
+#
+# `kitchen_sink:` raises repairs of each kind a fix flow can be: a plain
+# confirm form (bad_psu, out_of_blinker_fluid), a flow that aborts at once
+# (cold_tea) and an issue without a fix (unfixable_problem). The two config
+# entries in .storage belong to integrations that do not exist, so Home
+# Assistant raises `integration_not_found.<domain>` for each: a menu whose
+# `confirm` option removes the config entry without a further form.
+#
+# A fixture of its own: the tests here consume its issues.
+
+homeassistant:
+  name: Repairs Fixture
+  latitude: 52.0
+  longitude: 13.0
+  elevation: 0
+  unit_system: metric
+  time_zone: UTC
+  country: DE
+  currency: EUR
+
+default_config:
+
+kitchen_sink:
+
+logger:
+  default: warning

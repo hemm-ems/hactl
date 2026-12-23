@@ -1749,6 +1749,112 @@
    "facts_ref": "house"
   },
   {
+   "id": "ws-issue-translations",
+   "why": "an auxiliary read: Home Assistant's own texts for an integration's repair issues (D-406)",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "frontend/get_translations",
+     "language": "en",
+     "category": "issues",
+     "integration": [
+      "http"
+     ]
+    }
+   },
+   "expect": {
+    "disposition": "exempt",
+    "row": "ws frontend/get_translations"
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "ws-repairs-ignore_issue",
+   "why": "a repair's fix or its hiding is edit system:repairs: the act, not its effect (D-406)",
+   "request": {
+    "transport": "ws",
+    "message": {
+     "type": "repairs/ignore_issue",
+     "domain": "http",
+     "issue_id": "x",
+     "ignore": true
+    }
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "ws repairs/ignore_issue",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "system:repairs"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "rest-repairs-fix-start",
+   "why": "a repair's fix or its hiding is edit system:repairs: the act, not its effect (D-406)",
+   "request": {
+    "transport": "rest",
+    "method": "POST",
+    "path": "/api/repairs/issues/fix",
+    "body": "{\"handler\":\"http\",\"issue_id\":\"x\"}"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "rest POST /api/repairs/issues/fix",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "system:repairs"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "rest-repairs-fix-step",
+   "why": "a repair's fix or its hiding is edit system:repairs: the act, not its effect (D-406)",
+   "request": {
+    "transport": "rest",
+    "method": "POST",
+    "path": "/api/repairs/issues/fix/f1",
+    "body": "{}"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "rest POST /api/repairs/issues/fix/{flow_id}",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "system:repairs"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
+   "id": "rest-repairs-fix-abort",
+   "why": "a repair's fix or its hiding is edit system:repairs: the act, not its effect (D-406)",
+   "request": {
+    "transport": "rest",
+    "method": "DELETE",
+    "path": "/api/repairs/issues/fix/f1"
+   },
+   "expect": {
+    "disposition": "write",
+    "row": "rest DELETE /api/repairs/issues/fix/{flow_id}",
+    "checks": [
+     {
+      "verb": "edit",
+      "resource": "system:repairs"
+     }
+    ]
+   },
+   "facts_ref": "house"
+  },
+  {
    "id": "ws-read-repairs-list_issues",
    "why": "a read (W-2): what it names itself is checked before it is sent, its answer filtered before any command decodes it",
    "request": {

@@ -27,6 +27,12 @@ var issuesCmd = &cobra.Command{
 }
 
 func init() {
+	issuesFixCmd.Flags().StringArray("option", nil, "choose this option of the fix's menu, by its id (repeat for a further menu)")
+	issuesFixCmd.Flags().String("data", "", "JSON object with the values of the fix's form")
+	issuesFixCmd.Flags().Bool("confirm", false, "actually run the fix (default is dry-run)")
+	issuesIgnoreCmd.Flags().Bool("clear", false, "show an ignored issue again")
+	issuesIgnoreCmd.Flags().Bool("confirm", false, "actually ignore the issue (default is dry-run)")
+	issuesCmd.AddCommand(issuesFixCmd, issuesIgnoreCmd)
 	issuesCmd.Flags().BoolVar(&flagIssuesAll, "all", false, "include ignored (dismissed) issues")
 	rootCmd.AddCommand(issuesCmd)
 }
@@ -40,11 +46,32 @@ type haIssue struct {
 	IsFixable         bool   `json:"is_fixable"`
 	Ignored           bool   `json:"ignored"`
 	BreaksInHAVersion string `json:"breaks_in_ha_version"`
+	// Placeholders fill the issue's translated texts; null on most issues.
+	Placeholders map[string]any `json:"translation_placeholders"`
 }
 
 // issuesResponse wraps the issues list from the HA repairs API.
 type issuesResponse struct {
 	Issues []haIssue `json:"issues"`
+}
+
+// listIssues reads the issue registry. It is only exposed over the WebSocket
+// API (repairs/list_issues); there is no REST list endpoint. The handler
+// returns active issues of every severity, so WARNING-level domain repairs
+// show up here alongside ERROR ones.
+func listIssues(ctx context.Context, ws *haapi.WSClient) ([]haIssue, error) {
+	data, err := ws.ListIssues(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("fetching issues: %w", err)
+	}
+	var resp issuesResponse
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, fmt.Errorf("parsing issues: %w", err)
+	}
+	if err := degeneracy.Check("repairs/list_issues", &resp); err != nil {
+		return nil, err
+	}
+	return resp.Issues, nil
 }
 
 func runIssues(ctx context.Context, w io.Writer) error {
@@ -53,29 +80,16 @@ func runIssues(ctx context.Context, w io.Writer) error {
 		return err
 	}
 
-	// The repair/issue registry is only exposed over the WebSocket API
-	// (repairs/list_issues); there is no REST list endpoint. The handler
-	// returns active issues of every severity, so WARNING-level domain repairs
-	// show up here alongside ERROR ones.
 	ws := haapi.NewWSClient(cfg.URL, cfg.Token)
 	if connErr := ws.Connect(ctx); connErr != nil {
 		return fmt.Errorf("connecting for issues: %w", connErr)
 	}
-	data, err := ws.ListIssues(ctx)
+	issues, err := listIssues(ctx, ws)
 	_ = ws.Close()
 	if err != nil {
-		return fmt.Errorf("fetching issues: %w", err)
-	}
-
-	var resp issuesResponse
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return fmt.Errorf("parsing issues: %w", err)
-	}
-	if err := degeneracy.Check("repairs/list_issues", &resp); err != nil {
 		return err
 	}
 
-	issues := resp.Issues
 	// didFilter records whether the default (ignored-hidden) view actually
 	// dropped any rows, so the --all hint is shown only when it would reveal
 	// something — not on every empty result.

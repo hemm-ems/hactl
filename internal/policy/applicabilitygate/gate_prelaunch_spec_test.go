@@ -289,6 +289,7 @@ var manualSample = map[string]string{
 	"file:<path>":                       "file:packages/x.yaml",
 	"service:<domain>.<service>":        "service:light.turn_on",
 	"system:wireguard":                  "system:wireguard",
+	"system:repairs":                    "system:repairs",
 	"system:cache":                      "system:cache",
 	"entity:<id>/state":                 "entity:light.x/state",
 	"/attr/<name>":                      "entity:light.x/attr/brightness",

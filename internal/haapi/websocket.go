@@ -312,6 +312,40 @@ func (ws *WSClient) ListIssues(ctx context.Context) (json.RawMessage, error) {
 	return result, nil
 }
 
+// IgnoreIssue hides a repair issue (ignore true) or shows it again (false).
+// Home Assistant answers unknown_issue for one it does not have.
+// WS command: repairs/ignore_issue
+func (ws *WSClient) IgnoreIssue(ctx context.Context, domain, issueID string, ignore bool) error {
+	_, err := ws.sendCommand(ctx, "repairs/ignore_issue",
+		map[string]any{"domain": domain, "issue_id": issueID, "ignore": ignore})
+	return err
+}
+
+// IssueTranslations returns Home Assistant's English texts for one
+// integration's repair issues, keyed
+// component.<domain>.issues.<translation_key>.… — references between texts
+// are already resolved (TestOracleRepairFlow). An integration that ships none
+// answers an empty map.
+// WS command: frontend/get_translations
+func (ws *WSClient) IssueTranslations(ctx context.Context, domain string) (map[string]string, error) {
+	result, err := ws.sendCommand(ctx, "frontend/get_translations", map[string]any{
+		"language": "en", "category": "issues", "integration": []string{domain},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Resources map[string]string `json:"resources"`
+	}
+	if err := json.Unmarshal(result, &resp); err != nil {
+		return nil, fmt.Errorf("parsing issue translations: %w", err)
+	}
+	if resp.Resources == nil {
+		return nil, errors.New("frontend/get_translations: the answer has no resources")
+	}
+	return resp.Resources, nil
+}
+
 // EntityRegistryList returns all entity registry entries via WS.
 // WS command: config/entity_registry/list
 // Source: https://github.com/home-assistant/core/blob/dev/homeassistant/components/config/entity_registry.py

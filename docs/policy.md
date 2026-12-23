@@ -140,12 +140,16 @@ A rule is `"<resource pattern>": [verbs]` under `allow:` or `deny:`.
 | `config_entry` | entry_id | `config_entry:01J…/options` |
 | `file` | path in the config directory | `file:packages/**`, `file:automations.yaml/block/alarm` |
 | `service` | `<domain>.<service>` | `service:lock.unlock` |
-| `system` | `logs`, `wireguard`, `reload`, `check_config`, `cache`, `template` | `system:reload/automation` |
+| `system` | `logs`, `wireguard`, `reload`, `check_config`, `cache`, `template`, `repairs` | `system:reload/automation` |
 
 Entity sub-resources are `state`, `attr/<name>`, `history`, `stats` and
 `registry/<field>`, where field is one of `name`, `area_id`, `labels`, `icon`,
 `disabled_by` or `entity_id`. The full table is in the
 [manual](manual.md#resources).
+
+`edit` on `system:repairs` covers `issues fix` and `issues ignore`. It allows
+the act, not a known effect: a fix may remove config entries or restart Home
+Assistant, whatever the profile says about those.
 
 The pattern `"*"` on its own matches every resource of every kind:
 `"*": [read]` lets the agent read everything — a template it evaluates is

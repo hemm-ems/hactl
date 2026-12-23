@@ -748,6 +748,30 @@ var writeVectors = []vector{
 		refused: "fail-closed: unmappable request",
 	},
 	{
+		name: "ignoring a repair is edit system:repairs",
+		req:  ws("repairs/ignore_issue", map[string]any{"domain": "http", "issue_id": "x", "ignore": true}),
+		disp: reqmap.Write, row: "ws repairs/ignore_issue",
+		checks: []string{"edit system:repairs"},
+	},
+	{
+		name: "starting a repair's fix is edit system:repairs",
+		req:  rest("POST", "/api/repairs/issues/fix", `{"handler":"http","issue_id":"x"}`),
+		disp: reqmap.Write, row: "rest POST /api/repairs/issues/fix",
+		checks: []string{"edit system:repairs"},
+	},
+	{
+		name: "stepping a repair's fix is edit system:repairs",
+		req:  rest("POST", "/api/repairs/issues/fix/f1", `{}`),
+		disp: reqmap.Write, row: "rest POST /api/repairs/issues/fix/{flow_id}",
+		checks: []string{"edit system:repairs"},
+	},
+	{
+		name: "aborting a repair's fix is edit system:repairs",
+		req:  rest("DELETE", "/api/repairs/issues/fix/f1", ""),
+		disp: reqmap.Write, row: "rest DELETE /api/repairs/issues/fix/{flow_id}",
+		checks: []string{"edit system:repairs"},
+	},
+	{
 		name: "wireguard config is edit system:wireguard",
 		req:  comp("POST", "/v1/wireguard/config?tunnel=wg0", "[Interface]\n"),
 		disp: reqmap.Write, row: "companion POST /v1/wireguard/config",
@@ -806,6 +830,7 @@ var readVectors = []vector{
 	{name: "statistics validation", req: ws("recorder/validate_statistics", nil), disp: reqmap.Read, row: "ws recorder/validate_statistics", filter: reqmap.FilterStatisticIssues},
 	{name: "energy prefs", req: ws("energy/get_prefs", nil), disp: reqmap.Read, row: "ws energy/get_prefs", filter: reqmap.FilterEnergyPrefs},
 
+	{name: "issue translations", req: ws("frontend/get_translations", map[string]any{"category": "issues"}), disp: reqmap.Exempt, row: "ws frontend/get_translations"},
 	{name: "flow handlers", req: rest("GET", "/api/config/config_entries/flow_handlers", ""), disp: reqmap.Exempt, row: "rest GET /api/config/config_entries/flow_handlers"},
 	{name: "config entries", req: rest("GET", "/api/config/config_entries/entry", ""), disp: reqmap.Read, row: "rest GET /api/config/config_entries/entry", filter: reqmap.FilterConfigEntries},
 	{name: "diagnostics", req: rest("GET", "/api/diagnostics/config_entry/E1", ""), disp: reqmap.Read, row: "rest GET /api/diagnostics/config_entry/{entry_id}", checks: []string{"read config_entry:E1"}},

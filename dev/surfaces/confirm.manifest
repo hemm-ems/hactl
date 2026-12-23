@@ -138,3 +138,9 @@ hactl device set-area [value] = debt: the area is resolved by the same call the 
 hactl device set-label [value] = debt: the labels are resolved by the same call the [target] row cites; nothing asserts a well-formed but unusable label value separately
 hactl script apply [value] = debt: TestE2ECreateDryRunValidatesInputCLI covers `script create`'s file; nothing asserts that `script apply` refuses a candidate the companion's dry-run write rejects
 hactl companion wireguard config [value] = debt: --file is the tunnel config the add-on will install; nothing asserts the preview refuses a file it cannot parse
+
+# issues fix / issues ignore: the same refusals with and without --confirm.
+hactl issues fix [target] = proven: TestIssuesWritesRefuseAlikeInBothModes
+hactl issues fix [value] = proven: TestIssuesWritesRefuseAlikeInBothModes
+hactl issues ignore [target] = proven: TestIssuesWritesRefuseAlikeInBothModes
+hactl issues ignore [value] = exempt: takes an identifier and nothing else — every caller-supplied value here IS the target

@@ -211,3 +211,9 @@ hactl label delete = debt: the delete is verified with `hactl label ls` again, a
 hactl svc call = debt: every svc call test asserts hactl's "called <service>" echo, which is printed the moment the call returns nil; nothing reads the effect (a state, a persistent notification) back out of HA
 hactl script run = debt: the run tests assert "executed script.<id>"; HA records last_triggered and the entities the sequence touches, and no test reads either back to prove the script really ran
 hactl ref replace = debt: TestE2ERefReplaceCLI confirms the moved literal with `ref scan`, the same path that wrote it; the rewritten automation is readable from HA's own config API and nothing reads it there
+
+# issues fix / ignore: read HA's own repairs/list_issues over raw WS after the
+# preview (unchanged) and after --confirm (gone, or ignored), and for the menu
+# fix HA's config-entry list (the orphaned entry removed).
+hactl issues fix = proven: TestIssuesFixRoundTrip
+hactl issues ignore = proven: TestIssuesIgnoreRoundTrip
