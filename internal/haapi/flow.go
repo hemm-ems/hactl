@@ -22,6 +22,12 @@ type FlowResult struct {
 	Handler     string            `json:"handler"`
 	Title       string            `json:"title"`
 	Description string            `json:"description_placeholders,omitempty"`
+	// Reason is an abort's reason key, and Placeholders the values HA fills
+	// into the step's or the reason's translated text.
+	Reason       string         `json:"reason,omitempty"`
+	Placeholders map[string]any `json:"-"`
+	// NextFlow is the [flow type, flow id] a finished fix flow hands over to.
+	NextFlow []string `json:"next_flow,omitempty"`
 }
 
 // MenuOption is one choice of a "menu" flow step, submitted back as
@@ -77,6 +83,10 @@ type flowRawResponse struct {
 	StepID      string            `json:"step_id"`
 	Handler     string            `json:"handler"`
 	Title       string            `json:"title"`
+	Reason      string            `json:"reason"`
+	// Placeholders is null on most steps.
+	Placeholders map[string]any `json:"description_placeholders"`
+	NextFlow     []string       `json:"next_flow"`
 }
 
 // parseMenuOptions normalizes both wire shapes of menu_options. The list form
@@ -125,6 +135,10 @@ func parseFlowResult(data []byte) (*FlowResult, error) {
 		Title:   raw.Title,
 		Errors:  raw.Errors,
 		Result:  raw.Result,
+
+		Reason:       raw.Reason,
+		Placeholders: raw.Placeholders,
+		NextFlow:     raw.NextFlow,
 	}
 
 	result.DataSchema = parseSchemaFields(raw.DataSchema)
@@ -340,6 +354,29 @@ func ParseFlowResult(data []byte) (*FlowResult, error) {
 // DELETE /api/config/config_entries/options/flow/<flowID>
 func (c *Client) AbortOptionsFlow(ctx context.Context, flowID string) error {
 	_, err := c.doDelete(ctx, "/api/config/config_entries/options/flow/"+url.PathEscape(flowID))
+	return err
+}
+
+// StartRepairFlow starts the fix flow of a repair issue. Home Assistant
+// answers 400 for an issue it does not have or that is not fixable
+// (TestOracleRepairFlow). Never retried: the first step may already write.
+// POST /api/repairs/issues/fix with {"handler": domain, "issue_id": issueID}
+// Source: https://github.com/home-assistant/core/blob/dev/homeassistant/components/repairs/websocket_api.py
+func (c *Client) StartRepairFlow(ctx context.Context, domain, issueID string) ([]byte, error) {
+	return c.doPostOnce(ctx, "/api/repairs/issues/fix", map[string]string{"handler": domain, "issue_id": issueID})
+}
+
+// StepRepairFlow submits data to a fix flow's current step. Never retried: a
+// step is the repair itself.
+// POST /api/repairs/issues/fix/<flowID>
+func (c *Client) StepRepairFlow(ctx context.Context, flowID string, data any) ([]byte, error) {
+	return c.doPostOnce(ctx, "/api/repairs/issues/fix/"+url.PathEscape(flowID), data)
+}
+
+// AbortRepairFlow drops an unfinished fix flow; the issue stays open.
+// DELETE /api/repairs/issues/fix/<flowID>
+func (c *Client) AbortRepairFlow(ctx context.Context, flowID string) error {
+	_, err := c.doDelete(ctx, "/api/repairs/issues/fix/"+url.PathEscape(flowID))
 	return err
 }
 

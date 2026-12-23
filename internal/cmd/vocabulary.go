@@ -112,6 +112,8 @@ var verbVocabulary = map[string]verbSpec{
 	"merge":      writeVerb("edit").with(361, "combine", "join", "migrate", "continue"),
 	"flow-start": writeVerb("create", "edit").with(380, "start", "begin", "add-integration", "options-flow"),
 	"flow-step":  writeVerb("create", "edit").with(361, "step", "submit", "next"),
+	"fix":        writeVerb("edit").with(406, "repair", "resolve", "confirm", "solve"),
+	"ignore":     writeVerb("edit").with(406, "dismiss", "hide", "mute", "snooze"),
 	"options":    writeVerb("edit").with(380).aliasOnlyRow(), // `config options`, deprecated (D-379)
 	"config":     writeVerb("edit").with(361, "conf", "set", "push", "upload"),
 	"up":         writeVerb("control").with(361, "start", "connect", "enable"),

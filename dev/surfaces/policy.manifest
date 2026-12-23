@@ -414,6 +414,13 @@ ws system_log/list = proven: TestEveryReadRowIsEnforced
 # map: read system:logs, refused when denied (D-147).
 ws repairs/list_issues = proven: TestEveryReadRowIsEnforced
 
+# map: edit system:repairs (D-406). Sent by issues ignore.
+ws repairs/ignore_issue = proven: TestEveryWriteRequestHasAMapping
+
+# map: exempt (auxiliary, D-147's reasoning). Home Assistant's own texts for
+# an integration's repair issues. Sent by issues fix before it plans.
+ws frontend/get_translations = exempt: an auxiliary read (D-147's reasoning) — Home Assistant's own texts for an integration's repair issues, nothing about an entity, device or config
+
 # map: read, each row by entity:{entity_id} (and its
 # registry/entity_id: a row whose id is unreadable cannot be shown); the
 # fields name, area_id, labels, icon, disabled_by masked by
@@ -625,6 +632,18 @@ rest GET /api/config/config_entries/flow/{flow_id} = proven: TestEveryWriteReque
 # entry's options) — the matching write, not a read (D-74, R-5). The handler
 # is the entry_id here too (D-83).
 rest GET /api/config/config_entries/options/flow/{flow_id} = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit system:repairs (D-406): the act, since what a fix changes is the
+# integration's own. Starting the flow runs its first step, so start, step and
+# abort are one write.
+rest POST /api/repairs/issues/fix = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit system:repairs (D-406), as the start.
+rest POST /api/repairs/issues/fix/{flow_id} = proven: TestEveryWriteRequestHasAMapping
+
+# map: edit system:repairs (D-406), as the start: it drops the flow that
+# issues fix opened and could not finish.
+rest DELETE /api/repairs/issues/fix/{flow_id} = proven: TestEveryWriteRequestHasAMapping
 
 # map: exempt (auxiliary, D-147's reasoning). The integration catalog —
 # which domains offer a config flow. Sent only by flow-start's dry run.
@@ -1179,6 +1198,10 @@ cmd hactl config flow-step = proven: TestRegistryFamilyRefusesItsPlanNamingTheRu
 # --options edit config_entry:{handler}/options (kind-wide when the handler is
 # unknown). Denied -> refused, naming the rule (it has nothing else to do).
 cmd hactl config flow-inspect = proven: TestRegistryFamilyRefusesItsPlanNamingTheRule
+
+# map: edit system:repairs (D-406), checked before anything is read.
+cmd hactl issues fix = proven: TestIssuesWritesRefusedByTheirPlan
+cmd hactl issues ignore = proven: TestIssuesWritesRefusedByTheirPlan
 
 # map: edit system:wireguard. The preview contacts nothing; the check is local.
 # Built (stage 2b, integration): wireguardPlan, checked after the .conf is read

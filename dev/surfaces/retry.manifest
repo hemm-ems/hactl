@@ -38,3 +38,4 @@
 internal/haapi/client.go:(*Client).doWithRetry [gated by httpretry] = proven: TestNonIdempotentWritesAreIssuedOnce
 internal/companion/client.go:(*Client).doWithRetry [gated by httpretry] = proven: TestPostNotRetriedOn5xx
 internal/cmd/stats.go:statsClearChunks [repeats without httpretry] = exempt: a fan-out spelled as a three-clause for — each pass sends the next chunk of ids (start advances by statsClearChunk, chunk := ids[start:end]) and no chunk is sent twice; a chunk HA refuses or that is still there after --wait ends the run (D-261, D-272)
+internal/cmd/issues_fix.go:(*repairRun).walk [repeats without httpretry] = exempt: each pass answers the step Home Assistant just returned, so it is the next request of one conversation and never a repeat: a form step returned twice running ends the walk before a second submit (TestIssuesFixNeverSubmitsAStepTwice), and any failed request ends it

@@ -211,6 +211,10 @@ func TestEveryFamilyRefusesAnUnknownSubcommand(t *testing.T) {
 	}
 }
 
+// readsWithoutSubcommand are the commands with subcommands whose bare form is a
+// read of its own rather than a group's help.
+var readsWithoutSubcommand = map[string]bool{"hactl log": true, "hactl issues": true}
+
 // TestFamilyGroupsAreMarkedAsSuch pins the annotation three other walkers in
 // this package depend on. `family` makes a group runnable so that cobra reaches
 // its argument validator at all; the MCP gate, the --json sweep and the manual
@@ -220,7 +224,7 @@ func TestEveryFamilyRefusesAnUnknownSubcommand(t *testing.T) {
 func TestFamilyGroupsAreMarkedAsSuch(t *testing.T) {
 	var unmarked []string
 	walkTree(rootCmd, func(c *cobra.Command) {
-		if c.HasSubCommands() && c.CommandPath() != "hactl log" && !isFamilyGroup(c) {
+		if c.HasSubCommands() && !readsWithoutSubcommand[c.CommandPath()] && !isFamilyGroup(c) {
 			unmarked = append(unmarked, c.CommandPath())
 		}
 		if isFamilyGroup(c) && !c.Runnable() {

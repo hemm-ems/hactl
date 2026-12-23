@@ -289,3 +289,7 @@
 
 --unique (hactl cc logs) = proven: TestRunCCLogs_Unique
 --unique (hactl log) = proven: TestRunLog_Unique
+--clear (hactl issues ignore) = proven: TestIssuesIgnoreClear
+--confirm (hactl issues fix) = proven: TestJSONConfirmContract
+--confirm (hactl issues ignore) = proven: TestJSONConfirmContract
+--data (hactl issues fix) = proven: TestIssuesFixSubmitsData

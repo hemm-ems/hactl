@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,6 +53,8 @@ func confirmDriven(f *confirmFixture) map[string][]string {
 		"device set-area":  {"dev1", "Kitchen"},
 		"device delete":    {"dev1", "--ignore-idle"},
 		"device set-label": {"dev1", "energy"},
+		"issues fix":       {"bad_psu"},
+		"issues ignore":    {"bad_psu"},
 		"svc call":         {"light.turn_on", "--data", `{"entity_id":"light.kitchen"}`},
 		"script run":       {"wakeup"},
 		"dash create":      {"--url-path", "new-dash", "--title", "New Dash"},
@@ -244,6 +247,9 @@ func buildConfirmFixture(t *testing.T) *confirmFixture {
 		},
 	}
 
+	repairs := newFakeRepairs()
+	maps.Copy(wsResponses, repairs.ws())
+	maps.Copy(httpHandlers, repairs.http())
 	ts := startCmdServer(t, wsResponses, httpHandlers)
 	cc := startConfirmCompanion(t)
 

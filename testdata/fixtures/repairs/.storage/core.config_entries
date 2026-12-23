@@ -1,0 +1,48 @@
+{
+  "_comment": [
+    "Two config entries of integrations that do not exist. Synthetic, written by hand."
+  ],
+  "version": 1,
+  "minor_version": 5,
+  "key": "core.config_entries",
+  "data": {
+    "entries": [
+      {
+        "created_at": "2026-01-01T00:00:00.000000+00:00",
+        "data": {},
+        "disabled_by": null,
+        "discovery_keys": {},
+        "domain": "ghost_drop",
+        "entry_id": "01JGHOST00000000000000DROP",
+        "minor_version": 1,
+        "modified_at": "2026-01-01T00:00:00.000000+00:00",
+        "options": {},
+        "pref_disable_new_entities": false,
+        "pref_disable_polling": false,
+        "source": "user",
+        "subentries": [],
+        "title": "Ghost drop",
+        "unique_id": null,
+        "version": 1
+      },
+      {
+        "created_at": "2026-01-01T00:00:00.000000+00:00",
+        "data": {},
+        "disabled_by": null,
+        "discovery_keys": {},
+        "domain": "ghost_keep",
+        "entry_id": "01JGHOST00000000000000KEEP",
+        "minor_version": 1,
+        "modified_at": "2026-01-01T00:00:00.000000+00:00",
+        "options": {},
+        "pref_disable_new_entities": false,
+        "pref_disable_polling": false,
+        "source": "user",
+        "subentries": [],
+        "title": "Ghost keep",
+        "unique_id": null,
+        "version": 1
+      }
+    ]
+  }
+}

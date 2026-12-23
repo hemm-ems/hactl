@@ -310,7 +310,7 @@ func contractExemptOnABrokenPolicy(c *cobra.Command) bool {
 		path == "hactl policy activate", path == "hactl agent add",
 		strings.HasPrefix(path, "hactl completion "), path == "hactl":
 		return true
-	case c.HasSubCommands() && path != "hactl log":
+	case c.HasSubCommands() && !readsWithoutSubcommand[path]:
 		return true
 	}
 	return false
